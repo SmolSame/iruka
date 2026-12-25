@@ -53,7 +53,7 @@ data class AppSettings(
     val theme: String = "system",
     val amoled: Boolean = false,
     val dynamicColor: Boolean = false,
-    val accent: Long = 0xFFFF0033,
+    val accent: Long = 0xFF1A76E8,
     val roundedThumbnails: Boolean = true,
     val startPage: String = "home",
     val gridColumns: Int = 0,

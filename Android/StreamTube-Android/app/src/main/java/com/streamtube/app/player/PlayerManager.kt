@@ -112,6 +112,7 @@ sealed interface PlayerEvent {
  * The watch page, mini player, notification and picture-in-picture all show this player.
  */
 private const val AUTOPLAY_SECONDS = 5
+private const val MAX_ERROR_RETRIES = 3
 
 class PlayerManager(
     private val context: Context,
@@ -156,7 +157,8 @@ class PlayerManager(
     private var tickJob: Job? = null
     private var skippedThisView = mutableSetOf<String>()
     private var recordedHistory = false
-    private var retriedAfterError = false
+    /** Refetches since the video last played; YouTube can refuse several stream URLs in a row. */
+    private var errorRetries = 0
     private var pendingQualityApply = false
     private var lastSavedAt = 0L
 
@@ -180,7 +182,7 @@ class PlayerManager(
                     it.copy(buffering = playbackState == Player.STATE_BUFFERING, ended = playbackState == Player.STATE_ENDED)
                 }
                 if (playbackState == Player.STATE_READY) {
-                    retriedAfterError = false
+                    errorRetries = 0
                     if (!recordedHistory) {
                         recordedHistory = true
                         _state.value.details?.let { d ->
@@ -289,7 +291,7 @@ class PlayerManager(
         skippedThisView = mutableSetOf()
         recordedHistory = false
         pendingQualityApply = false
-        retriedAfterError = true
+        errorRetries = 0
         val stub = VideoDetails(
             id = video.id, title = video.title, description = "", descriptionIsHtml = false,
             channelName = video.channelName, channelUrl = video.channelUrl, channelAvatar = video.channelAvatar,
@@ -338,6 +340,7 @@ class PlayerManager(
         loadId++
         skippedThisView = mutableSetOf()
         recordedHistory = false
+        errorRetries = 0
         pendingQualityApply = true
         val s = settings.current
         _state.update {
@@ -414,12 +417,14 @@ class PlayerManager(
 
     private fun handleError(error: PlaybackException) {
         val d = _state.value.details
-        // Stream URLs expire, and YouTube sometimes rejects one: refetch once and continue.
-        if (d != null && !retriedAfterError && !_state.value.offline) {
-            retriedAfterError = true
+        // Stream URLs expire, and YouTube sometimes rejects one: refetch and continue.
+        if (d != null && errorRetries < MAX_ERROR_RETRIES && !_state.value.offline) {
+            val wait = errorRetries++ * 1_500L
             val pos = player.currentPosition
             val id = loadId
             scope.launch {
+                delay(wait)
+                if (loadId != id) return@launch
                 try {
                     val fresh = yt.video(d.id, forceRefresh = true)
                     if (loadId != id) return@launch

@@ -142,7 +142,7 @@ private val RULES: List<Pair<List<String>, () -> ImageVector>> = listOf(
     listOf("privacy") to { Icons.Outlined.PrivacyTip },
     listOf("preview") to { Icons.Outlined.Preview },
     listOf("newpipe", "jetpack", "library", "libraries") to { Icons.Outlined.Code },
-    listOf("about", "stream tube", "version") to { Icons.Outlined.Info },
+    listOf("about", "based on", "iruka", "version") to { Icons.Outlined.Info },
 )
 
 /** The icon for a settings row with this title. */

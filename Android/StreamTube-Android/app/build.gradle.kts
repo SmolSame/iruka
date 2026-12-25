@@ -34,11 +34,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.streamtube.app"
+        applicationId = "io.github.smolsame.iruka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.2.4"
+        versionCode = 1
+        versionName = "0.1.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -104,7 +104,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
-                it.maxHeapSize = "4g"
+                it.maxHeapSize = "3g"
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("robolectric.dependency.dir", robolectricDependencyDir.get().asFile.absolutePath)
                 it.systemProperty("streamtube.liveScreens", liveScreens)

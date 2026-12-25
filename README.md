@@ -101,7 +101,8 @@ video and the music pauses, and the other way round.
 
 **On Android** the app is Stream Tube for Android with Iruka's name and colours. It has the same
 content features, background play, picture-in-picture, gestures and downloads, but not (yet) the
-water seek bar, glass or themes of the desktop.
+water seek bar, glass or themes of the desktop, and its menus are in English and Russian only. To bring
+your data over from Stream Tube, export a full backup there and restore it in Iruka.
 
 <p align="center">
   <img src="docs/screenshots/android-watch.png" alt="Watching on Android" width="230">
@@ -190,5 +191,6 @@ SponsorBlock, DeArrow and Return YouTube Dislike.
 
 The code is under the [MIT license](LICENSE). Some downloads carry libraries with terms of their own:
 the Android app contains NewPipe Extractor (GPL-3.0), and the Windows and AppImage builds contain
-mpv and FFmpeg (GPL), so those files as a whole are passed on under the GPL. The film in the pictures is
-[Big Buck Bunny](https://peach.blender.org), © Blender Foundation, CC BY 3.0.
+mpv and FFmpeg (GPL), so those files as a whole are passed on under the GPL. The films in the pictures are
+[Big Buck Bunny](https://peach.blender.org) and other open films by
+[Blender Studio](https://studio.blender.org), CC BY.

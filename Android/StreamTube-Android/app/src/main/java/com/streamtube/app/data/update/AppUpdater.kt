@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -60,8 +61,6 @@ class AppUpdater(
     private val _showDialog = MutableStateFlow(false)
     val showDialog: StateFlow<Boolean> = _showDialog.asStateFlow()
 
-    private val json = Json { ignoreUnknownKeys = true }
-
     fun dismissDialog() {
         _showDialog.value = false
     }
@@ -82,7 +81,7 @@ class AppUpdater(
 
     fun checkForUpdate(manual: Boolean) {
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
-        // A debug build ("1.2.2-debug", com.streamtube.app.debug) can't update itself: "-debug" reads
+        // A debug build ("0.1.0-debug", io.github.smolsame.iruka.debug) can't update itself: "-debug" reads
         // as older than the release of the same version, and the release APK installs as a second app.
         if (BuildConfig.DEBUG) {
             _state.value = if (manual) UpdateState.Error("Debug builds don't update themselves") else UpdateState.Idle
@@ -150,78 +149,21 @@ class AppUpdater(
             .header("User-Agent", Http.BROWSER_UA)
             .build()
         val body = Http.client.newCall(req).execute().use { resp ->
+            // No repository or no release yet: nothing to update to.
+            if (resp.code == 404) return@runCatching null
             if (!resp.isSuccessful) error("GitHub returned HTTP ${resp.code}")
             resp.body.string()
         }
-        val releases = json.parseToJsonElement(body).jsonArray
-        var best: AppRelease? = null
-        for (item in releases) {
-            val obj = item.jsonObject
-            if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
-            val tag = obj["tag_name"]?.jsonPrimitive?.content ?: continue
-            val assets = obj["assets"] as? JsonArray ?: continue
-            val parsed = pickApkAsset(tag, obj, assets) ?: continue
-            if (!isNewer(parsed.version, BuildConfig.VERSION_NAME)) continue
-            // The same APK may also be attached to a desktop release: its own Android release has the right notes.
-            val cmp = if (best == null) 1 else compareVersions(parsed.version, best.version)
-            if (cmp > 0 || (cmp == 0 && best != null && parsed.tag.startsWith("android-") && !best.tag.startsWith("android-"))) {
-                best = parsed
-            }
+        newestRelease(body, BuildConfig.VERSION_NAME)?.let { (release, sumsUrl) ->
+            if (release.sha256 == null && sumsUrl != null) release.copy(sha256 = fetchSha256FromSums(sumsUrl, release.apkName)) else release
         }
-        best
     }
 
-    private fun pickApkAsset(tag: String, releaseObj: JsonObject, assets: JsonArray): AppRelease? {
-        for (a in assets) {
-            val obj = a.jsonObject
-            val name = obj["name"]?.jsonPrimitive?.content ?: continue
-            if (!name.endsWith(".apk", ignoreCase = true)) continue
-            if (name.contains('/') || name.contains('\\') || name.startsWith('.')) continue
-            val url = obj["browser_download_url"]?.jsonPrimitive?.content ?: continue
-            if (ALLOWED_REPOS.none { url.startsWith("https://github.com/$it/releases/download/") }) continue
-
-            val version = extractApkVersion(name) ?: tag.trim().trimStart('v', 'V')
-            val size = obj["size"]?.jsonPrimitive?.longOrNull ?: 0L
-            val sha256 = obj["digest"]?.jsonPrimitive?.content
-                ?.removePrefix("sha256:")
-                ?.lowercase()
-                ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
-                ?: fetchSha256FromSums(assets, name)
-
-            return AppRelease(
-                tag = tag,
-                version = version,
-                name = releaseObj["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: tag,
-                notes = releaseObj["body"]?.jsonPrimitive?.content.orEmpty(),
-                apkName = name,
-                apkUrl = url,
-                apkSize = size,
-                sha256 = sha256,
-            )
-        }
-        return null
-    }
-
-    private fun fetchSha256FromSums(assets: JsonArray, targetName: String): String? {
-        val sumsUrl = assets.firstNotNullOfOrNull { a ->
-            val o = a.jsonObject
-            val n = o["name"]?.jsonPrimitive?.content
-            val u = o["browser_download_url"]?.jsonPrimitive?.content
-            if (n == "SHA256SUMS.txt" && u != null && ALLOWED_REPOS.any { u.startsWith("https://github.com/$it/releases/download/") }) u else null
-        } ?: return null
-        return runCatching {
-            val req = Request.Builder().url(sumsUrl).header("User-Agent", Http.BROWSER_UA).build()
-            val text = Http.client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body.string() else "" }
-            text.lineSequence()
-                .map { it.trim() }
-                .firstNotNullOfOrNull { line ->
-                    val parts = line.split(Regex("\\s+"), limit = 2)
-                    if (parts.size == 2 && parts[1].trimStart('*') == targetName) {
-                        parts[0].lowercase().takeIf { it.length == 64 }
-                    } else null
-                }
-        }.getOrNull()
-    }
+    private fun fetchSha256FromSums(sumsUrl: String, targetName: String): String? = runCatching {
+        val req = Request.Builder().url(sumsUrl).header("User-Agent", Http.BROWSER_UA).build()
+        val text = Http.client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body.string() else "" }
+        sha256FromSums(text, targetName)
+    }.getOrNull()
 
     private fun downloadVerifiedApk(release: AppRelease): Result<File> = runCatching {
         val dir = File(context.filesDir, "updates").apply {
@@ -272,8 +214,63 @@ class AppUpdater(
     }
 
     companion object {
-        private const val REPO = "Avaneesh-Inamdar/Stream-Tube-Desktop"
-        private val ALLOWED_REPOS = listOf(REPO, "StreamTubeProject/Stream-Tube-Desktop")
+        private const val REPO = "SmolSame/iruka"
+        private const val FILES = "https://github.com/$REPO/releases/download/"
+        private val APK_NAME = Regex("""Iruka-Android-(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\.apk""")
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * The newest release in GitHub's list with an Android APK above [current], and where its
+         * SHA256SUMS.txt is. A release holds the desktop's files too; those are left alone.
+         */
+        internal fun newestRelease(body: String, current: String): Pair<AppRelease, String?>? {
+            var best: Pair<AppRelease, String?>? = null
+            for (item in json.parseToJsonElement(body).jsonArray) {
+                val obj = item.jsonObject
+                if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
+                val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull ?: continue
+                val assets = obj["assets"] as? JsonArray ?: continue
+                val release = pickApkAsset(tag, obj, assets) ?: continue
+                if (!isNewer(release.version, current)) continue
+                if (best == null || isNewer(release.version, best.first.version)) best = release to sumsUrl(assets)
+            }
+            return best
+        }
+
+        private fun pickApkAsset(tag: String, releaseObj: JsonObject, assets: JsonArray): AppRelease? {
+            for (a in assets) {
+                val obj = a.jsonObject
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                val version = extractApkVersion(name) ?: continue
+                val url = obj["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: continue
+                if (!url.startsWith(FILES)) continue
+                return AppRelease(
+                    tag = tag,
+                    version = version,
+                    name = releaseObj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: tag,
+                    notes = releaseObj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    apkName = name,
+                    apkUrl = url,
+                    apkSize = obj["size"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    sha256 = obj["digest"]?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")?.let(::cleanSha256),
+                )
+            }
+            return null
+        }
+
+        private fun sumsUrl(assets: JsonArray): String? = assets.firstNotNullOfOrNull { a ->
+            val o = a.jsonObject
+            o["browser_download_url"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { o["name"]?.jsonPrimitive?.contentOrNull == "SHA256SUMS.txt" && it.startsWith(FILES) }
+        }
+
+        internal fun sha256FromSums(text: String, targetName: String): String? = text.lineSequence()
+            .map { it.trim().split(Regex("\\s+"), limit = 2) }
+            .firstOrNull { it.size == 2 && it[1].trimStart('*') == targetName }
+            ?.let { cleanSha256(it[0]) }
+
+        private fun cleanSha256(s: String): String? =
+            s.lowercase().takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
 
         /** Release notes as plain text: GitHub's Markdown without its marks, title and download line. */
         internal fun plainNotes(markdown: String): String = markdown.lines()
@@ -286,11 +283,8 @@ class AppUpdater(
             }
             .replace(Regex("\n{2,}"), "\n").trim()
 
-        internal fun extractApkVersion(fileName: String): String? {
-            val stem = fileName.removeSuffix(".apk").removeSuffix(".APK")
-            val m = Regex("""(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)""").find(stem)
-            return m?.groupValues?.getOrNull(1)
-        }
+        /** The version in "Iruka-Android-<version>.apk", or null for any other file. */
+        internal fun extractApkVersion(fileName: String): String? = APK_NAME.matchEntire(fileName)?.groupValues?.get(1)
 
         internal fun isNewer(remote: String, current: String): Boolean = compareVersions(remote, current) > 0
 

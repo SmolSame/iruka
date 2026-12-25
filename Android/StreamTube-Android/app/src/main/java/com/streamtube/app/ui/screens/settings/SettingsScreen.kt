@@ -150,6 +150,7 @@ private fun settingsCategories(context: Context) = listOf(
 )
 
 private val ACCENTS = listOf(
+    0xFF1A76E8 to R.string.settings_accent_iruka,
     0xFFFF0033 to R.string.settings_accent_red,
     0xFF3EA6FF to R.string.settings_accent_blue,
     0xFF2BA640 to R.string.settings_accent_green,
@@ -194,7 +195,7 @@ enum class ExportKind(val fileName: String, val mime: String) {
     NewPipe("newpipe_subscriptions.json", "application/json"),
     Opml("subscriptions.opml", "text/x-opml"),
     Takeout("subscriptions.csv", "text/csv"),
-    Full("streamtube_backup.json", "application/json"),
+    Full("iruka_backup.json", "application/json"),
 }
 
 private fun qualityIndex(list: List<Pair<Int, String>>, v: Int) = list.indexOfFirst { it.first == v }.coerceAtLeast(0)
@@ -473,7 +474,7 @@ private fun downloadItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = list
     PrefItem.Toggle("Audio only by default", "Downloads save just the audio (M4A)", "Downloads save video with audio", s.dlAudioOnly) { e.set(K.dlAudioOnly, it) },
     PrefItem.Toggle("Download on Wi-Fi only", "Downloads wait for an unmetered network", "Downloads use any network", s.dlWifiOnly) { e.set(K.dlWifiOnly, it) },
     PrefItem.Toggle(
-        "Save to Downloads folder", "Files go to Download/Stream Tube, visible to other apps", "Files stay private to Stream Tube",
+        "Save to Downloads folder", "Files go to Download/Iruka, visible to other apps", "Files stay private to Iruka",
         s.dlPublicFolder, enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
     ) { e.set(K.dlPublicFolder, it) },
     PrefItem.Action("Open downloads", null, Icons.AutoMirrored.Outlined.ArrowForward) { e.actions.openDownloads() },
@@ -492,7 +493,7 @@ private fun privacyItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listO
     },
     PrefItem.Custom("Privacy", "account google") {
         Text(
-            "Stream Tube has no account. Everything (subscriptions, history, playlists) stays on this device. Video pages are fetched straight from YouTube; SponsorBlock and DeArrow use hash prefixes so they don't learn what you watch.",
+            "Iruka has no account. Everything (subscriptions, history, playlists) stays on this device. Video pages are fetched straight from YouTube; SponsorBlock and DeArrow use hash prefixes so they don't learn what you watch.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
         )
@@ -501,13 +502,13 @@ private fun privacyItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listO
 
 private fun backupItems(e: SettingsEnv): List<PrefItem> = listOf(
     PrefItem.Group(e.context.getString(R.string.settings_group_import)),
-    PrefItem.Action("Import subscriptions", "Google Takeout CSV, NewPipe JSON, FreeTube, OPML or a Stream Tube backup", Icons.Outlined.FileDownload) { e.pickImport() },
+    PrefItem.Action("Import subscriptions", "Google Takeout CSV, NewPipe JSON, FreeTube, OPML, or an Iruka or Stream Tube backup", Icons.Outlined.FileDownload) { e.pickImport() },
     PrefItem.Action("Restore full backup", "Subscriptions, history, playlists and settings", Icons.Outlined.RestartAlt) { e.pickRestore() },
     PrefItem.Group(e.context.getString(R.string.settings_group_export)),
     PrefItem.Action("Export subscriptions (NewPipe JSON)", "Works with NewPipe, LibreTube, Tubular and others", Icons.Outlined.FileUpload) { e.export(ExportKind.NewPipe) },
     PrefItem.Action("Export subscriptions (OPML)", "For RSS readers", Icons.Outlined.FileUpload) { e.export(ExportKind.Opml) },
     PrefItem.Action("Export subscriptions (YouTube CSV)", "The format of Google Takeout", Icons.Outlined.FileUpload) { e.export(ExportKind.Takeout) },
-    PrefItem.Action("Export full backup", "Everything Stream Tube stores, in one file", Icons.Outlined.FileUpload) { e.export(ExportKind.Full) },
+    PrefItem.Action("Export full backup", "Everything Iruka stores, in one file", Icons.Outlined.FileUpload) { e.export(ExportKind.Full) },
 )
 
 private fun networkItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
@@ -524,12 +525,13 @@ private fun networkItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
 }
 
 private fun aboutItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listOf(
-    PrefItem.Custom("Stream Tube", "version") { AboutHeader() },
+    PrefItem.Custom("Iruka", "version") { AboutHeader() },
     PrefItem.Group(e.context.getString(R.string.settings_group_updates)),
     PrefItem.Custom("App updates", "check update") { UpdateStatusRow(e) },
     PrefItem.Toggle("Check for updates at startup", "Prompts when a new Android APK is released", "Check manually from About", s.checkUpdates) { e.set(K.checkUpdates, it) },
     PrefItem.Toggle("Delete APK after installation", "Removes downloaded update APKs to save storage space", "Downloaded APKs are kept", s.deleteApkAfterInstall) { e.set(K.deleteApkAfterInstall, it) },
     PrefItem.Group(e.context.getString(R.string.settings_group_built_with)),
+    PrefItem.Action("Based on Stream Tube", "by Avaneesh Inamdar (MIT)") { e.actions.openUrl("https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop") },
     PrefItem.Action("NewPipe Extractor", "Reads YouTube without the official API (GPLv3)") { e.actions.openUrl("https://github.com/TeamNewPipe/NewPipeExtractor") },
     PrefItem.Action("SponsorBlock", "sponsor.ajay.app") { e.actions.openUrl("https://sponsor.ajay.app") },
     PrefItem.Action("Return YouTube Dislike", "returnyoutubedislike.com") { e.actions.openUrl("https://returnyoutubedislike.com") },
@@ -753,7 +755,7 @@ fun SettingsScreen(category: String?) {
             busy = "Restoring…"
             val msg = runCatching {
                 val text = readText(context, uri)
-                if (SubscriptionFormats.detect(text) != SubscriptionFormats.Format.StreamTube) error("This isn't a StreamTube backup")
+                if (SubscriptionFormats.detect(text) != SubscriptionFormats.Format.StreamTube) error("This isn't an Iruka or Stream Tube backup")
                 val r = FullBackup.restore(text, c.db, c.settings)
                 "Restored ${r.subscriptions} new subscriptions, ${r.history} history entries and ${r.playlists} playlists"
             }.getOrElse { "Restore failed: ${it.message ?: it::class.java.simpleName}" }

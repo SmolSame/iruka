@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -278,7 +279,7 @@ private fun ActionRow(p: PrefItem.Action) {
     )
 }
 
-/** Accent color swatches, shown as a row of circles with a check on the selected one. */
+/** Accent color swatches, shown as circles with a check on the selected one. */
 @Composable
 internal fun AccentPicker(title: String, summary: String, colors: List<Pair<Long, String>>, selected: Long, enabled: Boolean, onPick: (Long) -> Unit) {
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, label = "accentAlpha")
@@ -289,7 +290,7 @@ internal fun AccentPicker(title: String, summary: String, colors: List<Pair<Long
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             colors.forEach { (argb, name) ->
                 val c = Color(argb)
                 val isSel = argb == selected

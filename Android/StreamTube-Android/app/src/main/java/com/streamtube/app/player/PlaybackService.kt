@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.streamtube.app.MainActivity
+import com.streamtube.app.R
 import com.streamtube.app.StreamTubeApp
 
 /**
@@ -18,6 +20,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply { setSmallIcon(R.drawable.ic_notification) })
         val manager = (application as StreamTubeApp).container.player
         val forwarding = QueuePlayer(manager.player, manager)
         val open = PendingIntent.getActivity(

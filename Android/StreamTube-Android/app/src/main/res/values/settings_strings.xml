@@ -88,12 +88,13 @@
     <string name="settings_rounded_on">Thumbnails have rounded corners</string>
     <string name="settings_rounded_off">Thumbnails reach the screen edges</string>
     <string name="settings_start_page">Start page</string>
-    <string name="settings_start_page_summary">The tab Stream Tube opens on.</string>
+    <string name="settings_start_page_summary">The tab Iruka opens on.</string>
     <string name="settings_grid_columns">Grid columns</string>
     <string name="settings_grid_columns_summary">Automatic fits as many columns as the screen width allows.</string>
     <string name="settings_nav_labels">Navigation bar labels</string>
     <string name="settings_nav_labels_on">Labels are shown under the icons</string>
     <string name="settings_nav_labels_off">Only icons are shown</string>
+    <string name="settings_accent_iruka">Iruka blue</string>
     <string name="settings_accent_red">Red</string>
     <string name="settings_accent_blue">Blue</string>
     <string name="settings_accent_green">Green</string>

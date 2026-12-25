@@ -124,9 +124,10 @@ class LibraryDbTest {
         put(K.blockedKeywords, setOf("drama")) { it.blockedKeywords == setOf("drama") }
         val json = FullBackup.export(db, settings)
         assertEquals(SubscriptionFormats.Format.StreamTube, SubscriptionFormats.detect(json))
+        assertTrue("Stream Tube's own backups carry this key", json.contains("\"streamtube_backup\""))
 
         settings.resetAll()
-        awaitSettings { it.blockedKeywords.isEmpty() && it.accent == 0xFFFF0033 }
+        awaitSettings { it.blockedKeywords.isEmpty() && it.accent == 0xFF1A76E8 }
         val fresh = AppDatabase.build(context, inMemory = true)
         try {
             val r = FullBackup.restore(json, fresh, settings)

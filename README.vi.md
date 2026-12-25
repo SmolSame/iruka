@@ -91,6 +91,7 @@ hay terminal sẽ mở bằng Iruka, link khác vẫn mở bằng trình duyệt
 
 **Trên Android**, app là Stream Tube cho Android mang tên và màu của Iruka: đủ tính năng xem, phát nền, cửa sổ nổi, cử chỉ, tải về,
 nhưng chưa có thanh tua nước, glass và theme như bản máy tính.
+Menu bản Android mới chỉ có tiếng Anh và tiếng Nga.
 
 ## Nên biết
 
@@ -107,4 +108,4 @@ Phím tắt, cách tự build và cách kiểm tra file tải về nằm trong [
 
 [Avaneesh Inamdar](https://github.com/Avaneesh-Inamdar) và mọi người đã làm [Stream Tube](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop):
 phần lớn mã của Iruka đến từ đó. Mã nguồn theo [giấy phép MIT](LICENSE); file Android, Windows và AppImage có kèm thư viện GPL (NewPipe Extractor, mpv, FFmpeg).
-Phim trong ảnh là [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, CC BY 3.0.
+Phim trong ảnh là [Big Buck Bunny](https://peach.blender.org) và các phim mở khác của [Blender Studio](https://studio.blender.org), CC BY.

@@ -88,12 +88,13 @@
     <string name="settings_rounded_on">У миниатюр скруглены углы</string>
     <string name="settings_rounded_off">Миниатюры доходят до краёв экрана</string>
     <string name="settings_start_page">Начальная страница</string>
-    <string name="settings_start_page_summary">Вкладка, которая открывается при запуске Stream Tube.</string>
+    <string name="settings_start_page_summary">Вкладка, которая открывается при запуске Iruka.</string>
     <string name="settings_grid_columns">Количество столбцов</string>
     <string name="settings_grid_columns_summary">В автоматическом режиме количество столбцов зависит от ширины экрана.</string>
     <string name="settings_nav_labels">Подписи на панели навигации</string>
     <string name="settings_nav_labels_on">Под значками отображаются подписи</string>
     <string name="settings_nav_labels_off">Отображаются только значки</string>
+    <string name="settings_accent_iruka">Синий Iruka</string>
     <string name="settings_accent_red">Красный</string>
     <string name="settings_accent_blue">Синий</string>
     <string name="settings_accent_green">Зелёный</string>

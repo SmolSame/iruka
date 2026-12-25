@@ -196,7 +196,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    /** Moves the finished file to Downloads/StreamTube, or the app's own folder before Android 10. */
+    /** Moves the finished file to Downloads/Iruka, or the app's own folder before Android 10. */
     private fun publish(file: File, name: String, mime: String): Pair<String?, String?> {
         val ctx = applicationContext
         if (container.settings.current.dlPublicFolder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -213,7 +213,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return null to uri.toString()
             }
         }
-        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: ctx.filesDir, "Stream Tube").apply { mkdirs() }
+        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: ctx.filesDir, "Iruka").apply { mkdirs() }
         val dest = File(dir, name)
         file.copyTo(dest, overwrite = true)
         return dest.absolutePath to null
@@ -242,8 +242,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setContentIntent(openApp())
             .build()
         runCatching {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ForegroundInfo(e.id.toInt() + 1000, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            else ForegroundInfo(e.id.toInt() + 1000, n)
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ForegroundInfo(PROGRESS_ID + e.id.toInt(), n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else ForegroundInfo(PROGRESS_ID + e.id.toInt(), n)
             setForeground(info)
         }
     }
@@ -256,12 +256,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setAutoCancel(true)
             .setContentIntent(openApp())
             .build()
-        runCatching { notifications.notify(e.id.toInt() + 5000, n) }
+        runCatching { notifications.notify(DONE_ID + e.id.toInt(), n) }
     }
 
     companion object {
         const val KEY_ID = "id"
         const val KEY_QUALITY = "quality"
         const val CHANNEL = "downloads"
+        // Clear of 1001, the id of the player's notification.
+        private const val PROGRESS_ID = 100_000
+        private const val DONE_ID = 200_000
     }
 }

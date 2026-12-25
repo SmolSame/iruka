@@ -82,13 +82,13 @@ class DownloadRepository(
             return name.substring(0, end).trim()
         }
 
-        /** Inserts a pending entry in the public Downloads/StreamTube folder (Android 10+). */
+        /** Inserts a pending entry in the public Downloads/Iruka folder (Android 10+). */
         fun publicOutput(context: Context, fileName: String, mime: String): Uri? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Stream Tube")
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Iruka")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             return context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
