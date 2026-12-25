@@ -117,8 +117,9 @@ impl Stage {
         if let Some(s) = stage.as_ref().filter(|s| s.video == video && !still) {
             let gone = now.duration_since(s.at).as_secs_f32();
             if s.place == place {
-                // a slow frame doesn't make it leap
-                flight = s.flight.map(|(from, age)| (from, age + gone.min(1. / 30.)));
+                // the first frames lay the new page out: a slow one doesn't make it leap;
+                // after that it keeps to the clock, or a slow computer would see it crawl
+                flight = s.flight.map(|(from, age)| (from, age + if age < 0.05 { gone.min(1. / 30.) } else { gone }));
             } else if gone < 0.6 {
                 flight = Some((s.film, 0.));
             }
@@ -299,6 +300,17 @@ mod tests {
             last = drawn.size.width;
         }
         assert_eq!(Stage::go(&mut stage, "a", Place::Wide, at(0., 200.), later(700), false), (at(0., 200.), None));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_slow_computer_sees_it_arrive_in_time() {
+        let (mut stage, start) = (None, Instant::now());
+        let mut go = |ms: u64, place| Stage::go(&mut stage, "a", place, at(if place == Place::Wide { 0. } else { 20. }, 100.), start + Duration::from_millis(ms), false).1;
+        go(0, Place::Docked);
+        // five frames a second
+        assert!(go(200, Place::Wide).is_some());
+        assert!(go(400, Place::Wide).is_some_and(|share| share < 0.5));
+        assert_eq!((3..6).filter(|i| go(i * 200, Place::Wide).is_none()).count(), 1);
     }
 
     #[::core::prelude::v1::test]
