@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::innertube;
 use crate::i18n::{t, tf};
 use crate::api::types::*;
@@ -450,18 +451,18 @@ impl Render for PlaylistPage {
                 div()
                     .flex()
                     .gap_2()
-                    .child(icon_button("pl-dl", "download", cx).bg(p.chip).on_click(cx.listener(|this, _, _, cx| {
+                    .child(icon_button("pl-dl", "download", cx).bg(look::pane(&p)).on_click(cx.listener(|this, _, _, cx| {
                         let vids = this.videos.ready().cloned().unwrap_or_default();
                         crate::downloads::start_many(vids, cx);
                     })))
-                    .child(icon_button("pl-share", "share-2", cx).bg(p.chip).on_click(cx.listener(|this, _, _, cx| {
+                    .child(icon_button("pl-share", "share-2", cx).bg(look::pane(&p)).on_click(cx.listener(|this, _, _, cx| {
                         if let Source::Remote(id) = &this.source {
                             copy_to_clipboard(format!("https://www.youtube.com/playlist?list={id}"), cx);
                         }
                     })))
                     .when_some(remote_info, |d, info| {
                         d.child(
-                            icon_button("pl-save", if saved { "bookmark-check" } else { "bookmark-plus" }, cx).bg(p.chip).on_click(move |_, _, cx| {
+                            icon_button("pl-save", if saved { "bookmark-check" } else { "bookmark-plus" }, cx).bg(look::pane(&p)).on_click(move |_, _, cx| {
                                 store::save_playlist(&info, !saved);
                                 toast(cx, if saved { "Removed from library" } else { "Saved to library" });
                                 cx.refresh_windows();
@@ -472,13 +473,13 @@ impl Render for PlaylistPage {
                         d.child(pill("pl-rm-watched", Some("list-x"), "Remove watched", cx).on_click(cx.listener(|this, _, window, cx| this.remove_watched(window, cx))))
                     })
                     .when_some(local_id.filter(|_| !self.protected), |d, id| {
-                        d.child(icon_button("pl-rename", "pencil", cx).bg(p.chip).on_click(cx.listener(move |_, _, window, cx| {
+                        d.child(icon_button("pl-rename", "pencil", cx).bg(look::pane(&p)).on_click(cx.listener(move |_, _, window, cx| {
                             prompt_text("Rename playlist", "Name", window, cx, move |name, _, cx| {
                                 store::playlist_rename(id, &name);
                                 cx.refresh_windows();
                             });
                         })))
-                        .child(icon_button("pl-del", "trash-2", cx).bg(p.chip).on_click(move |_, window, cx| {
+                        .child(icon_button("pl-del", "trash-2", cx).bg(look::pane(&p)).on_click(move |_, window, cx| {
                             confirm("Delete playlist?", "This cannot be undone.", "Delete", window, cx, move |window, cx| {
                                 store::playlist_delete(id);
                                 navigate(Route::Library, window, cx);
@@ -491,11 +492,9 @@ impl Render for PlaylistPage {
                     .flex()
                     .gap_2()
                     .child(
-                        pill("pl-play", Some("play"), "Play all", cx)
+                        crate::ui::pill_in(Some((p.chip_active_bg, p.chip_active_fg)), "pl-play", Some("play"), "Play all", cx)
                             .flex_1()
                             .justify_center()
-                            .bg(p.chip_active_bg)
-                            .text_color(p.chip_active_fg)
                             .on_click(cx.listener(|this, _, window, cx| this.play(false, 0, window, cx))),
                     )
                     .child(pill("pl-shuffle", Some("shuffle"), "Shuffle", cx).flex_1().justify_center().on_click(cx.listener(|this, _, window, cx| this.play(true, 0, window, cx)))),
@@ -520,7 +519,7 @@ impl Render for PlaylistPage {
                             .px_3()
                             .h_8()
                             .rounded_full()
-                            .bg(p.chip)
+                            .bg(look::pane(&p))
                             .child(icon("search").size_4().text_color(p.text2))
                             .child(div().flex_1().child(gpui_kit::component::input::Input::new(f).appearance(false).cleanable(true))),
                     );

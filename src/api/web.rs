@@ -9,7 +9,10 @@
 //! Signing in happens in a real browser (Edge, Chrome, Brave or Chromium) started
 //! with its own empty profile. The app reads that profile's youtube.com cookies over
 //! the browser's local debugging pipe once sign-in is done, then closes the browser
-//! and deletes the profile. Nothing else from the user's browsers is read.
+//! and deletes the profile. Alternatively the person picks a Firefox-family browser
+//! they are already signed in with, and its youtube.com cookies are used (`firefox`).
+//! Nothing else from the user's browsers is read.
+pub mod firefox;
 use super::http;
 use anyhow::{Context, Result, anyhow};
 use parking_lot::Mutex;
@@ -23,6 +26,7 @@ use std::time::{Duration, Instant};
 /// Fallback WEB client version if the live one can't be fetched; the account's
 /// calls prefer `reporting::web_client_version()`.
 pub(super) const WEB_VERSION: &str = "2.20261125.00.00";
+const REFUSED: &str = "YouTube refused the browser session";
 const ORIGIN: &str = "https://www.youtube.com";
 const SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fwww.youtube.com%252F";
 
@@ -31,9 +35,15 @@ struct Session {
     cookies: BTreeMap<String, String>,
     account: Option<String>,
     #[serde(default)]
+    handle: Option<String>,
+    #[serde(default)]
     page_id: Option<String>,
     #[serde(default)]
     history_key: Option<u64>,
+    /// The Firefox-family browser this session is shared with. The browser keeps
+    /// renewing its cookies, so they are read from it again (see [`renew`]).
+    #[serde(default)]
+    browser: Option<String>,
     #[serde(skip)]
     identity: Arc<()>,
 }
@@ -84,6 +94,22 @@ pub fn account_name() -> Option<String> {
     stored_account_name()
 }
 
+/// The @handle of the account the browser session belongs to.
+pub fn account_handle() -> Option<String> {
+    active_session().and_then(|s| s.handle.clone())
+}
+
+/// Asks for the handle of a session stored before handles were kept.
+pub fn learn_handle() {
+    let Some(old) = active_session().filter(|s| s.handle.is_none()) else { return };
+    let Ok((_, Some(handle))) = fetch_account(&old) else { return };
+    let mut s = session().lock();
+    let Some(now) = s.as_ref().filter(|s| Arc::ptr_eq(&s.identity, &old.identity)) else { return };
+    let fresh = Session { handle: Some(handle), ..(**now).clone() };
+    save(Some(&fresh));
+    *s = Some(Arc::new(fresh));
+}
+
 /// YouTube answered the stored browser session as signed out (its cookies expired or
 /// were rotated): it still looks connected, but history reporting no longer counts (#519).
 static EXPIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -106,6 +132,7 @@ pub fn logged_out(response: &Value) -> bool {
 }
 
 pub fn disconnect() {
+    keep_chips(Vec::new());
     let mut s = session().lock();
     *s = None;
     save(None);
@@ -114,12 +141,84 @@ pub fn disconnect() {
 
 /// Stores a set of youtube.com cookies and checks they belong to a signed-in account.
 fn connect(cookies: BTreeMap<String, String>, page_id: Option<String>) -> Result<String> {
+    connect_shared(cookies, page_id, None)
+}
+
+/// Uses the YouTube session of a Firefox-family browser the person picked.
+pub fn connect_browser(browser: &str) -> Result<String> {
+    connect_shared(firefox::cookies(browser)?, None, Some(browser.to_string()))
+}
+
+/// The browser on this computer the session is shared with, if it is.
+pub fn shared_with() -> Option<&'static str> {
+    let browser = session().lock().as_ref()?.browser.clone()?;
+    firefox::browsers().into_iter().find(|name| *name == browser)
+}
+
+/// When a shared session's cookies were last read from the browser.
+static RENEWED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Google changes some of a session's cookies every now and then, and the browser
+/// gets the new ones. An app left open for long reads them again this often.
+const RENEW_AFTER: Duration = Duration::from_secs(20 * 60);
+
+/// Reads a shared session's cookies from its browser again when they are old, or
+/// at once with `now` (YouTube just refused them). Whether they changed.
+fn renew(now: bool) -> bool {
+    let Some(old) = session().lock().clone() else { return false };
+    let Some(browser) = &old.browser else { return false };
+    let mut last = RENEWED.lock();
+    let wait = if now { Duration::from_secs(20) } else { RENEW_AFTER };
+    if last.is_some_and(|at| at.elapsed() < wait) {
+        return false;
+    }
+    *last = Some(Instant::now());
+    let cookies = match firefox::cookies(browser) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("iruka: {e:#}");
+            return false;
+        }
+    };
+    if cookies == old.cookies {
+        return false;
+    }
+    let same = ["SAPISID", "__Secure-3PAPISID"].iter().all(|k| cookies.get(*k) == old.cookies.get(*k));
+    let mut fresh = Session { cookies, ..(*old).clone() };
+    if !same {
+        // signed in anew over there, maybe as someone else: a new session here too
+        keep_chips(Vec::new());
+        fresh = Session { cookies: fresh.cookies, browser: fresh.browser, history_key: Some(rand::random()), ..Default::default() };
+        match fetch_account(&fresh) {
+            Ok((name, handle)) => {
+                fresh.account = Some(name);
+                fresh.handle = handle;
+            }
+            Err(e) => {
+                eprintln!("iruka: {e:#}");
+                return false;
+            }
+        }
+    }
+    let mut s = session().lock();
+    // disconnected or connected anew meanwhile
+    if !s.as_ref().is_some_and(|s| Arc::ptr_eq(s, &old)) {
+        return false;
+    }
+    save(Some(&fresh));
+    *s = Some(Arc::new(fresh));
+    EXPIRED.store(false, std::sync::atomic::Ordering::SeqCst);
+    true
+}
+
+fn connect_shared(cookies: BTreeMap<String, String>, page_id: Option<String>, browser: Option<String>) -> Result<String> {
     if !has_login(&cookies) {
         return Err(anyhow!("These cookies aren't from a signed-in YouTube session."));
     }
-    let mut candidate = Session { cookies, page_id, history_key: Some(rand::random()), ..Default::default() };
-    let name = fetch_account_name(&candidate).context("YouTube didn't accept the session")?;
+    let mut candidate = Session { cookies, page_id, browser, history_key: Some(rand::random()), ..Default::default() };
+    let (name, handle) = fetch_account(&candidate).context("YouTube didn't accept the session")?;
     candidate.account = Some(name.clone());
+    candidate.handle = handle;
+    keep_chips(Vec::new());
     let mut s = session().lock();
     save(Some(&candidate));
     *s = Some(Arc::new(candidate));
@@ -222,8 +321,38 @@ pub(crate) fn web_call_for_session(identity: &Arc<()>, endpoint: &str, body: Val
 }
 
 pub fn web_call(endpoint: &str, body: Value) -> Result<Value> {
-    let connected = active_session().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
-    web_call_with_session(&connected, endpoint, body)
+    call_renewed(active_session, endpoint, body)
+}
+
+/// Asks as the session `current` gives, with cookies as new as its browser has them.
+fn call_renewed(current: impl Fn() -> Option<Arc<Session>>, endpoint: &str, body: Value) -> Result<Value> {
+    renew(false);
+    let connected = current().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
+    let answer = web_call_with_session(&connected, endpoint, body.clone());
+    // Only an answer that says YouTube didn't know the account is asked again (anything
+    // else may have been carried out, like a chat message): a shared session may have
+    // moved on in its browser, or another call has just read it again.
+    if refused(&answer) {
+        renew(true);
+        if let Some(now) = current().filter(|s| !Arc::ptr_eq(s, &connected)) {
+            let answer = web_call_with_session(&now, endpoint, body);
+            known_again(&answer);
+            return answer;
+        }
+    }
+    known_again(&answer);
+    answer
+}
+
+fn refused(answer: &Result<Value>) -> bool {
+    answer.as_ref().map_or_else(|e| e.to_string().contains(REFUSED), logged_out)
+}
+
+/// YouTube knows the account in this answer, so the session is not expired after all.
+fn known_again(answer: &Result<Value>) {
+    if answer.as_ref().is_ok_and(|r| r.pointer("/responseContext/mainAppWebResponseContext/loggedOut").and_then(Value::as_bool) == Some(false)) {
+        EXPIRED.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 fn web_call_with_session(session: &Session, endpoint: &str, mut body: Value) -> Result<Value> {
@@ -248,7 +377,7 @@ fn web_call_with_session(session: &Session, endpoint: &str, mut body: Value) -> 
         &format!("https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"), &body, &headers,
     )?;
     if status == 401 || status == 403 {
-        return Err(anyhow!("YouTube refused the browser session (HTTP {status}). Connect it again."));
+        return Err(anyhow!("{REFUSED} (HTTP {status}). Connect it again."));
     }
     if !(200..300).contains(&status) {
         return Err(anyhow!("HTTP {status}"));
@@ -267,12 +396,14 @@ fn add_page_id<'a>(headers: &mut Vec<(&'static str, &'a str)>, session: &'a Sess
     }
 }
 
-fn fetch_account_name(session: &Session) -> Result<String> {
+/// The account's name and, when it has a channel, its @handle.
+fn fetch_account(session: &Session) -> Result<(String, Option<String>)> {
     let r = web_call_with_session(session, "account/account_menu", json!({}))?;
     let header = crate::api::json::find(&r, "activeAccountHeaderRenderer").ok_or_else(|| anyhow!("not signed in"))?;
     let name = header.get("accountName").map(crate::api::json::text).filter(|s| !s.is_empty());
     let handle = header.get("channelHandle").map(crate::api::json::text).filter(|s| !s.is_empty());
-    name.or(handle).ok_or_else(|| anyhow!("not signed in"))
+    let shown = name.or_else(|| handle.clone()).ok_or_else(|| anyhow!("not signed in"))?;
+    Ok((shown, handle))
 }
 
 fn active_session() -> Option<Arc<Session>> {
@@ -304,33 +435,105 @@ impl HistorySession {
             return None;
         }
         let active = session().lock();
-        active.as_ref().filter(|s| Arc::ptr_eq(s, &self.0)).map(|_| f())
+        // the same sign-in, also after its cookies were renewed
+        active.as_ref().filter(|s| Arc::ptr_eq(&s.identity, &self.0.identity)).map(|_| f())
     }
 
     pub(super) fn call(&self, endpoint: &str, body: Value) -> Result<Value> {
         anyhow::ensure!(self.if_current(|| ()).is_some(), "YouTube history account changed");
-        web_call_with_session(&self.0, endpoint, body)
+        let ours = || active_session().filter(|s| Arc::ptr_eq(&s.identity, &self.0.identity));
+        call_renewed(ours, endpoint, body)
     }
 
     pub(super) fn cookie_header(&self) -> String {
-        cookie_header(&self.0)
+        cookie_header(&self.latest())
+    }
+
+    /// The session with the cookies it has now.
+    fn latest(&self) -> Arc<Session> {
+        session().lock().as_ref().filter(|s| Arc::ptr_eq(&s.identity, &self.0.identity)).unwrap_or(&self.0).clone()
     }
 }
 
-/// Regular videos of a page, without the Shorts shelf (its items carry no channel or length).
+/// Regular videos and mixes of a page, without the Shorts shelf (its items carry no channel or length).
 fn long_videos(p: crate::api::types::Page) -> crate::api::types::Page {
     use crate::api::types::Item;
     let mut seen = std::collections::HashSet::new();
-    crate::api::types::Page {
-        items: p.items.into_iter().filter(|i| matches!(i, Item::Video(v) if !v.is_short && !v.channel_name.is_empty() && seen.insert(v.id.clone()))).collect(),
-        continuation: p.continuation,
+    let mut keep = |i: &Item| match i {
+        Item::Video(v) => !v.is_short && !v.channel_name.is_empty() && seen.insert(v.id.clone()),
+        Item::Playlist(p) => !p.title.is_empty() && seen.insert(p.id.clone()),
+        Item::Channel(_) => false,
+    };
+    crate::api::types::Page { items: p.items.into_iter().filter(|i| keep(i)).collect(), continuation: p.continuation }
+}
+
+/// One of the tabs youtube.com puts over the account's home feed: its name and what asks for its videos.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Chip {
+    pub name: String,
+    token: String,
+}
+
+/// The tabs in a home feed's answer. "All" is the feed itself, so it isn't among them.
+fn parse_chips(r: &Value) -> Vec<Chip> {
+    let mut found = Vec::new();
+    crate::api::json::find_all(r, "chipCloudChipRenderer", &mut found);
+    let mut chips: Vec<Chip> = Vec::new();
+    for c in found {
+        let name = c.get("text").map(crate::api::json::text).unwrap_or_default().trim().to_string();
+        let token = crate::api::json::find(c, "continuationCommand").and_then(|c| c.get("token")).and_then(Value::as_str);
+        let Some(token) = token.filter(|_| c.get("isSelected").and_then(Value::as_bool) != Some(true)) else { continue };
+        if !name.is_empty() && chips.iter().all(|c| c.name != name) {
+            chips.push(Chip { name, token: token.to_string() });
+        }
+    }
+    chips
+}
+
+const CHIPS: &str = "home_chips";
+
+/// The tabs of the last home feed, kept across launches so that they are there at the start.
+fn known_chips() -> &'static Mutex<Arc<Vec<Chip>>> {
+    static C: OnceLock<Mutex<Arc<Vec<Chip>>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(Arc::new(crate::store::kv_get(CHIPS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())))
+}
+
+fn keep_chips(chips: Vec<Chip>) {
+    let mut known = known_chips().lock();
+    if **known != chips {
+        crate::store::kv_set(CHIPS, &serde_json::to_string(&chips).unwrap_or_default());
+        *known = Arc::new(chips);
     }
 }
 
-/// The account's own home feed, the same one youtube.com shows.
+/// The account's own tabs over its home feed, in YouTube's order. Empty when there is no browser session.
+pub fn chips() -> Arc<Vec<Chip>> {
+    if connected() { known_chips().lock().clone() } else { Arc::default() }
+}
+
+/// The account's own home feed, the same one youtube.com shows. Its tabs are then in [`chips`].
 pub fn home() -> Result<crate::api::types::Page> {
+    let identity = session_identity();
     let r = web_call("browse", json!({ "browseId": "FEwhat_to_watch" }))?;
+    let chips = parse_chips(&r);
+    // not those of an account that was left meanwhile
+    if !chips.is_empty() && !logged_out(&r) && identity.is_some_and(|i| is_current_session(&i)) {
+        keep_chips(chips);
+    }
     Ok(long_videos(crate::api::innertube::collect_items(&r)))
+}
+
+/// The feed of one of the account's tabs.
+pub fn chip_feed(name: &str) -> Result<crate::api::types::Page> {
+    let ask = || chips().iter().find(|c| c.name == name).map(|c| browse_continue(&c.token));
+    if let Some(Ok(page)) = ask()
+        && !page.items.is_empty()
+    {
+        return Ok(page);
+    }
+    // what asks for a tab gets old: a new home feed brings new ones
+    home()?;
+    ask().unwrap_or_else(|| Ok(Default::default()))
 }
 
 /// Next page of a feed loaded with the browser session.
@@ -1139,5 +1342,73 @@ mod devtools_pipe_tests {
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&profile);
         assert!(ok.is_some(), "no reply over the DevTools pipe");
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn tabs_of_the_home_feed() {
+        let chip = |name: &str, token: &str, on: bool| {
+            json!({ "chipCloudChipRenderer": { "text": { "runs": [{ "text": name }] }, "isSelected": on,
+                "navigationEndpoint": { "continuationCommand": { "token": token } } } })
+        };
+        let r = json!({ "header": { "feedFilterChipBarRenderer": { "contents": [
+            chip("All", "a", true), chip("Live", "l", false), chip("Blue Archive", "b", false), chip("Live", "again", false),
+            { "chipCloudChipRenderer": { "text": { "simpleText": "No way in" } } },
+        ] } } });
+        let names: Vec<_> = parse_chips(&r).into_iter().map(|c| (c.name, c.token)).collect();
+        assert_eq!(names, [("Live".to_string(), "l".to_string()), ("Blue Archive".into(), "b".into())]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn mixes_stay_in_the_feed_and_shorts_do_not() {
+        use crate::api::types::*;
+        let video = |id: &str, short, channel: &str| Item::Video(VideoItem { id: id.into(), is_short: short, is_live: true, channel_name: channel.into(), ..Default::default() });
+        let mix = Item::Playlist(PlaylistItem { id: "RDx".into(), title: "Mix".into(), ..Default::default() });
+        let page = Page { items: vec![video("a", false, "c"), video("b", true, "c"), video("d", false, ""), mix.clone(), mix], continuation: None };
+        assert_eq!(long_videos(page).items.len(), 2);
+    }
+
+    /// The history of an account whose cookies went stale here while its browser got new ones.
+    /// Only reads. Needs a data folder of its own: `IRUKA_BROWSER=Floorp XDG_DATA_HOME=<empty>`.
+    #[::core::prelude::v1::test]
+    #[ignore = "needs a browser signed in to YouTube"]
+    fn history_takes_new_cookies_from_the_browser() {
+        let browser = std::env::var("IRUKA_BROWSER").expect("IRUKA_BROWSER");
+        assert!(!has_stored_session(), "not with somebody's own data");
+        let mut cookies = firefox::cookies(&browser).unwrap();
+        for name in ["SID", "__Secure-1PSID", "__Secure-3PSID"] {
+            cookies.insert(name.into(), "stale".into());
+        }
+        let stale = Session { cookies, browser: Some(browser), history_key: Some(1), ..Default::default() };
+        assert!(web_call_with_session(&stale, "browse", json!({ "browseId": "FEhistory" })).map_or(true, |r| logged_out(&r)));
+        *session().lock() = Some(Arc::new(stale));
+        // read a moment ago, so only the refusal makes it look again
+        *RENEWED.lock() = Instant::now().checked_sub(Duration::from_secs(30));
+        let page = HistorySession::current().unwrap().call("browse", json!({ "browseId": "FEhistory" }));
+        let (ok, told) = (page.is_ok_and(|r| !logged_out(&r)), expired());
+        disconnect();
+        assert!(ok && !told);
+    }
+
+    /// The home feed and its tabs with the session of a browser on this computer:
+    /// `IRUKA_BROWSER=Floorp`. Prints names and counts only.
+    #[::core::prelude::v1::test]
+    #[ignore = "needs a browser signed in to YouTube"]
+    fn home_of_a_browser() {
+        let browser = std::env::var("IRUKA_BROWSER").expect("IRUKA_BROWSER");
+        let s = Session { cookies: firefox::cookies(&browser).unwrap(), ..Default::default() };
+        let ask = |body| web_call_with_session(&s, "browse", body).unwrap();
+        let home = ask(json!({ "browseId": "FEwhat_to_watch" }));
+        assert!(!logged_out(&home));
+        let chips = parse_chips(&home);
+        assert!(!chips.is_empty());
+        for c in chips {
+            let page = long_videos(crate::api::innertube::collect_items(&ask(json!({ "continuation": c.token }))));
+            println!("{}: {} items, more: {}", c.name, page.items.len(), page.continuation.is_some());
+        }
     }
 }

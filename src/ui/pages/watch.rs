@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::innertube;
 use crate::i18n::{t as translate, tf};
 use crate::api::json::compact_number;
@@ -42,6 +43,8 @@ pub(crate) struct CommentDraft {
 }
 
 pub struct WatchPage {
+    /// theater, window or screen: how the page is laid out
+    stage: look::Turn,
     id: String,
     player: Entity<Player>,
     playlist_id: Option<String>,
@@ -188,14 +191,6 @@ impl WatchPage {
                         cx.notify();
                     }
                 }
-                // Re-rendering the page lays out every comment, queue row and related
-                // video again, so only do it when the glow is actually shown (#307, #332)
-                PlayerEvent::Ambient => {
-                    let s = store::settings_snapshot();
-                    if s.ambient_mode && !s.theater_mode && !cx.global::<UiState>().fullscreen && !crate::ui::music::on(cx) {
-                        cx.notify();
-                    }
-                }
                 _ => {}
             }
         });
@@ -253,6 +248,7 @@ impl WatchPage {
             comment_timed: false,
             comments_open: false,
             narrow: false,
+            stage: Default::default(),
             timed_ticker: None,
             timed_shown: 0,
             replies: HashMap::new(),
@@ -934,7 +930,7 @@ impl WatchPage {
                                             .items_center()
                                             .h_9()
                                             .rounded_full()
-                                            .bg(p.chip)
+                                            .bg(look::pane(&p))
                                             .text_sm()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(p.text)
@@ -949,7 +945,7 @@ impl WatchPage {
                                                     .pr_3()
                                                     .rounded_l_full()
                                                     .cursor_pointer()
-                                                    .hover(move |st| st.bg(p.hover))
+                                                    .hover(move |st| st.bg(look::lit(&p)))
                                                     .active(move |st| st.bg(p.pressed()))
                                                     .child(rating_icon(1, rating, self.rating_pop, p.text, px(20.)))
                                                     .child(likes)
@@ -975,7 +971,7 @@ impl WatchPage {
                                                     .pr_4()
                                                     .rounded_r_full()
                                                     .cursor_pointer()
-                                                    .hover(move |st| st.bg(p.hover))
+                                                    .hover(move |st| st.bg(look::lit(&p)))
                                                     .active(move |st| st.bg(p.pressed()))
                                                     .child(rating_icon(-1, rating, self.rating_pop, p.text, px(20.)))
                                                     .when_some(dislikes, |d, t| d.child(t))
@@ -1042,8 +1038,8 @@ impl WatchPage {
             .gap_2()
             .p_3()
             .rounded_xl()
-            .bg(p.chip)
-            .when(!expanded, |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)))
+            .bg(look::pane(&p))
+            .when(!expanded, |d| d.cursor_pointer().hover(move |s| s.bg(look::lit(&p))))
             .on_click(cx.listener(|this, _, window, cx| {
                 if has_text_selection(window, cx) {
                     return;
@@ -1079,7 +1075,7 @@ impl WatchPage {
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.link)
                                         .cursor_pointer()
-                                        .hover(move |s| s.bg(p.hover))
+                                        .hover(move |s| s.bg(look::lit(&p)))
                                         .child(translate("View all"))
                                         .on_click(|_, window, cx| {
                                             cx.stop_propagation();
@@ -1101,7 +1097,7 @@ impl WatchPage {
                                 .p_1()
                                 .rounded_lg()
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(p.hover))
+                                .hover(move |s| s.bg(look::lit(&p)))
                                 .when_some(c.thumbnail.clone(), |d, th| d.child(img(SharedString::from(th)).w(px(152.)).h(px(86.)).rounded(radius)))
                                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).text_ellipsis().line_clamp(2).child(c.title.clone()))
                                 .child(div().text_xs().text_color(p.link).child(crate::api::json::format_duration(t as u64)))
@@ -1319,7 +1315,7 @@ impl WatchPage {
                                     .flex().items_center().gap_1().p_1().rounded_md()
                                     .child(icon("thumbs-up").size_4().text_color(if c.actions.liked { p.link } else { p.text2 }))
                                     .child(c.likes.clone())
-                                    .when(can_react, |button| button.cursor_pointer().hover(move |s| s.bg(p.hover))
+                                    .when(can_react, |button| button.cursor_pointer().hover(move |s| s.bg(look::lit(&p)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_comment_like(comment.clone(), cx))))
                             })
                             .child(icon("thumbs-down").size_4().text_color(p.text2))
@@ -1425,9 +1421,9 @@ impl WatchPage {
             .mt_4()
             .p_3()
             .rounded_xl()
-            .bg(p.chip)
+            .bg(look::pane(&p))
             .cursor_pointer()
-            .hover(move |s| s.bg(p.hover))
+            .hover(move |s| s.bg(look::lit(&p)))
             .flex()
             .flex_col()
             .gap_2()
@@ -1480,7 +1476,9 @@ impl WatchPage {
                 .gap_6()
                 .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child({
                     let n = data.count_text.clone().or(w.comment_count_text.clone()).unwrap_or_default();
-                    if n.to_lowercase().contains("comment") { n } else { tf!("{0} Comments", n).trim().to_string() }
+                    let low = n.to_lowercase();
+                    // YouTube may have written the word itself, in its own language
+                    if low.contains("comment") || low.contains(&translate("Comments").to_lowercase()) { n } else { tf!("{0} Comments", n).trim().to_string() }
                 }))
                 .child(
                     div()
@@ -1571,7 +1569,7 @@ impl WatchPage {
                                 .flex()
                                 .items_center()
                                 .rounded_md()
-                                .bg(p.chip)
+                                .bg(look::pane(&p))
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.link)
@@ -1700,7 +1698,7 @@ impl WatchPage {
                     .py_2()
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.hover))
-                    .hover(move |s| s.bg(p.hover))
+                    .hover(move |s| s.bg(look::lit(&p)))
                     .child(match c.thumbnail.clone() {
                         Some(th) => img(SharedString::from(th)).w(px(112.)).h(px(63.)).flex_none().rounded(radius).into_any_element(),
                         None => div()
@@ -1940,7 +1938,7 @@ impl WatchPage {
 
     /// Music mode's "Now playing": the cover art (or the video) and what plays next,
     /// laid out like YouTube Music.
-    fn render_now_playing(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_now_playing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::ui::music;
         let p = pal(cx);
         let ui = *cx.global::<UiState>();
@@ -1973,7 +1971,7 @@ impl WatchPage {
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
+                .when(active, |d| d.bg(look::tinted(p.chip_active_bg, &p)).text_color(p.chip_active_fg))
                 .when(!active, |d| d.text_color(p.text2).hover(|s| s.text_color(p.text)))
                 .child(translate(label).to_string())
                 .on_click(move |_, _, cx| music::set_video(video, cx))
@@ -1982,7 +1980,7 @@ impl WatchPage {
             .flex()
             .items_center()
             .gap_3()
-            .child(div().flex().gap_1().p_1().rounded_full().bg(p.chip).child(segment("Song", false)).child(segment("Video", true)))
+            .child(div().flex().gap_1().p_1().rounded_full().bg(look::pane(&p)).child(segment("Song", false)).child(segment("Video", true)))
             // back to the regular watch page with comments and related videos
             .child(pill("music-leave", Some("x"), "Leave music mode", cx).on_click(|_, _, cx| music::set(false, cx)));
         let art = if m.video {
@@ -2003,7 +2001,7 @@ impl WatchPage {
                 .on_scroll(|ev, _, cx| music::scroll_volume(ev, cx))
                 .on_click(move |_, _, cx| pl.update(cx, |p, cx| p.toggle_pause_with_feedback(cx)))
                 .child(music::cover(&id, px(12.)))
-                .children(crate::player::view::feedback_layers(feedback, feedback_serial, None, false))
+                .children(crate::player::view::feedback_layers(feedback, feedback_serial, None, false, window, cx))
                 .into_any_element()
         };
         let left = div()
@@ -2049,7 +2047,7 @@ impl WatchPage {
                         .rounded_md()
                         .cursor_pointer()
                         .when(current, |d| d.bg(p.surface2))
-                        .hover(move |s| s.bg(p.hover))
+                        .hover(move |s| s.bg(look::lit(&p)))
                         .on_click(move |_, _, cx| pl.update(cx, |p, cx| p.play_queue_index(i, cx)))
                         .child(
                             div()
@@ -2216,6 +2214,9 @@ impl Render for WatchPage {
         let ui = *cx.global::<UiState>();
         let settings = store::settings_snapshot();
         let theater = settings.theater_mode;
+        // the page is laid out anew: what is below and beside the film comes in with it
+        self.stage.to(if ui.fullscreen { 2 } else { usize::from(theater) });
+        let stage = self.stage.count;
         // infinite scroll: comments, then related
         let offset: f32 = self.scroll.offset().y.into();
         let scrolled_since_load = self.last_auto_load_offset.is_none_or(|y| (offset - y).abs() > 80.0);
@@ -2300,7 +2301,7 @@ impl Render for WatchPage {
                 .into_any_element();
         }
         if crate::ui::music::on(cx) {
-            return self.render_now_playing(cx);
+            return self.render_now_playing(window, cx);
         }
         let vp = ui.viewport;
         let avail = vp.width - px(48.);
@@ -2309,11 +2310,11 @@ impl Render for WatchPage {
         self.narrow = !two_col;
         // the main column grows with the window, as long as the player still fits
         // below the top bar with the start of the title showing (#230)
-        let max_primary = ((vp.height - px(56. + 120.)) * (16. / 9.)).max(px(1280.));
+        let max_primary = ((vp.height - ui.top_inset.max(px(56.)) - px(24. + 70. + crate::ui::slot::DOCK)) * (16. / 9.)).max(px(1120.));
         let primary_w = if two_col { (avail - side_w - px(24.)).min(max_primary) } else { avail };
         let full_height = theater && settings.theater_full_height;
         let player_h = if theater {
-            (vp.width * (9. / 16.)).min(vp.height - px(56. + 120.))
+            (vp.width * (9. / 16.)).min(vp.height - ui.top_inset.max(px(56.)) - px(120.))
         } else {
             primary_w * (9. / 16.)
         };
@@ -2343,27 +2344,42 @@ impl Render for WatchPage {
             .children(chat_panel)
             .children(queue_panel)
             .children(related);
-        // ambient mode: a soft glow in the picture's colours around the player
-        let glow = (!theater && settings.ambient_mode)
-            .then(|| crate::player::controller::player(cx).read(cx).ambient)
-            .flatten()
-            .map(|c| {
-                let mut h: Hsla = c.into();
-                h.a = if pal(cx).dark { 0.55 } else { 0.35 };
-                h
-            });
-        let player_box = div()
-            .w(if theater { vp.width } else { primary_w })
-            .h(player_h)
-            .flex_none()
-            .when(theater, |d| d.bg(black()))
-            .when(!theater, |d| d.rounded_xl().overflow_hidden())
-            .when(full_height, |d| d.w_full().h_full())
-            .when_some(glow, |d, color| {
-                d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(90.), spread_radius: px(12.), inset: false }])
-            })
-            .child(crate::ui::slot::player_slot(cx));
+        // ambient mode: the picture's light on the page around it, brighter by night
+        let film_w = if theater { vp.width } else { primary_w };
+        let light = (settings.ambient_mode && !full_height).then(|| {
+            let (side, end) = (player_h * 0.95, player_h * 0.8);
+            let dark = pal(cx).dark;
+            let strength = settings.ambient_strength / 100. * if dark { 1.0 } else { 0.95 };
+            div()
+                .absolute()
+                .left(-side)
+                .top(-end)
+                .w(film_w + side * 2.)
+                .h(player_h + end * 2.)
+                // the film may still be on its way here, and there is a hole in the light where it goes
+                .with_animation(("stage-light", stage), crate::ui::look::settle(950).with_easing(|t| crate::ui::look::glide((t - 0.36).max(0.) / 0.64)), move |d, t| {
+                    d.bg(Background::film_light(side / (film_w + side * 2.), end / (player_h + end * 2.), strength * t, !dark))
+                })
+        });
+        let player_box = if theater {
+            div().relative().w(vp.width).h(player_h).flex_none().children(light).when(full_height, |d| d.w_full().h_full()).child(div().size_full().relative().child(crate::ui::slot::player_slot(cx)))
+        } else {
+            // the film, and the controls below it instead of on it
+            div()
+                .relative()
+                .w(primary_w)
+                .h(player_h + px(crate::ui::slot::DOCK))
+                .flex_none()
+                .children(light)
+                .child(crate::ui::slot::docked_player_slot(cx))
+        };
 
+        let come_in = |content: Div, name: &'static str| -> Div {
+            if stage == 0 {
+                return content;
+            }
+            div().flex_none().child(content.with_animation((name, stage), crate::ui::look::settle(460), |d, t| d.relative().opacity(t).top(px(44. * (1. - t)))))
+        };
         let body = if theater {
             return page_scroll("watch-scroll", &self.scroll)
                 .flex_col()
@@ -2376,8 +2392,8 @@ impl Render for WatchPage {
                         .px_6()
                         .pb_24()
                         .when(!two_col, |d| d.flex_col())
-                        .child(div().w(primary_w).flex_none().child(primary_info))
-                        .child(div().pt_3().child(secondary)),
+                        .child(come_in(div().w(primary_w).flex_none().child(primary_info), "stage-info"))
+                        .child(come_in(div().pt_3().child(secondary), "stage-side")),
                 )
                 .into_any_element();
         } else {
@@ -2389,8 +2405,8 @@ impl Render for WatchPage {
                 .pt_6()
                 .pb_24()
                 .when(!two_col, |d| d.flex_col())
-                .child(div().flex().flex_col().w(primary_w).flex_none().child(player_box).child(primary_info))
-                .child(secondary)
+                .child(div().flex().flex_col().w(primary_w).flex_none().child(player_box).child(come_in(div().w_full().child(primary_info), "stage-info")))
+                .child(come_in(secondary, "stage-side"))
         };
         page_scroll("watch-scroll", &self.scroll).child(body).into_any_element()
     }
@@ -2609,7 +2625,7 @@ fn channel_menu_items(channel: &ChannelItem, subscribed: bool) -> Vec<crate::ui:
         }));
         let yt_id = channel.id.clone();
         items.push(crate::ui::app::MenuItem::new("globe", translate("Open on YouTube"), move |_, _| {
-            let _ = open::that(format!("https://www.youtube.com/channel/{yt_id}"));
+            crate::browser::open(&format!("https://www.youtube.com/channel/{yt_id}"));
         }));
         let sub_ch = channel.clone();
         let (sub_icon, sub_label) = if subscribed {

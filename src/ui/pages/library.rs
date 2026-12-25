@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::history::{Account, Entry};
 use crate::i18n::{t as translate, tf};
 use crate::store;
@@ -17,6 +18,7 @@ enum HistTab {
 }
 
 pub struct HistoryPage {
+    turn: crate::ui::look::Turn,
     filter: Entity<InputState>,
     scroll: ScrollHandle,
     limit: usize,
@@ -38,6 +40,7 @@ impl HistoryPage {
         let account = Account::current();
         let tab = if account.is_some() { HistTab::Account } else { HistTab::Device };
         let mut s = Self {
+            turn: Default::default(),
             filter,
             scroll: ScrollHandle::new(),
             limit: 100,
@@ -249,7 +252,7 @@ impl HistoryPage {
                     .py_2()
                     .rounded_lg()
                     .cursor_pointer()
-                    .hover(|d| d.bg(p.hover))
+                    .hover(|d| d.bg(look::lit(&p)))
                     .on_click(move |_, window, cx| navigate(Route::Search(a.clone()), window, cx))
                     .child(icon("history").size_4().text_color(p.text2))
                     .child(div().flex_1().min_w_0().truncate().text_color(p.text).child(item))
@@ -296,6 +299,7 @@ impl Render for HistoryPage {
         } else {
             vec![(HistTab::Device, "Watched"), (HistTab::Searches, "Searches")]
         };
+        self.turn.to(tab_defs.iter().position(|(t, _)| *t == self.tab).unwrap_or(0));
         for (t, label) in tab_defs {
             tabs = tabs.child(chip(SharedString::from(format!("ht-{label}")), translate(label), self.tab == t, cx).on_click(cx.listener(move |this, _, _, cx| {
                 this.tab = t;
@@ -376,7 +380,7 @@ impl Render for HistoryPage {
                     .gap_4()
                     .child(section_title(translate("History"), cx).text_3xl())
                     .child(tabs)
-                    .child(div().flex().gap_8().child(list).child(side)),
+                    .child(div().flex().gap_8().child(div().flex_1().min_w_0().child(crate::ui::look::come_in(div().w_full().child(list), ("history", self.turn.count), self.turn.way))).child(side)),
             ),
         )
         .into_any_element()
@@ -459,7 +463,7 @@ impl Render for LibraryPage {
                 .border_dashed()
                 .border_color(p.border)
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.surface))
+                .hover(move |s| s.bg(look::lit(&p)))
                 .child(icon("plus").size_8().text_color(p.text2))
                 .child(div().text_sm().text_color(p.text2).child(translate("New playlist")))
                 .on_click(|_, window, cx| {

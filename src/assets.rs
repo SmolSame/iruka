@@ -5,6 +5,9 @@ use std::borrow::Cow;
 const SVG_HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#;
 
 const EXTRA: &[(&str, &str)] = &[
+    // the loading ring, Fuka's fin
+    ("icons/ring.svg", r#"<circle cx="12" cy="12" r="9.5" stroke-width="1.6" opacity="0.2"/><path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke-width="1.6"/>"#),
+    ("icons/fuka.svg", r#"<path d="M4.5 16.5C8 14.5 9.5 8.5 9 3.5c5 1.5 8.5 6.5 9.5 13"/><path d="M2 20.5c1.7 0 1.7-1.2 3.4-1.2s1.700 1.200 3.300 1.200 1.700-1.200 3.300-1.200 1.700 1.200 3.300 1.200 1.700-1.200 3.300-1.200 1.700 1.200 3.400 1.200"/>"#),
     // solid versions of Lucide icons, as youtube.com draws them: the player's
     // play / pause feedback and a video you liked or disliked
     ("icons/play-fill.svg", r#"<path fill="currentColor" d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#),
@@ -21,13 +24,15 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if path == "brand/logo.svg" {
-            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
-        }
-        if let Some(hex) = path.strip_prefix("brand/logo-").and_then(|p| p.strip_suffix(".svg")) {
-            if let Ok(accent) = u32::from_str_radix(hex, 16) {
-                return Ok(Some(Cow::Owned(crate::ui::app_icon::logo_svg(accent).into_bytes())));
-            }
+        let logo: Option<&'static [u8]> = match path {
+            "brand/day.svg" => Some(include_bytes!("../assets/icon/day.svg")),
+            "brand/night.svg" => Some(include_bytes!("../assets/icon/night.svg")),
+            "brand/day-small.svg" => Some(include_bytes!("../assets/icon/day-small.svg")),
+            "brand/night-small.svg" => Some(include_bytes!("../assets/icon/night-small.svg")),
+            _ => None,
+        };
+        if let Some(logo) = logo {
+            return Ok(Some(Cow::Borrowed(logo)));
         }
         if let Some((_, body)) = EXTRA.iter().find(|(p, _)| *p == path) {
             return Ok(Some(Cow::Owned(format!("{SVG_HEAD}{body}</svg>").into_bytes())));

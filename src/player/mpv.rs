@@ -2,6 +2,7 @@
 //! libmpv-2.dll is loaded at runtime so no import library is required.
 #![allow(non_camel_case_types)]
 use anyhow::{Result, anyhow};
+use gpui_kit::gpui;
 use libloading::Library;
 use parking_lot::{Condvar, Mutex};
 use std::error::Error;
@@ -39,6 +40,10 @@ struct mpv_event_end_file {
     reason: c_int,
     error: c_int,
 }
+
+/// How often a small copy of the picture is taken, for the light around it and the black bars.
+#[cfg(target_os = "linux")]
+const SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
 
 const MPV_FORMAT_STRING: c_int = 1;
 const MPV_FORMAT_FLAG: c_int = 3;
@@ -115,6 +120,12 @@ const EV_PROPERTY_CHANGE: c_int = 22;
 const EV_PLAYBACK_RESTART: c_int = 21;
 
 const RP_API_TYPE: c_int = 1;
+#[cfg(target_os = "linux")]
+const RP_OPENGL_INIT_PARAMS: c_int = 2;
+#[cfg(target_os = "linux")]
+const RP_OPENGL_FBO: c_int = 3;
+#[cfg(target_os = "linux")]
+const RP_DRM_DISPLAY_V2: c_int = 16;
 const RP_NEXT_FRAME_INFO: c_int = 11;
 const RP_BLOCK_FOR_TARGET_TIME: c_int = 12;
 const RP_SW_SIZE: c_int = 17;
@@ -165,7 +176,7 @@ const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
 
 #[cfg(windows)]
 pub(super) const MISSING_WINDOWS_MPV: &str =
-    "libmpv-2.dll is missing. Extract the entire Windows ZIP before opening streamtube.exe, or use the Windows installer.";
+    "libmpv-2.dll is missing. Extract the entire Windows ZIP before opening iruka.exe, or use the Windows installer.";
 
 /// Linux lookup order for libmpv.
 ///
@@ -468,8 +479,41 @@ unsafe impl Send for RenderCtx {}
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
+    /// Empty when the picture is in GPU memory (see `gpu`).
     pub data: Vec<u8>,
+    #[cfg(target_os = "linux")]
+    pub gpu: Option<gpui::DmabufFrame>,
+    /// Now and then, a small copy of a GPU picture: pixels, width, height.
+    pub sample: Option<(Vec<u8>, u32, u32)>,
     pub picture_serial: u64,
+}
+
+impl VideoFrame {
+    /// Pixels to look at (colours, black bars), if this picture came with any.
+    pub fn pixels(&self) -> Option<(&[u8], u32, u32)> {
+        match &self.sample {
+            Some((data, w, h)) => Some((data, *w, *h)),
+            None if self.data.is_empty() => None,
+            None => Some((&self.data, self.width, self.height)),
+        }
+    }
+
+    pub fn into_image(self) -> Option<gpui::RenderImage> {
+        #[cfg(target_os = "linux")]
+        if let Some(frame) = self.gpu {
+            return Some(gpui::RenderImage::from_dmabuf(frame));
+        }
+        let buf = image::RgbaImage::from_raw(self.width, self.height, self.data)?;
+        Some(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]))
+    }
+}
+
+/// Where the main player's pictures are made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Memory,
+    /// On the window's GPU when possible, else in memory.
+    Gpu,
 }
 
 struct RenderShared {
@@ -502,9 +546,149 @@ unsafe extern "C" fn on_render_update(ctx: *mut c_void) {
 #[derive(Clone, Copy)]
 struct Block([u8; 64]);
 
+/// An OpenGL render context on the window's GPU, or None to use the memory path.
+/// The context is left free for the render thread to take.
+#[cfg(target_os = "linux")]
+unsafe fn gl_context(f: &Fns, h: *mut mpv_handle) -> Option<(Box<super::gpu::Gl>, *mut mpv_render_context)> {
+    use super::gpu;
+    let gl = match gpu::Gl::new() {
+        Ok(gl) => gl,
+        Err(e) => {
+            eprintln!("[player] GPU video is not available ({e:#}), using memory");
+            return None;
+        }
+    };
+    let api = gpu::api_type();
+    let mut init = gpu::InitParams {
+        get_proc_address: gpu::get_proc_address,
+        ctx: (&*gl as *const gpu::Gl).cast_mut().cast(),
+    };
+    let mut drm = gpu::DrmParams {
+        fd: -1,
+        crtc_id: 0,
+        connector_id: 0,
+        atomic_request_ptr: std::ptr::null_mut(),
+        render_fd: gl.node_fd(),
+    };
+    let mut params = [
+        mpv_render_param { kind: RP_API_TYPE, data: api.as_ptr() as *mut c_void },
+        mpv_render_param { kind: RP_OPENGL_INIT_PARAMS, data: (&mut init as *mut gpu::InitParams).cast() },
+        mpv_render_param { kind: RP_DRM_DISPLAY_V2, data: (&mut drm as *mut gpu::DrmParams).cast() },
+        mpv_render_param { kind: 0, data: std::ptr::null_mut() },
+    ];
+    let mut rctx: *mut mpv_render_context = std::ptr::null_mut();
+    let rc = unsafe { (f.rc_create)(&mut rctx, h, params.as_mut_ptr()) };
+    gl.release_current();
+    if rc < 0 {
+        eprintln!("[player] mpv can't draw with OpenGL ({}), using memory", err_str(rc));
+        return None;
+    }
+    Some((gl, rctx))
+}
+
+/// The render thread when pictures stay on the GPU.
+#[cfg(target_os = "linux")]
+fn render_on_gpu(mut gl: Box<super::gpu::Gl>, rc: &RenderCtx, r: &RenderShared, f: &Fns, events: &dyn Fn(MpvEvent)) {
+    if let Err(e) = gl.make_current() {
+        eprintln!("[player] {e}");
+        return;
+    }
+    let mut last_render = std::time::Instant::now() - MIN_FRAME_INTERVAL;
+    let mut sampled: Option<std::time::Instant> = None;
+    let mut told = false;
+    loop {
+        {
+            let mut w = r.wake.lock();
+            while !*w && !r.stop.load(Ordering::Relaxed) {
+                r.cv.wait(&mut w);
+            }
+            *w = false;
+        }
+        if r.stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let flags = unsafe { (f.rc_update)(rc.0) };
+        let forced = r.force.swap(false, Ordering::Relaxed);
+        if flags & RENDER_UPDATE_FRAME == 0 && !forced {
+            continue;
+        }
+        // see the memory path
+        if !forced {
+            let since = last_render.elapsed();
+            if since < MIN_FRAME_INTERVAL {
+                std::thread::sleep(MIN_FRAME_INTERVAL - since);
+            }
+        }
+        last_render = std::time::Instant::now();
+        let (w, h) = *r.target.lock();
+        let (w, h) = (w.max(16), h.max(16));
+        // a picture the window never picked up gives its buffer back
+        drop(r.frame.lock().take());
+        let target = match gl.begin(w, h) {
+            Ok(t) => t,
+            Err(e) => {
+                if !std::mem::replace(&mut told, true) {
+                    eprintln!("[player] GPU video: {e:#}");
+                }
+                None
+            }
+        };
+        let t0 = std::time::Instant::now();
+        let mut info = RenderFrameInfo::default();
+        let param = mpv_render_param { kind: RP_NEXT_FRAME_INFO, data: (&mut info as *mut RenderFrameInfo).cast() };
+        let info_result = unsafe { (f.rc_get_info)(rc.0, param) };
+        let Some(target) = target else {
+            // Every buffer is still held (or none could be made). mpv must not wait for
+            // this picture for ever: come back for it in a moment.
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            r.force.store(true, Ordering::Relaxed);
+            *r.wake.lock() = true;
+            continue;
+        };
+        let mut fbo = super::gpu::Fbo { fbo: target.fbo as c_int, w: w as c_int, h: h as c_int, internal_format: 0 };
+        let mut no_block: c_int = 0;
+        let mut params = [
+            mpv_render_param { kind: RP_OPENGL_FBO, data: (&mut fbo as *mut super::gpu::Fbo).cast() },
+            mpv_render_param { kind: RP_BLOCK_FOR_TARGET_TIME, data: (&mut no_block as *mut c_int).cast() },
+            mpv_render_param { kind: 0, data: std::ptr::null_mut() },
+        ];
+        let rendered = unsafe { (f.rc_render)(rc.0, params.as_mut_ptr()) };
+        if rendered < 0 {
+            continue;
+        }
+        let sample = sampled.is_none_or(|at| at.elapsed() >= SAMPLE_EVERY).then(|| gl.sample(&target));
+        if sample.is_some() {
+            sampled = Some(std::time::Instant::now());
+        }
+        let picture = gl.finish(&target);
+        // the window's renderer couldn't import the last one: hand over pixels
+        let (data, gpu) = if gpui::dmabuf::failed() { (gl.read_back(&target), None) } else { (Vec::new(), Some(picture)) };
+        crate::perf::add(&crate::perf::MPV_RENDER_US, t0.elapsed().as_micros() as u64);
+        crate::perf::add(&crate::perf::MPV_FRAMES, 1);
+        let new_picture = if info_result >= 0 {
+            info.flags & (FRAME_PRESENT | FRAME_REDRAW | FRAME_REPEAT) == FRAME_PRESENT
+        } else {
+            flags & RENDER_UPDATE_FRAME != 0
+        };
+        let picture_serial = if new_picture {
+            r.presented_frames.fetch_add(1, Ordering::Relaxed) + 1
+        } else {
+            r.presented_frames.load(Ordering::Relaxed)
+        };
+        *r.frame.lock() = Some(VideoFrame { width: w, height: h, data, gpu, sample, picture_serial });
+        events(MpvEvent::Frame);
+    }
+    // mpv frees its OpenGL objects, so this comes before the context goes
+    unsafe { (f.rc_free)(rc.0) };
+}
+
 impl Mpv {
     /// Creates a player. `events` receives property changes and frame notifications.
     pub fn new(options: &[(&str, &str)], events: impl Fn(MpvEvent) + Send + Sync + 'static) -> Result<Arc<Self>> {
+        Self::with_output(options, Output::Memory, events)
+    }
+
+    pub fn with_output(options: &[(&str, &str)], output: Output, events: impl Fn(MpvEvent) + Send + Sync + 'static) -> Result<Arc<Self>> {
         let (_, f) = lib()?;
         let events = Arc::new(events);
         unsafe {
@@ -535,21 +719,36 @@ impl Mpv {
                 force: AtomicBool::new(false),
             });
             // render context
+            #[cfg(target_os = "linux")]
+            let gl = if output == Output::Gpu { gl_context(f, h) } else { None };
+            #[cfg(not(target_os = "linux"))]
+            let gl: Option<((), *mut mpv_render_context)> = { let _ = output; None };
             let api = CString::new("sw")?;
             let mut params = [
                 mpv_render_param { kind: RP_API_TYPE, data: api.as_ptr() as *mut c_void },
                 mpv_render_param { kind: 0, data: std::ptr::null_mut() },
             ];
             let mut rctx: *mut mpv_render_context = std::ptr::null_mut();
-            let rc = (f.rc_create)(&mut rctx, h, params.as_mut_ptr());
-            if rc < 0 {
-                (f.terminate_destroy)(h);
-                return Err(anyhow!("render context: {}", err_str(rc)));
-            }
+            let gl = match gl {
+                Some((gl, made)) => {
+                    rctx = made;
+                    Some(gl)
+                }
+                None => {
+                    let rc = (f.rc_create)(&mut rctx, h, params.as_mut_ptr());
+                    if rc < 0 {
+                        (f.terminate_destroy)(h);
+                        return Err(anyhow!("render context: {}", err_str(rc)));
+                    }
+                    None
+                }
+            };
+            #[cfg(not(target_os = "linux"))]
+            let _: Option<()> = gl;
             (f.rc_set_update_callback)(rctx, Some(on_render_update), Arc::as_ptr(&render) as *mut c_void);
 
             let handle = Arc::new(Handle(h));
-            let mpv = Arc::new(Mpv { h: handle.clone(), render: render.clone(), threads: Mutex::new(Vec::new()) });
+            let mpv = Arc::new(Mpv { h: handle.clone(), render: render.clone(), threads: Mutex::new(Vec::new()), });
 
             // event thread
             let ev_handle = handle.clone();
@@ -620,6 +819,11 @@ impl Mpv {
             let t2 = std::thread::Builder::new().name("mpv-render".into()).spawn(move || {
                 let rc_ptr = rc_ptr;
                 let (_, f) = lib().unwrap();
+                #[cfg(target_os = "linux")]
+                if let Some(gl) = gl {
+                    render_on_gpu(gl, &rc_ptr, &r, f, &*frame_cb);
+                    return;
+                }
                 let mut buf: Vec<Block> = Vec::new();
                 let mut last_size = (0u32, 0u32);
                 let mut last_render = std::time::Instant::now() - MIN_FRAME_INTERVAL;
@@ -713,7 +917,15 @@ impl Mpv {
                     } else {
                         r.presented_frames.load(Ordering::Relaxed)
                     };
-                    *r.frame.lock() = Some(VideoFrame { width: w, height: h, data, picture_serial });
+                    *r.frame.lock() = Some(VideoFrame {
+                        width: w,
+                        height: h,
+                        data,
+                        #[cfg(target_os = "linux")]
+                        gpu: None,
+                        sample: None,
+                        picture_serial,
+                    });
                     frame_cb(MpvEvent::Frame);
                 }
                 (f.rc_free)(rc_ptr.0);

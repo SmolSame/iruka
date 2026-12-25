@@ -4,12 +4,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
-/// Turns a `streamtube:` link back into the YouTube URL it wraps.
+/// Turns an `iruka:` link back into the YouTube URL it wraps. `streamtube:` links
+/// (Stream Tube's, which this app grew from) work the same way.
 /// Accepts `streamtube://open?url=<encoded>`, `streamtube:https://…` and
 /// `streamtube://www.youtube.com/watch?v=…`; anything else is returned unchanged.
 pub fn normalize(arg: &str) -> String {
     let a = arg.trim().trim_matches('"');
-    let Some(rest) = a.strip_prefix("streamtube:").or_else(|| a.strip_prefix("STREAMTUBE:")) else {
+    let Some(rest) = ["iruka:", "IRUKA:", "streamtube:", "STREAMTUBE:"].iter().find_map(|scheme| a.strip_prefix(scheme)) else {
         return a.to_string();
     };
     let rest = rest.trim_start_matches('/');
@@ -82,7 +83,7 @@ pub fn register_scheme() {
     std::thread::spawn(|| {
         use std::process::Command;
         let Ok(exe) = std::env::current_exe() else { return };
-        let key = r"HKCU\Software\Classes\streamtube";
+        let key = r"HKCU\Software\Classes\iruka";
         let reg = |args: &[&str]| {
             let mut c = Command::new("reg");
             c.args(args);
@@ -94,7 +95,7 @@ pub fn register_scheme() {
         }
         let exe = exe.to_string_lossy();
         let cmd = format!("\"{exe}\" \"%1\"");
-        let _ = reg(&["add", key, "/ve", "/d", "URL:Stream Tube", "/f"])
+        let _ = reg(&["add", key, "/ve", "/d", "URL:Iruka", "/f"])
             && reg(&["add", key, "/v", "URL Protocol", "/d", "", "/f"])
             && reg(&["add", &format!(r"{key}\DefaultIcon"), "/ve", "/d", &format!("{exe},0"), "/f"])
             && reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &cmd, "/f"]);
@@ -210,6 +211,8 @@ mod tests {
     fn scheme_links() {
         assert_eq!(normalize("streamtube://open?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc"), "https://www.youtube.com/watch?v=abc");
         assert_eq!(normalize("streamtube:https://youtu.be/abc"), "https://youtu.be/abc");
+        assert_eq!(normalize("iruka:https://youtu.be/abc"), "https://youtu.be/abc");
+        assert_eq!(normalize("iruka://www.youtube.com/watch?v=abc"), "https://www.youtube.com/watch?v=abc");
         assert_eq!(normalize("streamtube://https:/youtu.be/abc"), "https://youtu.be/abc");
         assert_eq!(normalize("streamtube://www.youtube.com/watch?v=abc"), "https://www.youtube.com/watch?v=abc");
         assert_eq!(normalize("https://youtu.be/abc"), "https://youtu.be/abc");

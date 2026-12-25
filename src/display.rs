@@ -56,7 +56,7 @@ pub fn choose() {
         if DRAWN.load(Ordering::Relaxed) {
             return;
         }
-        eprintln!("Stream Tube: the Wayland window didn't appear; restarting on X11 (Settings → Backend & network → Display server)");
+        eprintln!("Iruka: the Wayland window didn't appear; restarting on X11 (Settings → Backend & network → Display server)");
         crate::store::update_settings(|s| s.display_server = "x11".into());
         let Ok(exe) = std::env::current_exe() else { return };
         let started = std::process::Command::new(exe)
@@ -77,4 +77,85 @@ pub fn choose() {}
 #[cfg(target_os = "linux")]
 fn in_chromeos() -> bool {
     std::path::Path::new("/opt/google/cros-containers").is_dir() || std::env::var_os("SOMMELIER_VERSION").is_some()
+}
+
+/// A laptop with a second, NVIDIA GPU that no screen is connected to: keeps its drivers
+/// out of this process. Listing the GPUs alone loads them (tens of megabytes) and wakes
+/// the card up, and the window is drawn by the other GPU anyway. Anything the user has
+/// set for these loaders wins. STREAMTUBE_ALL_GPUS=1 turns this off.
+///
+/// # Safety
+/// Changes the environment: call before other threads start.
+#[cfg(target_os = "linux")]
+pub unsafe fn leave_idle_nvidia_alone() {
+    const TAKEN: [&str; 7] = [
+        "STREAMTUBE_ALL_GPUS",
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_LOADER_DRIVERS_DISABLE",
+        "__NV_PRIME_RENDER_OFFLOAD",
+        "__EGL_VENDOR_LIBRARY_FILENAMES",
+    ];
+    if TAKEN.iter().any(|v| std::env::var_os(v).is_some()) || !nvidia_is_idle(std::path::Path::new("/sys/class/drm")) {
+        return;
+    }
+    unsafe { std::env::set_var("VK_LOADER_DRIVERS_DISABLE", "*nvidia*") };
+    let mesa = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+    if std::path::Path::new(mesa).is_file() {
+        unsafe { std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", mesa) };
+    }
+}
+
+/// An NVIDIA card without a screen, next to another card with one.
+#[cfg(target_os = "linux")]
+fn nvidia_is_idle(drm: &std::path::Path) -> bool {
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default().trim().to_owned();
+    let (mut idle_nvidia, mut other_screen) = (false, false);
+    let names: Vec<String> = std::fs::read_dir(drm)
+        .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    for card in names.iter().filter(|n| n.strip_prefix("card").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))) {
+        let nvidia = read(drm.join(card).join("device/vendor")) == "0x10de";
+        let connector = format!("{card}-");
+        let screen = names.iter().any(|n| n.starts_with(&connector) && read(drm.join(n).join("status")) == "connected");
+        match (nvidia, screen) {
+            (true, true) => return false,
+            (true, false) => idle_nvidia = true,
+            (false, screen) => other_screen |= screen,
+        }
+    }
+    idle_nvidia && other_screen
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod gpu_tests {
+    use super::nvidia_is_idle;
+
+    fn drm(name: &str, cards: &[(&str, &str, &[(&str, &str)])]) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("streamtube-drm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (card, vendor, outputs) in cards {
+            std::fs::create_dir_all(d.join(card).join("device")).unwrap();
+            std::fs::write(d.join(card).join("device/vendor"), format!("{vendor}\n")).unwrap();
+            for (output, status) in *outputs {
+                std::fs::create_dir_all(d.join(format!("{card}-{output}"))).unwrap();
+                std::fs::write(d.join(format!("{card}-{output}/status")), format!("{status}\n")).unwrap();
+            }
+        }
+        d
+    }
+
+    #[test]
+    fn nvidia_is_left_alone_only_without_a_screen_of_its_own() {
+        let laptop = drm("laptop", &[("card1", "0x10de", &[("HDMI-A-1", "disconnected")]), ("card2", "0x1002", &[("eDP-1", "connected")])]);
+        assert!(nvidia_is_idle(&laptop));
+        let docked = drm("docked", &[("card1", "0x10de", &[("HDMI-A-1", "connected")]), ("card2", "0x1002", &[("eDP-1", "connected")])]);
+        assert!(!nvidia_is_idle(&docked));
+        let desktop = drm("desktop", &[("card0", "0x10de", &[("DP-1", "connected")])]);
+        assert!(!nvidia_is_idle(&desktop));
+        for d in [laptop, docked, desktop] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
 }

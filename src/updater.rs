@@ -13,6 +13,11 @@ const REPO: &str = "Avaneesh-Inamdar/Stream-Tube-Desktop";
 /// organization; once it has, GitHub serves the files from there, so versions from
 /// before the move have to accept both places to keep updating.
 const RELEASE_REPOS: [&str; 2] = [REPO, "StreamTubeProject/Stream-Tube-Desktop"];
+/// The app Iruka grew from.
+pub const UPSTREAM: &str = "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop";
+/// Iruka has no releases of its own yet, and Stream Tube's would replace it with
+/// another app, so nothing is checked until REPO names Iruka's.
+pub const AVAILABLE: bool = false;
 pub const RELEASES_PAGE: &str = "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases";
 
 #[derive(Clone, Debug)]
@@ -183,7 +188,7 @@ pub fn check_now(manual: bool, cx: &mut App) {
             Ok(None) => {
                 set_status(Status::UpToDate, cx);
                 if manual {
-                    toast(cx, tf!("Stream Tube {0} is the latest version", current_version()));
+                    toast(cx, tf!("Iruka {0} is the latest version", current_version()));
                 }
             }
             Err(e) => {
@@ -200,6 +205,9 @@ pub fn check_now(manual: bool, cx: &mut App) {
 /// Startup check, a few seconds after launch. Also cleans up any previously
 /// downloaded installer if `delete_installer_after_update` is enabled.
 pub fn check_on_startup(cx: &mut App) {
+    if !AVAILABLE {
+        return;
+    }
     if store::settings_snapshot().delete_installer_after_update {
         let dir = store::data_dir().join("update");
         if dir.exists() {
@@ -314,7 +322,7 @@ fn portable_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
     let dir = executable.parent()?;
     let name = executable.file_name()?.to_str()?;
     let portable = dir.join("streamtube.portable").is_file() || dir.join("README.md").is_file();
-    (name.eq_ignore_ascii_case("streamtube.exe") && portable && dir.join("libmpv-2.dll").is_file()).then_some(dir)
+    (name.eq_ignore_ascii_case("iruka.exe") && portable && dir.join("libmpv-2.dll").is_file()).then_some(dir)
 }
 
 fn run_installer(path: &std::path::Path, rel: Release, cx: &mut App) {
@@ -339,9 +347,9 @@ mod tests {
 
     #[test]
     fn portable_update_targets_the_running_copy() {
-        let dir = crate::store::data_dir().join("Папка Stream Tube");
+        let dir = crate::store::data_dir().join("Папка Iruka");
         std::fs::create_dir_all(&dir).unwrap();
-        let executable = dir.join("streamtube.exe");
+        let executable = dir.join("iruka.exe");
         let setup = std::path::Path::new("update-setup.exe");
         std::fs::write(dir.join("libmpv-2.dll"), []).unwrap();
         assert!(!installer_command(setup, Some(&executable)).get_args().any(|arg| arg == "/PORTABLEUPDATE=1"));

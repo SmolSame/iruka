@@ -440,6 +440,21 @@ impl WgpuContext {
             );
         }
 
+        // lets the video player share its pictures without copying them
+        #[cfg(target_os = "linux")]
+        {
+            let info = adapter.get_info();
+            let shares = info.backend == wgpu::Backend::Vulkan
+                && !info.device_pci_bus_id.is_empty()
+                && adapter
+                    .features()
+                    .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF);
+            if shares {
+                required_features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
+            }
+            gpui::dmabuf::set_device(shares.then_some(info.device_pci_bus_id));
+        }
+
         let color_atlas_texture_format = Self::select_color_texture_format(adapter)?;
         #[cfg(target_family = "wasm")]
         let required_limits = if adapter.get_info().backend == wgpu::Backend::Gl {

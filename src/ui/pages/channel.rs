@@ -9,6 +9,7 @@ use crate::ui::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 pub struct ChannelPage {
+    turn: crate::ui::look::Turn,
     id: String,
     data: Load<ChannelPage0>,
     tab: usize,
@@ -51,6 +52,7 @@ impl ChannelPage {
             id,
             data: Load::Loading,
             tab: 0,
+            turn: Default::default(),
             tab_items: Load::Loading,
             sort_chips: Vec::new(),
             continuation: None,
@@ -354,6 +356,7 @@ impl Render for ChannelPage {
                             ),
                     ),
             );
+        self.turn.to(self.tab);
         let mut tabs = div().flex().items_center().gap_6().border_b_1().border_color(p.border);
         for (i, t) in d.tabs.iter().enumerate() {
             let active = i == self.tab && self.searching.is_none();
@@ -425,7 +428,11 @@ impl Render for ChannelPage {
                             chip(SharedString::from(format!("ch-sort-{i}")), c.title.clone(), c.selected, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| this.select_sort(i, cx)))
                         })))
-                    }).child(body)),
+                    }).child(crate::ui::look::come_in(
+                        div().w_full().child(body),
+                        SharedString::from(format!("ch-body-{}-{}", self.turn.count, matches!(self.tab_items, Load::Ready(_)))),
+                        self.turn.way,
+                    ))),
             )
             .into_any_element()
     }

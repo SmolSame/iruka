@@ -4,8 +4,8 @@ use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use gpui::{
-    AtlasTextureId, Background, Bounds, DevicePixels, GpuSpecs, Path, Point, PrimitiveBatch,
-    ScaledPixels, Scene, Size, get_gamma_correction_ratios,
+    AtlasTextureId, Background, BorderStyle, Bounds, DevicePixels, GpuSpecs, Path, Point, PrimitiveBatch,
+    Quad, ScaledPixels, Scene, Size, get_gamma_correction_ratios,
 };
 use log::warn;
 #[cfg(not(target_family = "wasm"))]
@@ -61,7 +61,10 @@ fn least_common_multiple(left: u64, right: u64) -> u64 {
 struct GlobalParams {
     viewport_size: [f32; 2],
     premultiplied_alpha: u32,
-    pad: u32,
+    path_top: f32,
+    path_size: [f32; 2],
+    pad: [u32; 2],
+    film_light: gpui::film_light::Grid,
 }
 
 #[repr(C)]
@@ -126,6 +129,8 @@ pub struct WgpuSurfaceConfig {
 
 struct WgpuPipelines {
     quads: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    glass_shrink: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     path_rasterization: wgpu::RenderPipeline,
     paths: wgpu::RenderPipeline,
@@ -195,7 +200,21 @@ struct WgpuResources {
     path_intermediate_view: Option<wgpu::TextureView>,
     path_msaa_texture: Option<wgpu::Texture>,
     path_msaa_view: Option<wgpu::TextureView>,
+    glass: Option<GlassTextures>,
 }
+
+/// Room for what lies below pieces of glass. Made when the first one is drawn.
+struct GlassTextures {
+    /// as large as the frame: a piece is copied to where it is in the frame
+    whole: wgpu::Texture,
+    whole_bind_group: wgpu::BindGroup,
+    /// the same at a quarter of the size, to blur from
+    small_view: wgpu::TextureView,
+    small_bind_group: wgpu::BindGroup,
+}
+
+/// Up to this blur the whole copy is read, as `GLASS_SHARP` in the shader.
+const GLASS_SHARP: f32 = 3.0;
 
 struct CachedTextureBindGroup {
     texture_generation: u64,
@@ -208,6 +227,7 @@ impl WgpuResources {
         self.path_intermediate_view = None;
         self.path_msaa_texture = None;
         self.path_msaa_view = None;
+        self.glass = None;
     }
 }
 
@@ -215,6 +235,7 @@ struct WgpuRendererCore {
     resources: WgpuResources,
     atlas: Arc<WgpuAtlas>,
     path_globals_offset: u64,
+    frames_without_paths: u32,
     gamma_offset: u64,
     instance_data_capacity: u64,
     max_instance_data_size: u64,
@@ -462,7 +483,9 @@ impl WgpuRenderer {
         }
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            // glass is drawn from a copy of what lies below it
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC),
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -822,6 +845,36 @@ impl WgpuRendererCore {
             &shader_module,
         );
 
+        let glass = create_pipeline(
+            "glass",
+            "vs_glass",
+            "fs_glass",
+            &layouts.globals,
+            &layouts.instances,
+            Some(&layouts.texture),
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(color_target.clone())],
+            1,
+            &shader_module,
+        );
+
+        let glass_shrink = create_pipeline(
+            "glass_shrink",
+            "vs_glass",
+            "fs_glass_shrink",
+            &layouts.globals,
+            &layouts.instances,
+            Some(&layouts.texture),
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            1,
+            &shader_module,
+        );
+
         let shadows = create_pipeline(
             "shadows",
             "vs_shadow",
@@ -957,6 +1010,8 @@ impl WgpuRendererCore {
 
         WgpuPipelines {
             quads,
+            glass,
+            glass_shrink,
             shadows,
             path_rasterization,
             paths,
@@ -1223,6 +1278,7 @@ impl WgpuRenderer {
             self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
         if let Err(error) = core.render_frame(
             scene,
+            &frame.texture,
             &frame_view,
             size,
             premultiplied_alpha,
@@ -1378,9 +1434,11 @@ impl WgpuRendererCore {
                 path_intermediate_view: None,
                 path_msaa_texture: None,
                 path_msaa_view: None,
+                glass: None,
             },
             atlas,
             path_globals_offset,
+            frames_without_paths: 0,
             gamma_offset,
             instance_data_capacity,
             max_instance_data_size,
@@ -1403,16 +1461,37 @@ impl WgpuRendererCore {
         &mut self.resources
     }
 
-    /// Path rendering goes through an intermediate texture that must match the frame
-    /// target's dimensions, so the textures are keyed by size and rebuilt on mismatch.
-    fn ensure_intermediate_textures(&mut self, size: Size<DevicePixels>) {
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
+    /// Where the strip that holds every path of the scene starts, and how high it is. The
+    /// textures paths are drawn into first are only that high: over a whole window they
+    /// would take 40 MB at 1080p, for a few lines and icons.
+    fn path_strip(scene: &Scene, height: u32) -> Option<(u32, u32)> {
+        let (mut top, mut bottom) = (f32::MAX, f32::MIN);
+        for path in &scene.paths {
+            let bounds = path.clipped_bounds();
+            if bounds.size.width.0 > 0. && bounds.size.height.0 > 0. {
+                top = top.min(bounds.origin.y.0);
+                bottom = bottom.max(bounds.origin.y.0 + bounds.size.height.0);
+            }
+        }
+        if top >= bottom {
+            return None;
+        }
+        // a pixel of room on both sides for the smoothed edges
+        let top = (top.floor() - 1.).clamp(0., height as f32) as u32;
+        let bottom = (bottom.ceil() + 1.).clamp(0., height as f32) as u32;
+        (bottom > top).then(|| (top, bottom - top))
+    }
+
+    /// Path rendering goes through an intermediate texture as wide as the frame target and
+    /// at least as high as the strip its paths are in; made again when it doesn't fit.
+    fn ensure_intermediate_textures(&mut self, width: u32, needed: u32, window_height: u32) {
+        // steps, so that something growing doesn't make new textures in every frame
+        let height = needed.next_multiple_of(128).min(window_height.max(1));
         if self
             .resources
             .path_intermediate_texture
             .as_ref()
-            .is_some_and(|texture| texture.width() == width && texture.height() == height)
+            .is_some_and(|texture| texture.width() == width && texture.height() >= height && texture.height() <= height.saturating_mul(3))
         {
             return;
         }
@@ -1442,6 +1521,7 @@ impl WgpuRendererCore {
     fn render_frame(
         &mut self,
         scene: &Scene,
+        target: &wgpu::Texture,
         target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         premultiplied_alpha: bool,
@@ -1459,7 +1539,27 @@ impl WgpuRendererCore {
         );
 
         self.atlas.before_frame();
-        self.ensure_intermediate_textures(size);
+        let strip = Self::path_strip(scene, size.height.0 as u32);
+        match strip {
+            Some((_, high)) => {
+                self.frames_without_paths = 0;
+                self.ensure_intermediate_textures(size.width.0 as u32, high, size.height.0 as u32);
+            }
+            None => {
+                self.frames_without_paths = self.frames_without_paths.saturating_add(1);
+                if self.frames_without_paths == 120 {
+                    self.resources.path_intermediate_texture = None;
+                    self.resources.path_intermediate_view = None;
+                    self.resources.path_msaa_texture = None;
+                    self.resources.path_msaa_view = None;
+                }
+            }
+        }
+        let path_size = self
+            .resources
+            .path_intermediate_texture
+            .as_ref()
+            .map_or([1., 1.], |t| [t.width() as f32, t.height() as f32]);
 
         let gamma_params = GammaParams {
             gamma_ratios: self.rendering_params.gamma_ratios,
@@ -1471,9 +1571,13 @@ impl WgpuRendererCore {
         let globals = GlobalParams {
             viewport_size: [size.width.0 as f32, size.height.0 as f32],
             premultiplied_alpha: premultiplied_alpha as u32,
-            pad: 0,
+            path_top: strip.map_or(0., |(top, _)| top as f32),
+            path_size,
+            pad: [0; 2],
+            film_light: gpui::film_light::get(),
         };
         let path_globals = GlobalParams {
+            viewport_size: path_size,
             premultiplied_alpha: 0,
             ..globals
         };
@@ -1493,7 +1597,7 @@ impl WgpuRendererCore {
             bytemuck::bytes_of(&gamma_params),
         );
 
-        self.record_frame(scene, target_view, clear_color)
+        self.record_frame(scene, target, target_view, clear_color)
             .inspect_err(|_| {
                 // Queue writes are staged before encoding; flush them even if the frame fails.
                 self.resources.queue.submit(std::iter::empty());
@@ -1503,6 +1607,7 @@ impl WgpuRendererCore {
     fn record_frame(
         &mut self,
         scene: &Scene,
+        frame: &wgpu::Texture,
         frame_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
@@ -1522,6 +1627,11 @@ impl WgpuRendererCore {
                 )
             })?;
         self.prepare_texture_bind_groups(scene);
+        let has_glass = frame.usage().contains(wgpu::TextureUsages::COPY_SRC)
+            && scene.quads.iter().any(|quad| quad.border_style == BorderStyle::Glass);
+        if has_glass {
+            self.ensure_glass_textures(frame);
+        }
 
         let mut encoder =
             self.resources()
@@ -1548,6 +1658,52 @@ impl WgpuRendererCore {
 
             for batch in scene.batches() {
                 match batch {
+                    PrimitiveBatch::Quads(range)
+                        if has_glass
+                            && scene.quads[range.clone()]
+                                .iter()
+                                .any(|quad| quad.border_style == BorderStyle::Glass) =>
+                    {
+                        let mut start = range.start;
+                        while start < range.end {
+                            // plain quads, or pieces of glass of one order: those don't overlap,
+                            // so one break in the pass serves them all
+                            let first = &scene.quads[start];
+                            let is_glass = first.border_style == BorderStyle::Glass;
+                            let end = scene.quads[start..range.end]
+                                .iter()
+                                .position(|quad| {
+                                    (quad.border_style == BorderStyle::Glass) != is_glass
+                                        || is_glass && quad.order != first.order
+                                })
+                                .map_or(range.end, |n| start + n);
+                            if is_glass {
+                                drop(pass);
+                                self.copy_below_glass(
+                                    &mut encoder,
+                                    frame,
+                                    &scene.quads[start..end],
+                                    start,
+                                    &instance_bindings.quads,
+                                );
+                                pass = Self::resume_pass(&mut encoder, frame_view);
+                                self.draw_glass(
+                                    &scene.quads[start..end],
+                                    start,
+                                    &instance_bindings.quads,
+                                    &mut pass,
+                                );
+                            } else {
+                                self.draw_instances(
+                                    &instance_bindings.quads,
+                                    &self.resources().pipelines.quads,
+                                    instance_range(start..end),
+                                    &mut pass,
+                                );
+                            }
+                            start = end;
+                        }
+                    }
                     PrimitiveBatch::Quads(range) => self.draw_instances(
                         &instance_bindings.quads,
                         &self.resources().pipelines.quads,
@@ -1646,6 +1802,169 @@ impl WgpuRendererCore {
             .queue
             .submit(std::iter::once(encoder.finish()));
         Ok(submission)
+    }
+
+    /// Goes on drawing a frame after its pass was interrupted.
+    fn resume_pass<'a>(
+        encoder: &'a mut wgpu::CommandEncoder,
+        frame_view: &wgpu::TextureView,
+    ) -> wgpu::RenderPass<'a> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("main_pass_after_glass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: frame_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        })
+    }
+
+    fn ensure_glass_textures(&mut self, frame: &wgpu::Texture) {
+        let (width, height) = (frame.width(), frame.height());
+        if self
+            .resources
+            .glass
+            .as_ref()
+            .is_some_and(|glass| glass.whole.width() == width && glass.whole.height() == height)
+        {
+            return;
+        }
+        let texture = |label, width: u32, height: u32, usage| {
+            self.resources.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: frame.format(),
+                usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let whole = texture("glass_whole", width, height, wgpu::TextureUsages::COPY_DST);
+        let small = texture(
+            "glass_small",
+            width.div_ceil(4),
+            height.div_ceil(4),
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let whole_view = whole.create_view(&wgpu::TextureViewDescriptor::default());
+        let small_view = small.create_view(&wgpu::TextureViewDescriptor::default());
+        self.resources.glass = Some(GlassTextures {
+            whole_bind_group: self.create_texture_bind_group("glass_whole", &whole_view),
+            small_bind_group: self.create_texture_bind_group("glass_small", &small_view),
+            whole,
+            small_view,
+        });
+    }
+
+    fn glass_blur(quad: &Quad) -> f32 {
+        quad.background.glass_blur()
+    }
+
+    /// Copies what lies below pieces of glass, and shrinks it for those that blur it.
+    fn copy_below_glass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &wgpu::Texture,
+        pieces: &[Quad],
+        first: usize,
+        instances: &InstanceBinding,
+    ) {
+        let resources = self.resources();
+        let Some(glass) = &resources.glass else {
+            return;
+        };
+        for quad in pieces {
+            // the whole piece, not only its visible part: the edge reads from further in
+            let within = |v: f32, most: u32| v.clamp(0., most as f32) as u32;
+            let x = within(quad.bounds.origin.x.0.floor(), frame.width());
+            let y = within(quad.bounds.origin.y.0.floor(), frame.height());
+            let right = within(quad.bounds.right().0.ceil(), frame.width());
+            let bottom = within(quad.bounds.bottom().0.ceil(), frame.height());
+            if right <= x || bottom <= y {
+                continue;
+            }
+            let origin = wgpu::Origin3d { x, y, z: 0 };
+            let at = |texture| wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin,
+                aspect: wgpu::TextureAspect::All,
+            };
+            encoder.copy_texture_to_texture(
+                at(frame),
+                at(&glass.whole),
+                wgpu::Extent3d {
+                    width: right - x,
+                    height: bottom - y,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        if pieces.iter().all(|quad| Self::glass_blur(quad) <= GLASS_SHARP) {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("glass_shrink"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &glass.small_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        pass.set_pipeline(&resources.pipelines.glass_shrink);
+        pass.set_bind_group(0, &resources.globals_bind_group, &[]);
+        pass.set_bind_group(1, &instances.bind_group, &[]);
+        pass.set_bind_group(2, &glass.whole_bind_group, &[]);
+        for (i, quad) in pieces.iter().enumerate() {
+            if Self::glass_blur(quad) > GLASS_SHARP {
+                let at = instances.first_instance + (first + i) as u32;
+                pass.draw(0..4, at..at + 1);
+            }
+        }
+    }
+
+    fn draw_glass(
+        &self,
+        pieces: &[Quad],
+        first: usize,
+        instances: &InstanceBinding,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        let resources = self.resources();
+        let Some(glass) = &resources.glass else {
+            return;
+        };
+        pass.set_pipeline(&resources.pipelines.glass);
+        pass.set_bind_group(0, &resources.globals_bind_group, &[]);
+        pass.set_bind_group(1, &instances.bind_group, &[]);
+        for (i, quad) in pieces.iter().enumerate() {
+            let below = if Self::glass_blur(quad) > GLASS_SHARP {
+                &glass.small_bind_group
+            } else {
+                &glass.whole_bind_group
+            };
+            pass.set_bind_group(2, below, &[]);
+            let at = instances.first_instance + (first + i) as u32;
+            pass.draw(0..4, at..at + 1);
+        }
     }
 
     fn write_instances(
@@ -2430,14 +2749,13 @@ impl WgpuHeadlessRenderer {
     fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
         self.ensure_render_target(size)?;
-        let view = self
+        let target = self
             .render_target
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
-            .view
-            .clone();
+            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+        let (texture, view) = (target.texture.clone(), target.view.clone());
         self.core
-            .render_frame(scene, &view, size, false, wgpu::Color::BLACK)?;
+            .render_frame(scene, &texture, &view, size, false, wgpu::Color::BLACK)?;
         Ok(())
     }
 
@@ -2720,6 +3038,37 @@ mod tests {
         assert_pixel(&image, 24, 16, RED);
         assert_pixel(&image, 40, 16, BLUE);
         assert_pixel(&image, 56, 16, BLUE);
+        Ok(())
+    }
+
+    /// Clear glass shows what lies below it, blurring glass mixes it, and neither touches
+    /// what is outside.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn glass_shows_what_lies_below() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        for blur in [0.0, 16.0] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::red()));
+            scene.insert_primitive(solid_quad(64.0, 0.0, 64.0, 64.0, gpui::blue()));
+            let mut glass = solid_quad(16.0, 8.0, 96.0, 48.0, gpui::transparent_black());
+            glass.border_style = BorderStyle::Glass;
+            glass.border_color = gpui::transparent_black();
+            glass.background = gpui::Background::glass(gpui::transparent_black(), 0., 1., blur, 0., 1.);
+            scene.insert_primitive(glass);
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(128, 64))?;
+            assert_pixel(&image, 4, 32, RED);
+            assert_pixel(&image, 124, 32, BLUE);
+            assert_pixel(&image, 30, 32, RED);
+            assert_pixel(&image, 98, 32, BLUE);
+            let middle = image.get_pixel(63, 32).0;
+            if blur == 0.0 {
+                assert_pixel(&image, 63, 32, RED);
+            } else {
+                assert!(middle[0] > 40 && middle[2] > 40, "{middle:?}");
+            }
+        }
         Ok(())
     }
 

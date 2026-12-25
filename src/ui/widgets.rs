@@ -1,4 +1,5 @@
 //! Shared page helpers.
+use crate::ui::look;
 use super::*;
 use crate::api::types::DescriptionLink;
 use crate::i18n::{t, tf};
@@ -62,7 +63,9 @@ impl ParentElement for PageScroll {
 
 impl RenderOnce for PageScroll {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        scroll_viewport(self.id, &self.handle, self.inner, window, cx)
+        // clear of the bars that float over the page
+        let inset = cx.global::<crate::ui::app::UiState>().top_inset;
+        scroll_viewport(self.id, &self.handle, self.inner.pt(inset), window, cx)
     }
 }
 
@@ -76,6 +79,7 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
 ) -> impl IntoElement + use<H, E> {
     let shared: Rc<dyn PageScrollHandle> = Rc::new(handle.clone());
     ACTIVE_PAGE.with(|a| *a.borrow_mut() = Some((id, shared.clone())));
+    look::scrolled(-shared.offset().y);
     let settings = crate::store::settings_snapshot();
     let smooth = settings.smooth_scrolling;
     if !smooth {
@@ -847,27 +851,27 @@ pub fn first_timestamp(text: &str) -> Option<f64> {
     tokenize(text).into_iter().find_map(|(_, t)| if let Token::Time(s) = t { Some(s) } else { None })
 }
 
-/// A row of chips that scrolls sideways when it doesn't fit (the mouse wheel scrolls it
-/// too), with youtube.com's arrow buttons over whichever end has more to show. `view` is
-/// the view that draws the row: an arrow click redraws it so the arrows follow.
+/// A row of tabs on glass that scrolls sideways when it doesn't fit (the mouse wheel
+/// scrolls it too), with an arrow over whichever end has more to show. `view` is the view
+/// that draws the row: an arrow click redraws it so the arrows follow.
 pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>, view: EntityId, cx: &App) -> Div {
     let p = pal(cx);
     let scrolled = -scroll.offset().x;
     let max = scroll.max_offset().x;
     let arrow = |left: bool| {
         let scroll = scroll.clone();
-        let fade = p.bg.opacity(0.);
+        let (ground, clear) = (p.surface2, p.surface2.opacity(0.));
         div()
             .absolute()
             .top_0()
             .bottom_0()
-            .w(px(96.))
+            .w(px(84.))
             .flex()
             .items_center()
-            // the faded chips under the arrow aren't clickable (the wheel still scrolls them)
+            // the faded tabs under the arrow aren't clickable (the wheel still scrolls them)
             .block_mouse_except_scroll()
-            .when(left, |d| d.left_0().justify_start().pl_2().bg(linear_gradient(90., linear_color_stop(p.bg, 0.5), linear_color_stop(fade, 1.))))
-            .when(!left, |d| d.right_0().justify_end().pr_2().bg(linear_gradient(90., linear_color_stop(fade, 0.), linear_color_stop(p.bg, 0.5))))
+            .when(left, |d| d.left_0().justify_start().rounded_l_full().bg(linear_gradient(90., linear_color_stop(ground, 0.5), linear_color_stop(clear, 1.))))
+            .when(!left, |d| d.right_0().justify_end().rounded_r_full().bg(linear_gradient(90., linear_color_stop(clear, 0.), linear_color_stop(ground, 0.5))))
             .child(
                 icon_button(
                     SharedString::from(format!("{id}-{}", if left { "left" } else { "right" })),
@@ -887,9 +891,41 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
     };
     div()
         .relative()
-        .child(div().id(id).flex().gap_3().px_6().overflow_x_scroll().track_scroll(scroll).children(chips))
+        .max_w_full()
+        .child(look::ground(look::Kind::Bar, px(99.), cx))
+        .child(
+            div()
+                .id(id)
+                .relative()
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .p_1()
+                .overflow_x_scroll()
+                .track_scroll(scroll)
+                .child(look::glider(id, p.chip_active_bg, px(99.)))
+                .children(chips),
+        )
         .when(scrolled > px(1.), |d| d.child(arrow(true)))
         .when(scrolled < max - px(1.), |d| d.child(arrow(false)))
+}
+
+/// One tab of a [`chip_row`] called `row`.
+pub fn row_chip(row: &'static str, id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    div()
+        .id(id.into())
+        .relative()
+        .flex_none()
+        .px_3p5()
+        .py_1p5()
+        .rounded_full()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(active, |d| d.child(look::glider_mark(row)).text_color(p.chip_active_fg))
+        .when(!active, move |d| d.text_color(p.text).hover(move |s| s.bg(p.text.opacity(0.08))))
+        .child(div().relative().child(label.into()))
 }
 
 #[cfg(test)]

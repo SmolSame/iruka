@@ -1,3 +1,4 @@
+use crate::ui::look;
 use super::app::{MenuContent, OpenMenu, open_menu};
 use super::widgets::Load;
 use super::*;
@@ -123,7 +124,7 @@ impl Render for TrackMenu {
                 .px_3()
                 .h_8()
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
+                .hover(move |s| s.bg(look::lit(&p)))
                 .child(icon("arrow-left").size_4().text_color(p.text))
                 .child(t("Back"))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -173,7 +174,7 @@ impl Render for TrackMenu {
                     .px_3()
                     .py_2()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(p.hover))
+                    .hover(move |s| s.bg(look::lit(&p)))
                     .child(choice.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(choice) = this.tracks.ready().and_then(|tracks| tracks.get(i)) {

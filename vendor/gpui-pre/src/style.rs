@@ -716,6 +716,9 @@ impl Style {
                 Some(color) => match color.tag {
                     BackgroundTag::Solid
                     | BackgroundTag::PatternSlash
+                    | BackgroundTag::Glass
+                    | BackgroundTag::Water
+                    | BackgroundTag::Ambient
                     | BackgroundTag::Checkerboard => color.solid,
 
                     BackgroundTag::LinearGradient => color

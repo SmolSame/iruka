@@ -3,6 +3,7 @@
 //! player), and the watch page becomes "Now playing": the song's cover art or
 //! its video, with the queue beside it. It is offered when a mix starts and can
 //! be left from the bar.
+use crate::ui::look;
 use crate::i18n::t as translate;
 use crate::player::controller::{Player, PlayerHandle, player};
 use crate::player::view::{chapter_spans, hovered_sb_categories, sb_segment_bg, visible_sb_spans};
@@ -352,7 +353,7 @@ fn button(id: &'static str, name: &'static str, size: Pixels, color: Hsla, cx: &
         .size(size + px(16.))
         .rounded_full()
         .cursor_pointer()
-        .hover(move |s| s.bg(p.hover))
+        .hover(move |s| s.bg(look::lit(&p)))
         .child(icon(name).size(size).text_color(color))
 }
 

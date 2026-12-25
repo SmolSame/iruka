@@ -10,7 +10,7 @@ use crate::ui::cards::download_menu_items;
 use crate::ui::{icon, icon_button, pal};
 use gpui_kit::*;
 use gpui_kit::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -398,6 +398,14 @@ pub struct PlayerView {
     hover_annotation: Option<String>,
     /// whether the controls were showing at the last render (see `render`)
     controls_shown: bool,
+    /// the seek bar's water; shared with the canvas that paints it
+    sea: Rc<RefCell<super::sea::Sea>>,
+    /// the pointer is on the bar over the film, which stays as long as it is
+    over_bar: bool,
+    /// the pointer is on the controls under the film
+    over_dock: bool,
+    /// the controls were under the film at the last render
+    docked: bool,
     _sub: Subscription,
 }
 
@@ -436,6 +444,10 @@ impl PlayerView {
             area: Rc::new(Cell::new(Bounds::default())),
             hover_annotation: None,
             controls_shown: true,
+            sea: Rc::new(RefCell::new(super::sea::Sea::new())),
+            over_bar: false,
+            over_dock: false,
+            docked: false,
             _sub: sub,
         }
     }
@@ -451,13 +463,45 @@ impl PlayerView {
                 if v.show_until == until {
                     // the pointer goes with the controls while it's over the video,
                     // and comes back with them when the mouse moves
-                    let paused = v.player.read(cx).paused;
-                    if v.hovering && !v.mini && !v.controls_visible(paused) {
+                    if v.hovering && !v.mini && !v.over_dock && !v.controls_visible() {
                         cx.hide_cursor_until_mouse_moves();
                     }
                     cx.notify();
                 }
             });
+        })
+        .detach();
+    }
+
+    /// Asks for the seek bar's next frame: every one while the water answers to something,
+    /// some 30 a second for the slow swell of a playing video. A video redraws the view
+    /// by itself, so that mostly only fills in for a slow one.
+    fn keep_flowing(&mut self, motion: super::sea::Motion, window: &mut Window, cx: &mut Context<Self>) {
+        use super::sea::Motion;
+        match motion {
+            Motion::Still => return,
+            Motion::Lively => return window.request_animation_frame(),
+            Motion::Calm => {}
+        }
+        if std::mem::replace(&mut self.sea.borrow_mut().ticking, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(33)).await;
+                let again = this.update(cx, |v, cx| {
+                    if v.sea.borrow().idle_for() < Duration::from_millis(28) {
+                        // redrawn just now for another reason
+                        return true;
+                    }
+                    v.sea.borrow_mut().ticking = false;
+                    cx.notify();
+                    false
+                });
+                if !again.unwrap_or(false) {
+                    break;
+                }
+            }
         })
         .detach();
     }
@@ -484,8 +528,10 @@ impl PlayerView {
             && position.x <= sb.origin.x + sb.size.width
     }
 
-    fn controls_visible(&self, paused: bool) -> bool {
-        paused || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
+    /// Whether the bar over the film shows (and the pointer with it). A pause doesn't keep
+    /// it there: a still picture is looked at too.
+    fn controls_visible(&self) -> bool {
+        self.menu.is_some() || self.drag_seek.is_some() || self.drag_vol || self.over_bar || Instant::now() < self.show_until
     }
 
     /// Closes the gear menu if it is open (Esc closes it before leaving the page).
@@ -589,40 +635,58 @@ impl Render for PlayerView {
         let pip = self.pip;
         let paused = pl.paused;
         // The pointer goes with the controls while it's over the video. Not only
-        // when poke's timer fires: unpausing or closing the menu with the keyboard
-        // hides the controls too, without a mouse move to start a timer (#381).
-        let shown = self.controls_visible(paused);
-        if self.controls_shown && !shown && !mini && (self.hovering || window.is_fullscreen()) {
+        // when poke's timer fires: closing the menu with the keyboard hides the controls
+        // too, without a mouse move to start a timer (#381).
+        let shown = self.controls_visible();
+        let ui = *cx.global::<UiState>();
+        let docked = !mini && !pip && cx.global::<crate::ui::slot::Docked>().0.get();
+        self.docked = docked;
+        if !docked {
+            self.over_dock = false;
+        }
+        if self.controls_shown && !shown && !mini && !self.over_dock && (self.hovering || window.is_fullscreen()) {
             cx.hide_cursor_until_mouse_moves();
         }
         self.controls_shown = shown;
         let time = self.drag_seek.map(|f| f as f64 * pl.duration).unwrap_or(pl.time);
         let duration = pl.duration;
         let frame = pl.frame.clone();
-        let loading = pl.loading || pl.buffering || (pl.seeking && !pl.paused);
+        let loading_now = pl.loading || pl.buffering;
+        let loading = loading_now || (pl.seeking && !pl.paused);
         let error = pl.error.clone().or(pl.init_error.clone());
         let audio_only = pl.audio_only;
         let video = pl.video.clone();
         let mpv = pl.mpv();
         let vsize = pl.video_size;
-        let show = self.controls_visible(paused) || mini && self.hovering;
+        let show = docked || shown || mini && self.hovering;
+        // the bar over the film rises and sinks; it is gone a moment after `show`
+        let bar = if docked || mini { if show { 1. } else { 0. } } else { crate::ui::look::shown_as(format!("film-bar-{}", cx.entity_id()).into(), show, window, cx) };
+        let settings = store::settings_snapshot();
+        if !mini {
+            let input = super::sea::Input {
+                frac: if duration > 0.0 { (time / duration) as f32 } else { 0.0 },
+                hover: self.hover_frac.filter(|_| duration > 0.0 && self.hovering),
+                down: self.drag_seek.is_some(),
+                playing: !(paused || loading_now),
+                waves: settings.water_bar,
+            };
+            self.sea.borrow_mut().observe(input, f32::from(self.seek_bounds.get().size.width), show || bar > 0.01);
+        }
         // like youtube.com, captions move up over the controls while they show
         // and back down when they hide
         let caption_margin = {
             let (r, s) = (self.root_bounds.get(), self.seek_bounds.get());
             let rh = f32::from(r.size.height);
             let lift = f32::from(r.origin.y + r.size.height - s.origin.y) + 10.0;
-            if show && !mini && rh > 0.0 && f32::from(s.size.height) > 0.0 && lift > 0.0 && lift < rh / 2.0 {
+            if show && !mini && !docked && rh > 0.0 && f32::from(s.size.height) > 0.0 && lift > 0.0 && lift < rh / 2.0 {
                 ((lift * 720.0 / rh).ceil() as u32).max(CAPTION_MARGIN)
             } else {
                 CAPTION_MARGIN
             }
         };
         pl.set_caption_margin(caption_margin);
-        let ui = *cx.global::<UiState>();
         let scale = window.scale_factor();
         let view = cx.entity().downgrade();
-        let settings = store::settings_snapshot();
         let full_resolution = settings.full_resolution;
         let aspect = aspect::Mode::parse(&settings.aspect_mode);
         let full_height = settings.theater_mode
@@ -655,12 +719,14 @@ impl Render for PlayerView {
             .absolute()
             .inset_0()
             .when(mini, |d| d.rounded_t(radius))
-            .when(round_all, |d| d.rounded_xl())
-            .bg(black())
+            // the picture starts a pixel inside; no dark line may show around it
+            .map(|d| if round_all { d.child(div().absolute().inset(px(1.5)).rounded(px(11.)).bg(black())) } else { d.bg(black()) })
             .child(
                 canvas(
                     move |bounds, _, _| {
-                        if let Some(m) = &mpv {
+                        // on its way to another size the picture is only stretched: new
+                        // buffers for every step would hold it up
+                        if let Some(m) = mpv.as_ref().filter(|_| crate::ui::slot::under_way().is_none()) {
                             // Render at the video's own resolution, or smaller when the
                             // player shows it smaller: every frame is converted, copied and
                             // uploaded, so pixels nobody sees cost CPU, memory and GPU time.
@@ -724,7 +790,9 @@ impl Render for PlayerView {
                                 )
                             };
                             let clip = snap(clip.intersect(&picture_area));
-                            let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            // round only where the picture reaches the film's own corners
+                            let bars = clip.size.height + px(6.) < bounds.size.height || clip.size.width + px(6.) < bounds.size.width;
+                            let _ = window.paint_image(clip, image, if bars { Corners::default() } else { corners }, f, 0, false);
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -748,7 +816,7 @@ impl Render for PlayerView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(img(SharedString::from(t)).h(relative(0.7)).rounded_xl().object_fit(ObjectFit::Contain))
+                            .child(img(SharedString::from(t + crate::ui::image_cache::LARGE)).h(relative(0.7)).rounded_xl().object_fit(ObjectFit::Contain))
                             .child(
                                 div()
                                     .absolute()
@@ -770,13 +838,14 @@ impl Render for PlayerView {
                 })
             });
 
-        let mut root = div()
+        let root = div()
             .id(if mini { "player-mini" } else { "player-main" })
             .relative()
             .size_full()
-            .overflow_hidden()
+            .when(docked, |d| d.flex().flex_col())
             .when(mini, |d| d.rounded_t(radius))
-            .when(round_all, |d| d.rounded_xl())
+            .when(!docked, |d| d.overflow_hidden().bg(black()))
+            .when(!docked && round_all, |d| d.rounded_xl())
             // mouse wheel = volume in the mini player and picture-in-picture
             .when(mini || self.pip, |d| {
                 d.on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
@@ -789,20 +858,18 @@ impl Render for PlayerView {
             })
             // the mini player's progress strip is a seek bar: a pointer over it seeks
             .when(self.drag_seek.is_some() || (mini && self.hover_frac.is_some()), |d| d.cursor_pointer())
-            .bg(black())
-            .child({
-                let cell = self.root_bounds.clone();
-                canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().size_full()
-            })
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
                 this.hovering = *h;
                 if !*h {
                     this.hover_frac = None;
+                    (this.over_bar, this.over_dock) = (false, false);
                     this.finish_pointer_press(cx);
                 }
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                let film = this.root_bounds.get();
+                this.over_dock = this.docked && ev.position.y > film.origin.y + film.size.height;
                 // the button was let go somewhere we didn't see
                 if ev.pressed_button != Some(MouseButton::Left) {
                     this.finish_pointer_press(cx);
@@ -880,7 +947,34 @@ impl Render for PlayerView {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_drag(cx)),
-            )
+            );
+        // the film, and everything that belongs on it
+        let frame_box = root;
+        let mut root = div()
+            .relative()
+            .w_full()
+            .map(|d| if docked { d.flex_1().min_h_0() } else { d.h_full() })
+            .overflow_hidden()
+            .when(mini, |d| d.rounded_t(radius))
+            .when(round_all, |d| d.rounded_xl())
+            // docked, the film brings its own ground: a black one here would show as a line
+            // around the light
+            .when(!docked && !round_all, |d| d.bg(black()))
+            .child({
+                let cell = self.root_bounds.clone();
+                // the controls are laid out by the last frame's width: draw them again
+                // when it changed, a paused video doesn't redraw by itself
+                canvas(
+                    move |b, window, _| {
+                        if cell.replace(b).size != b.size {
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
             .child(surface);
 
         // click layer: pause / double-click fullscreen
@@ -996,11 +1090,11 @@ impl Render for PlayerView {
             ));
         }
 
-        let player = self.player.read(cx);
         if !mini {
+            let player = self.player.read(cx);
             let big = !self.pip && (ui.fullscreen || ui.windowed);
             let boost = player.boost.map(|before| (before * 2.0).clamp(2.0, 4.0));
-            for layer in feedback_layers(player.keyboard_feedback(), player.feedback_serial(), boost, big) {
+            for layer in feedback_layers(player.keyboard_feedback(), player.feedback_serial(), boost, big, window, cx) {
                 root = root.child(layer);
             }
         }
@@ -1060,7 +1154,7 @@ impl Render for PlayerView {
                                         .child(translate("Open on YouTube"))
                                         .on_click(move |_, _, cx| {
                                             cx.stop_propagation();
-                                            let _ = open::that_detached(&url);
+                                            crate::browser::open(&url);
                                         }),
                                 )
                             }),
@@ -1070,9 +1164,9 @@ impl Render for PlayerView {
         } else if loading {
             root = root.child(
                 div().absolute().inset_0().flex().items_center().justify_center().child(
-                    icon("loader-circle").size_12().text_color(white()).with_animation(
+                    icon("ring").size(px(52.)).text_color(white()).with_animation(
                         "player-spin",
-                        Animation::new(Duration::from_millis(900)).repeat(),
+                        Animation::new(Duration::from_millis(900)).repeat().with_max_fps(40.0),
                         |svg, d| svg.with_transformation(Transformation::rotate(percentage(d))),
                     ),
                 ),
@@ -1080,7 +1174,7 @@ impl Render for PlayerView {
         }
 
         if mini {
-            return root.child(self.render_mini_controls(show, paused, time, duration, radius, cx)).into_any_element();
+            return frame_box.child(root.child(self.render_mini_controls(show, paused, time, duration, radius, cx))).into_any_element();
         }
 
         if let Some(video) = video.filter(|v| ui.shorts && !self.pip && v.is_short) {
@@ -1089,7 +1183,7 @@ impl Render for PlayerView {
                     .absolute()
                     .top_3()
                     .right_3()
-                    .bg(p.chip)
+                    .bg(crate::ui::look::pane(&p))
                     .occlude()
                     .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Download")).build(window, cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1112,7 +1206,7 @@ impl Render for PlayerView {
                     .id("sb-skip")
                     .absolute()
                     .right_4()
-                    .bottom(px(84.))
+                    .bottom(px(if docked { 16. } else { 84. }))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1141,7 +1235,7 @@ impl Render for PlayerView {
                     .id("sb-hl")
                     .absolute()
                     .right_4()
-                    .bottom(px(84.))
+                    .bottom(px(if docked { 16. } else { 84. }))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1169,7 +1263,7 @@ impl Render for PlayerView {
             self.vol_hover = false;
         }
         if show {
-            if !self.mini && !self.pip && store::settings_snapshot().show_player_title {
+            if !docked && !self.pip && settings.show_player_title {
                 if let Some(v) = &self.player.read(cx).video {
                     root = root.child(
                         div()
@@ -1189,13 +1283,23 @@ impl Render for PlayerView {
                     );
                 }
             }
-            root = root.child(self.render_controls(time, duration, ui, window, cx));
+            let motion = self.sea.borrow().motion();
+            self.keep_flowing(motion, window, cx);
         }
-        if let Some(m) = self.menu {
-            root = root.child(self.render_menu(m, cx));
+        // a playing film brings the frames its light moves on with; asking for more would draw
+        // the window as often as the screen can
+        if !mini && self.player.update(cx, |p, cx| p.glow.flow(cx.reduce_motion()) && (p.paused || p.eof)) {
+            window.request_animation_frame();
         }
-        let _ = p;
-        root.into_any_element()
+        let controls = (show || bar > 0.01).then(|| self.render_controls(docked, bar, time, duration, ui, cx));
+        let menu = self.menu.map(|m| self.render_menu(m, docked, cx).into_any_element());
+        if docked {
+            // they come out from under the film as it arrives
+            let there = crate::ui::slot::under_way().unwrap_or(1.);
+            let controls = controls.map(|c| div().opacity(there * there).child(c));
+            return frame_box.child(root).children(controls).children(menu).into_any_element();
+        }
+        frame_box.child(root.children(controls).children(menu)).into_any_element()
     }
 }
 
@@ -1320,12 +1424,12 @@ impl PlayerView {
                                 if let Some(route) = crate::ui::app::route_from_link(url) {
                                     crate::ui::app::navigate(route, window, cx);
                                 } else {
-                                    let _ = open::that_detached(url);
+                                    crate::browser::open(url);
                                 }
                             }
                             Action::Web(url) => {
                                 this.player.update(cx, |p, cx| p.set_paused(true, cx));
-                                let _ = open::that_detached(url);
+                                crate::browser::open(url);
                             }
                         }
                         this.poke(cx);
@@ -1475,7 +1579,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     let can_step = pl.video.is_some() && !pl.loading && !pl.audio_only;
     let fill = ui.windowed;
     let debug = {
-        let mut lines = vec![format!("Stream Tube {}", crate::updater::current_version())];
+        let mut lines = vec![format!("Iruka {}", crate::updater::current_version())];
         lines.extend(pl.stats().into_iter().map(|(k, v)| format!("{k}: {v}")));
         lines.join("\n")
     };
@@ -1685,119 +1789,142 @@ fn speed_text(speed: f64) -> String {
     format!("{}x", (speed * 100.0).round() / 100.0)
 }
 
-/// youtube.com's feedback over the video: the round "bezel" in the middle that
-/// grows and fades out (play, pause, mute, volume, speed), the box near the top
-/// with the volume or speed, the ripple at the side when seeking, and the "2x"
-/// pill while the video is held. `big` is the fullscreen size.
-pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, boost: Option<f64>, big: bool) -> Vec<AnyElement> {
-    let k = if big { 1.5 } else { 1.0 };
+/// What a key just did, as a drop of water on the film: a round one in the middle (play,
+/// pause, mute), one near the top with the volume or speed, one at the side when seeking,
+/// shoved on by every further press; and the "2x" while the video is held. `big` is the
+/// fullscreen size.
+pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, boost: Option<f64>, big: bool, window: &mut Window, cx: &App) -> Vec<AnyElement> {
+    use crate::ui::look;
+    let k = if big { 1.4 } else { 1.0 };
     let mut layers = Vec::new();
-
-    let bezel = match feedback {
-        Some(KeyboardFeedback::Play) => Some("play-fill"),
-        Some(KeyboardFeedback::Pause) => Some("pause-fill"),
-        Some(KeyboardFeedback::Mute(true)) => Some("volume-x"),
-        Some(KeyboardFeedback::Mute(false)) => Some("volume-2"),
-        Some(KeyboardFeedback::Volume(v)) => Some(if v <= 0.0 { "volume-x" } else if v < 50.0 { "volume-1" } else { "volume-2" }),
-        Some(KeyboardFeedback::Speed(_)) => Some("gauge"),
-        _ => None,
+    let layer = || div().absolute().flex().items_center().justify_center();
+    let drop = |splash: &look::Splash, high: f32| {
+        div()
+            .relative()
+            .left(px(splash.push))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(high * k))
+            .opacity(splash.opacity)
+            .text_color(white())
+            .font_weight(FontWeight::SEMIBOLD)
     };
-    if let Some(name) = bezel {
-        // a 52 px circle that doubles in size while it fades, in half a second
-        let (circle, glyph) = (52.0 * k, 30.0 * k);
-        layers.push(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().with_animation(("bezel", serial), Animation::new(Duration::from_millis(500)), move |d, t| {
-                    let grow = 1.0 + t;
-                    d.flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(circle * grow))
-                        .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.5))
-                        .opacity(1.0 - t)
-                        .child(icon(name).size(px(glyph * grow)).text_color(white()))
-                }))
-                .into_any_element(),
-        );
-    }
+    let long = crate::player::controller::FEEDBACK_MS as f32 / 1000.;
 
-    let text = match feedback {
-        Some(KeyboardFeedback::Volume(v)) => Some(tf!("{0}%", v.round())),
-        Some(KeyboardFeedback::Speed(speed)) => Some(speed_text(speed)),
-        _ => None,
-    };
-    if let Some(text) = text {
-        layers.push(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(relative(0.1))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .px(px(20. * k))
-                        .py(px(10. * k))
-                        .rounded(px(4.))
-                        .bg(hsla(0., 0., 0., 0.5))
-                        .text_color(white())
-                        .text_size(px(22. * k))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(text)
-                        // stays, then fades over the last third
-                        .with_animation(("bezel-text", serial), Animation::new(Duration::from_millis(900)), |d, t| d.opacity(((1.0 - t) * 3.0).min(1.0))),
-                )
-                .into_any_element(),
-        );
-    }
-
-    if let Some(KeyboardFeedback::Seek(by)) = feedback.filter(|f| matches!(f, KeyboardFeedback::Seek(by) if by.abs() >= 0.5)) {
-        let forward = by > 0.0;
-        let seconds = by.abs().round();
-        let label = if seconds == 1.0 { translate("1 second").to_string() } else { tf!("{0} seconds", seconds) };
-        // three arrows that light up one after another, in the seek's direction
-        let arrows = div().flex().items_center().gap(px(1.)).children((0..3u64).map(|i| {
-            let step = if forward { i } else { 2 - i } as f32;
-            icon("play-fill")
-                .size(px(18. * k))
-                .text_color(white())
-                .when(!forward, |arrow| arrow.with_transformation(Transformation::rotate(radians(std::f32::consts::PI))))
-                .with_animation(
-                    ("seek-arrow", serial * 3 + i),
-                    Animation::new(Duration::from_millis(750)).repeat(),
-                    move |arrow, t| arrow.opacity(if (t * 3.0 - step).rem_euclid(3.0) < 1.0 { 1.0 } else { 0.35 }),
-                )
-        }));
-        layers.push(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(relative(0.32))
-                .map(|d| if forward { d.right_0().rounded_l_full() } else { d.left_0().rounded_r_full() })
-                .bg(hsla(0., 0., 0., 0.25))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(6. * k))
-                .child(arrows)
-                .child(div().text_color(white()).text_size(px(14. * k)).font_weight(FontWeight::SEMIBOLD).child(label))
-                .with_animation(("seek", serial), Animation::new(Duration::from_millis(900)), |d, t| d.opacity(((1.0 - t) * 4.0).min(1.0)))
-                .into_any_element(),
-        );
+    match feedback {
+        Some(what @ (KeyboardFeedback::Play | KeyboardFeedback::Pause | KeyboardFeedback::Mute(_))) => {
+            let name = match what {
+                KeyboardFeedback::Play => "play-fill",
+                KeyboardFeedback::Pause => "pause-fill",
+                KeyboardFeedback::Mute(true) => "volume-x",
+                _ => "volume-2",
+            };
+            let splash = look::splash(0, serial, 0., 0.65, window, cx);
+            layers.push(
+                layer()
+                    .inset_0()
+                    .child(drop(&splash, 68.).w(px(68. * k)).child(look::splash_ground(splash, true, cx)).child(icon(name).relative().size(px(28. * k)).text_color(white())))
+                    .into_any_element(),
+            );
+        }
+        Some(KeyboardFeedback::Volume(v)) => {
+            let splash = look::splash(1, serial, 0., long, window, cx);
+            let level = look::running("volume-level", (v / 100.) as f32, window, cx).clamp(0., 1.);
+            let name = if v <= 0.0 { "volume-x" } else if v < 50.0 { "volume-1" } else { "volume-2" };
+            layers.push(
+                layer()
+                    .left_0()
+                    .right_0()
+                    .top(relative(0.09))
+                    .child(
+                        drop(&splash, 44.)
+                            .gap(px(10. * k))
+                            .px(px(18. * k))
+                            .child(look::splash_ground(splash, false, cx))
+                            .child(icon(name).relative().size(px(20. * k)).text_color(white()))
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(110. * k))
+                                    .h(px(4. * k))
+                                    .rounded_full()
+                                    .bg(hsla(0., 0., 1., 0.28))
+                                    .child(div().h_full().w(relative(level)).rounded_full().bg(white())),
+                            )
+                            .child(div().relative().w(px(34. * k)).text_size(px(15. * k)).text_right().child(format!("{}", v.round()))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        Some(KeyboardFeedback::Speed(speed)) => {
+            let splash = look::splash(2, serial, 0., long, window, cx);
+            layers.push(
+                layer()
+                    .left_0()
+                    .right_0()
+                    .top(relative(0.09))
+                    .child(
+                        drop(&splash, 44.)
+                            .gap(px(8. * k))
+                            .px(px(18. * k))
+                            .child(look::splash_ground(splash, true, cx))
+                            .child(icon("gauge").relative().size(px(20. * k)).text_color(white()))
+                            .child(div().relative().text_size(px(16. * k)).child(speed_text(speed))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        Some(KeyboardFeedback::Seek(by)) if by.abs() >= 0.5 => {
+            let forward = by > 0.0;
+            let way = if forward { 1. } else { -1. };
+            let splash = look::splash(if forward { 3 } else { 4 }, serial, way, long, window, cx);
+            // a light runs through the two arrows with every press
+            let arrows = div().relative().flex().flex_none().items_center().children((0..2).map(|i| {
+                let turn = if forward { i } else { 1 - i } as f32;
+                let t = ((splash.age - 0.09 * turn) / 0.42).clamp(0., 1.);
+                icon(if forward { "chevron-right" } else { "chevron-left" })
+                    .size(px(20. * k))
+                    .when(i == 1, |d| d.ml(px(-11. * k)))
+                    .text_color(white().opacity(0.5 + 0.5 * (std::f32::consts::PI * t).sin()))
+            }));
+            // the new number comes up from below
+            let rise = 1. - (splash.age / 0.16).min(1.);
+            let label = div()
+                .relative()
+                .top(px(7. * k * rise * rise))
+                .opacity(1. - 0.7 * rise)
+                .text_size(px(18. * k))
+                .child(format!("{}s", by.abs().round()));
+            layers.push(
+                layer()
+                    .top_0()
+                    .bottom_0()
+                    .w(relative(0.3))
+                    .map(|d| if forward { d.right_0() } else { d.left_0() })
+                    .child(
+                        drop(&splash, 48.)
+                            .min_w(px(96. * k))
+                            .gap(px(5. * k))
+                            .px(px(18. * k))
+                            .child(look::splash_ground(splash, true, cx))
+                            .map(|d| if forward { d.child(label).child(arrows) } else { d.child(arrows).child(label) }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        _ => {}
     }
 
     // pressing and holding the video: "2x" with two arrows, at the top
+    thread_local!(static RATE: Cell<f64> = const { Cell::new(2.) });
     if let Some(rate) = boost {
-        let arrows = div().flex().items_center().children((0..2u64).map(|i| {
+        RATE.set(rate);
+    }
+    let here = look::shown("boost", boost.is_some(), window, cx);
+    if here > 0.01 {
+        let arrows = div().relative().flex().items_center().children((0..2u64).map(|i| {
             icon("play-fill")
                 .size(px(13. * k))
                 .text_color(white())
@@ -1806,26 +1933,24 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
                 })
         }));
         layers.push(
-            div()
-                .absolute()
+            layer()
                 .left_0()
                 .right_0()
-                .top(px(12. * k))
-                .flex()
-                .justify_center()
+                .top(px((16. - 30. * (1. - here)) * k))
+                .opacity(here)
                 .child(
                     div()
+                        .relative()
                         .flex()
                         .items_center()
                         .gap(px(6. * k))
+                        .h(px(38. * k))
                         .px(px(16. * k))
-                        .py(px(7. * k))
-                        .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.6))
+                        .child(look::ground(look::Kind::Film, px(19. * k), cx))
                         .text_color(white())
                         .text_size(px(16. * k))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(speed_text(rate))
+                        .child(div().relative().child(speed_text(RATE.get())))
                         .child(arrows),
                 )
                 .into_any_element(),
@@ -1970,272 +2095,215 @@ impl PlayerView {
             })
     }
 
-    fn render_controls(&mut self, time: f64, duration: f64, ui: UiState, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The controls: under the film on the watch page, where nothing lies on the picture,
+    /// or in a slim bar over it where the film has all the room (fullscreen, theater,
+    /// Shorts, picture-in-picture), which comes and goes with the pointer.
+    fn render_controls(&mut self, docked: bool, here: f32, time: f64, duration: f64, ui: UiState, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
+        let st = store::settings_snapshot();
         let pl = self.player.read(cx);
         let paused = pl.paused;
         let volume = pl.volume;
         let muted = pl.muted;
         let segments = pl.segments.clone();
         let chapters = pl.chapters.clone();
-        let cache = pl.buffered_ranges();
         let caption_on = pl.caption.is_some();
         let has_captions = pl.streams.as_ref().map(|s| !s.captions.is_empty()).unwrap_or(false);
         let storyboard = pl.storyboard.clone();
-        let st = store::settings_snapshot();
-        let heatmap = if st.show_heatmap { pl.heatmap.clone() } else { Vec::new() };
-        let jump_to = if st.jump_ahead && !self.mini { pl.jump_ahead_target() } else { None };
+        let jump_to = if st.jump_ahead { pl.jump_ahead_target() } else { None };
         let has_next = pl.queue_pos.map(|i| i + 1 < pl.queue.len()).unwrap_or(false)
             || crate::player::controller::player(cx) == self.player && crate::ui::app::has_autoplay_next(cx);
-        let chapter_title = pl.current_chapter().map(|c| c.title.clone());
+        let chapter_title = pl.current_chapter().map(|c| c.title.clone()).filter(|_| !st.hide_chapters);
         let is_live = pl.streams.as_ref().map(|s| s.is_live).unwrap_or(false);
-        let sb_show = store::settings_snapshot().sponsorblock;
-        let sb_actions = store::settings_snapshot().sb_actions.clone();
-        let frac = if duration > 0.0 { (time / duration) as f32 } else { 0.0 };
         let hover = self.hover_frac.filter(|_| duration > 0.0 && self.hovering);
-        let accent = p.accent;
-        let seek_b = self.seek_bounds.clone();
-        let vol_b = self.vol_bounds.clone();
-        let _ = window;
-        // Narrow frames (the Shorts player) only get the essential buttons.
-        let bar_w = f32::from(self.seek_bounds.get().size.width);
-        let narrow = bar_w > 0.0 && bar_w < 560.0;
-        // there the volume slider slides out from the volume button on hover (or while
-        // dragged); in a very narrow frame it takes the time readout's place meanwhile
-        let vol_open = !narrow || self.vol_hover || self.drag_vol;
-        let hide_time = narrow && vol_open && bar_w < 400.0;
-        let compact = bar_w > 0.0 && bar_w < 760.0;
-        let label_jump = bar_w >= 900.0;
 
-        // seek bar: one segment per chapter (2px gaps), hovered chapter grows
-        let active = hover.is_some() || self.drag_seek.is_some();
-        let hover_t = hover.map(|h| h as f64 * duration);
-        let spans = chapter_spans(&chapters, duration, store::settings_snapshot().hide_chapters);
+        // the page's colours under the film, white on a dark bar over it
+        let (ink, muted_ink, over, accent): (_, _, Background, _) = if docked { (p.text, crate::ui::mix(p.text2, p.text, if st.ambient_mode { 0.45 } else { 0. }), crate::ui::look::lit(&p), p.accent) } else { (white(), hsla(0., 0., 1., 0.72), hsla(0., 0., 1., 0.14).into(), p.on_video()) };
+        // the width at hand; not known before the first frame
+        let room = f32::from(self.root_bounds.get().size.width);
+        let narrow = room > 0.0 && room < 560.0;
+        let tiny = room > 0.0 && room < 340.0;
+        let wide = room >= 900.0;
+        let bar_w = (room - 24.0).min(880.0).max(0.0);
+
+        // ── the line ──
+        let spans = chapter_spans(&chapters, duration, st.hide_chapters);
         let multi = spans.len() > 1;
-        let base_h = if active { 5. } else { 3. };
-        let sb_spans = visible_sb_spans(&segments, duration, sb_show, &sb_actions);
-        let mut bar = div()
-            .id("seekbar")
-            .relative()
-            .w_full()
-            .h(px(base_h))
-            .cursor_pointer()
-            .child(canvas(move |b, _, _| seek_b.set(b), |_, _, _, _| {}).absolute().size_full());
-        for (i, (a, b)) in spans.iter().copied().enumerate() {
-            let w = b - a;
-            let local = |f: f32| ((f - a) / w).clamp(0.0, 1.0);
-            let hovered_here = hover.map(|h| h >= a && h < b).unwrap_or(false);
-            let h_px = if hovered_here && multi { 9. } else { base_h };
-            let seg = div()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .bg(hsla(0., 0., 1., 0.25))
-                .children(cache.iter().filter_map(|&(start, end)| {
-                    if duration <= 0.0 { return None }
-                    let left = local((start / duration) as f32);
-                    let right = local((end / duration) as f32);
-                    (right > left).then(|| div().absolute().top_0().left(relative(left)).h_full().w(relative(right - left)).bg(hsla(0., 0., 1., 0.4)))
-                }))
-                .when_some(hover, |d, hv| d.child(div().absolute().top_0().left_0().h_full().w(relative(local(hv))).bg(hsla(0., 0., 1., 0.5))))
-                .child(div().absolute().top_0().left_0().h_full().w(relative(local(frac))).bg(accent))
-                // SponsorBlock segments sit above played progress with 0.7 opacity
-                // (matching the SponsorBlock extension) so passed segments stay visible
-                // while the played bar shows through underneath
-                .children(sb_spans.iter().filter_map(|s| {
-                    let left = local(s.start);
-                    let right = local(s.end);
-                    (right > left).then(|| div().absolute().top_0().left(relative(left)).h_full().w(relative(right - left)).bg(sb_segment_bg(s.color)))
-                }));
-            bar = bar.child(
-                div()
-                    .absolute()
-                    .left(relative(a))
-                    .w(relative(w))
-                    .bottom(px(-(h_px - base_h) / 2.))
-                    .h(px(h_px))
-                    .when(multi && i + 1 < spans.len(), |d| d.pr(px(2.)))
-                    .child(seg),
-            );
-        }
-        // A-B repeat: shade the looped section and mark each point
-        if duration > 0.0 {
-            if let Some((a, b)) = pl.ab_loop() {
-                let x = |t: f64| (t / duration).clamp(0.0, 1.0) as f32;
-                bar = bar.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(x(a)))
-                        .w(relative((x(b) - x(a)).max(0.0)))
-                        .bg(hsla(0., 0., 1., 0.18)),
-                );
+        let sb_spans = visible_sb_spans(&segments, duration, st.sponsorblock, &st.sb_actions);
+        let at = |t: f64| if duration > 0.0 { (t / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let mut marks: Vec<(f32, f32, Hsla)> = sb_spans.iter().map(|s| (s.start, s.end, sb_segment_bg(s.color))).collect();
+        marks.extend(pl.ab_loop().map(|(a, b)| (at(a), at(b), ink.opacity(0.3))));
+        let look = super::sea::Look {
+            accent,
+            ink,
+            chapters: spans,
+            loaded: pl.buffered_ranges().iter().map(|&(a, b)| (at(a), at(b))).collect(),
+            marks,
+            points: [pl.ab_a, pl.ab_b].into_iter().flatten().map(at).collect(),
+            heat: if st.show_heatmap { smooth_heatmap_points(&pl.heatmap, duration) } else { Vec::new() },
+        };
+        let (mark, shine) = self.sea.borrow().pointer();
+        let line_w = f32::from(self.seek_bounds.get().size.width);
+        let label = hover.filter(|_| shine > 0.02 && line_w > 0.0).map(|h| {
+            let t = h as f64 * duration;
+            let mut text = format_duration(t as u64);
+            if docked && let Some(c) = chapters.iter().rev().find(|c| c.start <= t).filter(|_| multi) {
+                text = format!("{text}  {}", c.title);
             }
-            for point in [pl.ab_a, pl.ab_b].into_iter().flatten() {
-                let x = (point / duration).clamp(0.0, 1.0) as f32;
-                bar = bar.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(x))
-                        .ml(px(-1.))
-                        .w(px(2.))
-                        .bg(hsla(0., 0., 1., 0.9)),
-                );
-            }
-        }
-        // "Most replayed" smooth curve above the bar while hovering it, like YouTube
-        let show_heatmap = active && duration > 0.0 && !heatmap.is_empty();
-        if show_heatmap {
-            bar = bar.child(render_heatmap(&heatmap, duration, base_h));
-        }
-        bar = bar.child(
+            let labels = hovered_sb_categories(&sb_spans, h);
+            let half = 160.0f32.min(line_w / 2.0);
+            let x = mark * line_w;
             div()
                 .absolute()
-                .top(px(base_h / 2. - 6.5))
-                .left(relative(frac))
-                .ml(px(-6.5))
-                .size(px(13.))
-                .rounded_full()
-                .bg(accent)
-                .when(!active, |d| d.invisible()),
-        );
-
-        // hover preview: storyboard frame, chapter title, SponsorBlock category, time
-        let preview = hover.zip(hover_t).map(|(h, t)| {
-            let chap = chapters.iter().rev().find(|c| c.start <= t).map(|c| c.title.clone()).filter(|_| multi);
-            let sb_labels = hovered_sb_categories(&sb_spans, h);
-            let (fw, fh) = storyboard.as_ref().map(|sb| {
-                let k = 192.0 / sb.width.max(1) as f32;
-                (px(sb.width as f32 * k), px(sb.height as f32 * k))
-            }).unwrap_or((px(192.), px(108.)));
-            let sb_el = storyboard.as_ref().filter(|_| store::settings_snapshot().show_storyboard).and_then(|sb| {
-                let (url, col, row) = sb.frame_at(t, duration)?;
-                Some(
-                    div()
-                        .relative()
-                        .w(fw)
-                        .h(fh)
-                        .overflow_hidden()
-                        .rounded_lg()
-                        .border_2()
-                        .border_color(white())
-                        .bg(black())
-                        .shadow_lg()
-                        .child(
-                            img(SharedString::from(url))
-                                .absolute()
-                                .left(-(fw * col as f32))
-                                .top(-(fh * row as f32))
-                                .w(fw * sb.cols as f32)
-                                .h(fh * sb.rows as f32),
-                        ),
-                )
-            });
-            let box_w = if sb_labels.is_empty() { fw } else { fw.max(px(240.)) };
-            let b = self.seek_bounds.get();
-            let half = box_w / 2.;
-            let x = (b.size.width * (t / duration.max(0.001)) as f32).max(half).min((b.size.width - half).max(half));
-            let pill_bg = hsla(0., 0., 0., 0.78);
-            div()
-                .absolute()
-                .bottom(px(if show_heatmap { 102. } else { 70. }))
-                .left(x + px(12.) - half)
+                // under the line; the bar over the film has no room there
+                .map(|d| if docked { d.top(px(super::sea::LEVEL + 12.)) } else { d.bottom(px(super::sea::BAND - 10.)) })
+                .left(px(x.clamp(half.min(26.), line_w - half.min(26.)) - half))
+                .w(px(half * 2.))
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .w(box_w)
-                .children(sb_el)
-                .when_some(chap, |d, c| {
-                    d.child(
-                        div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .bg(pill_bg)
-                            .shadow_md()
-                            .text_xs()
-                            .text_color(white())
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .max_w_full()
-                            .child(c),
-                    )
-                })
-                .when(!sb_labels.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap_1()
-                            .max_w_full()
-                            .children(sb_labels.into_iter().map(|(color, name)| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .bg(pill_bg)
-                                    .shadow_md()
-                                    .max_w_full()
-                                    .child(div().flex_none().size_2().rounded_full().bg(rgb(color)))
-                                    .child(div().text_xs().text_color(white()).font_weight(FontWeight::MEDIUM).truncate().child(translate(name)))
-                            })),
-                    )
-                })
+                .justify_center()
+                .opacity(shine)
                 .child(
                     div()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_md()
-                        .bg(pill_bg)
-                        .shadow_md()
-                        .text_xs()
-                        .text_color(white())
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format_duration(t as u64)),
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .max_w_full()
+                        .when(!docked, |d| d.px_2().py_0p5().rounded_md().bg(hsla(0., 0., 0.07, 0.86)))
+                        .children(labels.into_iter().map(|(color, _)| div().flex_none().size_2().rounded_full().bg(rgb(color))))
+                        .child(div().text_xs().line_height(px(14.)).font_weight(FontWeight::MEDIUM).text_color(ink).truncate().child(text)),
                 )
         });
+        // a small frame of the film while the pointer looks for a place in it
+        let frame = hover.zip(storyboard.filter(|_| st.show_storyboard && line_w > 0.0)).and_then(|(h, sb)| {
+            let (url, col, row) = sb.frame_at(h as f64 * duration, duration)?;
+            let k = if tiny { 112.0 } else { 176.0 } / sb.width.max(1) as f32;
+            let (w, height) = (sb.width as f32 * k, sb.height as f32 * k);
+            Some(
+                div()
+                    .absolute()
+                    .bottom(px(if docked { super::sea::BAND + 6. } else { super::sea::BAND + 22. }))
+                    .left(px((mark * line_w - w / 2.).min(line_w - w).max(0.)))
+                    .w(px(w))
+                    .h(px(height))
+                    .overflow_hidden()
+                    .rounded_lg()
+                    .bg(black())
+                    .shadow_lg()
+                    .opacity(shine)
+                    .child(img(SharedString::from(url)).absolute().left(px(-w * col as f32)).top(px(-height * row as f32)).w(px(w * sb.cols as f32)).h(px(height * sb.rows as f32))),
+            )
+        });
+        let sea = self.sea.clone();
+        let water = self.sea.clone();
+        let seek_b = self.seek_bounds.clone();
+        let line = div()
+            .id("seek-wrap")
+            .relative()
+            .h(px(super::sea::BAND))
+            .when(docked, |d| d.w_full().flex_none())
+            .when(!docked, |d| d.flex_1().min_w_0().mt(px(4.)))
+            .cursor_pointer()
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        if !water.borrow().fits(b.size.width) {
+                            window.request_animation_frame();
+                        }
+                        // `over_seek_bar` adds a margin of its own around these
+                        seek_b.set(Bounds { origin: b.origin + point(px(0.), px(12.)), size: size(b.size.width, (b.size.height - px(20.)).max(px(1.))) })
+                    },
+                    move |b, _, window, _| sea.borrow().paint(&look, b.origin, window),
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(frame)
+            .children(label)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let f = Self::frac_in(this.seek_bounds.get(), ev.position.x);
+                    this.drag_seek = Some(f);
+                    this.hover_frac = Some(f);
+                    cx.notify();
+                }),
+            )
+            // the click is the line's release; it's kept from the pause layer,
+            // so the seek it ends is finished here
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.finish_drag(cx);
+            }));
 
+        // ── the buttons ──
         let pp = self.player.clone();
+        let side = if narrow { 32. } else { 38. };
         let ctl_btn = |id: &'static str, name: &str| {
             div()
                 .id(id)
+                .group(id)
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(if compact { px(32.) } else { px(40.) })
+                .size(px(side))
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|s| s.bg(hsla(0., 0., 1., 0.15)))
-                .child(icon(name).size(if compact { px(20.) } else { px(24.) }).text_color(white()))
+                .active(move |s| s.bg(over))
+                .child(icon(name).size_5().text_color(muted_ink).group_hover(id, move |s| s.text_color(ink)))
         };
-        let vol_icon = if muted || volume <= 0.0 { "volume-x" } else if volume < 50.0 { "volume-1" } else { "volume-2" };
-        let vol_frac = if muted { 0.0 } else { (volume / 100.0).min(1.0) as f32 };
+        let glyph = self.sea.clone();
+        let play = div()
+            .id("c-play")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(side))
+            .rounded_full()
+            .cursor_pointer()
+            .active(move |s| s.bg(over))
+            .child(canvas(|_, _, _| {}, move |b, _, window, _| glyph.borrow().paint_play(b, ink, window)).size(px(26.)))
+            .tooltip(control_tip(if paused { "Play" } else { "Pause" }, "k"))
+            .on_click({
+                let pp = pp.clone();
+                // the button itself shows what happened, nothing has to on the picture
+                move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_pause(cx); cx.notify() })
+            });
+        let next = has_next.then(|| {
+            let playback = self.player.clone();
+            ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", "SHIFT+n")).on_click(move |_, window, cx| {
+                if crate::player::controller::player(cx) == playback {
+                    crate::ui::app::play_next(window, cx);
+                } else {
+                    playback.update(cx, |p, cx| {
+                        if let Some(index) = p.queue_pos.filter(|i| i + 1 < p.queue.len()) {
+                            p.play_queue_index(index + 1, cx);
+                        }
+                    });
+                }
+            })
+        });
         // like youtube.com: a red dot at the live edge, grey behind it; clicking
         // the badge goes back to live (#281)
         let behind_live = is_live && duration > 0.0 && duration - time > LIVE_EDGE_SLACK;
-        let time_text: AnyElement = if is_live {
+        let clock: AnyElement = if is_live {
             div()
                 .id("c-live")
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap_2()
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink)
                 .cursor_pointer()
-                .hover(|s| s.bg(hsla(0., 0., 1., 0.18)))
-                .child(div().size(px(10.)).rounded_full().bg(if behind_live { hsla(0., 0., 0.75, 1.) } else { rgb(0xff0000).into() }))
+                .hover(move |s| s.bg(over))
+                .child(div().size_2().rounded_full().bg(if behind_live { muted_ink } else { rgb(0xff0000).into() }))
                 .child(translate("LIVE").to_string())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -2250,261 +2318,191 @@ impl PlayerView {
                 }))
                 .into_any_element()
         } else {
-            format!("{} / {}", format_duration(time as u64), format_duration(duration as u64)).into_any_element()
+            div()
+                .flex()
+                .flex_none()
+                .gap_1()
+                .text_size(px(13.))
+                .text_color(muted_ink)
+                .child(div().text_color(ink).font_weight(FontWeight::MEDIUM).child(format_duration(time as u64)))
+                .child(format!("/ {}", format_duration(duration as u64)))
+                .into_any_element()
         };
-
-        let left = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap_1()
-            .child(ctl_btn("c-play", if paused { "play-fill" } else { "pause-fill" }).tooltip(control_tip(if paused { "Play" } else { "Pause" }, "k")).on_click({
-                let pp = pp.clone();
-                move |_, _, cx| pp.update(cx, |p, cx| p.toggle_pause_with_feedback(cx))
-            }))
-            .when(has_next, |d| {
-                let playback = self.player.clone();
-                d.child(ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", "SHIFT+n")).on_click(move |_, window, cx| {
-                    if crate::player::controller::player(cx) == playback {
-                        crate::ui::app::play_next(window, cx);
-                    } else {
-                        playback.update(cx, |p, cx| {
-                            if let Some(index) = p.queue_pos.filter(|i| i + 1 < p.queue.len()) {
-                                p.play_queue_index(index + 1, cx);
-                            }
-                        });
-                    }
+        let chapter = chapter_title.filter(|_| docked && !narrow).map(|c| {
+            div()
+                .id("c-chapter")
+                .group("c-chapter")
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(move |s| s.bg(over))
+                .text_size(px(13.))
+                .text_color(muted_ink)
+                .child(div().min_w_0().max_w(px(260.)).truncate().child(c))
+                .child(icon("chevron-right").size_4().text_color(muted_ink))
+                // opens the chapter list beside the player
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                    crate::ui::pages::watch::toggle_chapters(cx);
+                })
+        });
+        let jump = jump_to.filter(|_| !narrow).map(|t| {
+            div()
+                .id("c-jump")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .h_8()
+                .px_3()
+                .rounded_full()
+                .map(|d| if docked { d.bg(crate::ui::look::pane(&p)) } else { d.bg(ink.opacity(0.08)) })
+                .hover(move |s| s.bg(over))
+                .cursor_pointer()
+                .text_size(px(13.))
+                .text_color(ink)
+                .child(icon("fast-forward").size_4().text_color(ink))
+                .when(wide && docked, |button| button.child(translate("Jump ahead")))
+                .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Jump ahead")).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.player.update(cx, |p, _| p.seek_to(t));
+                    this.poke(cx);
                 }))
-            })
-            .child(
-                div()
-                    .id("vol-group")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .group("vol")
-                    .on_hover(cx.listener(|this, h: &bool, _, cx| {
-                        if this.vol_hover != *h {
-                            this.vol_hover = *h;
-                            cx.notify();
-                        }
-                    }))
-                    // the wheel over the mute button or the slider changes the volume,
-                    // and only there: anywhere else the page scrolls as usual
-                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                        if crate::ui::music::scroll_volume_of(ev, &this.player, cx) {
-                            // the same level popup as the up/down keys
-                            this.player.update(cx, |p, cx| {
-                                p.show_keyboard_feedback(KeyboardFeedback::Volume(p.volume), cx)
-                            });
-                            this.poke(cx);
-                        }
-                    }))
-                    .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
-                        let pp = pp.clone();
-                        move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
-                    }))
-                    .when(vol_open, |d| d.child(
-                        div()
-                            .id("vol-slider")
-                            .relative()
-                            .w(if compact { px(40.) } else { px(64.) })
-                            .py_2()
-                            .mx_2()
-                            .cursor_pointer()
-                            .child(canvas(move |b, _, _| vol_b.set(b), |_, _, _, _| {}).absolute().size_full())
-                            .child(
-                                div()
-                                    .relative()
-                                    .w_full()
-                                    .h(px(4.))
-                                    .rounded_full()
-                                    .bg(hsla(0., 0., 1., 0.3))
-                                    .child(div().h_full().rounded_full().w(relative(vol_frac)).bg(white()))
-                                    .child(div().absolute().top(px(-4.)).left(relative(vol_frac)).ml(px(-6.)).size(px(12.)).rounded_full().bg(white())),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.drag_vol = true;
-                                    let f = Self::frac_in(this.vol_bounds.get(), ev.position.x);
-                                    this.player.update(cx, |p, _| p.set_volume_live(f as f64 * 100.0));
-                                    cx.notify();
-                                }),
-                            ),
-                    )),
-            )
-            .when(!hide_time, |d| {
-                d.child(
-                    div()
-                        .ml_1()
-                        .when(narrow, |d| d.min_w_0().truncate())
-                        .when(!narrow, |d| d.flex_none().whitespace_nowrap())
-                        .text_sm()
-                        .text_color(white())
-                        .child(time_text),
-                )
-            })
-            .when_some(chapter_title.filter(|_| !narrow && !store::settings_snapshot().hide_chapters), |d, c| {
-                d.child(
-                    div()
-                        .id("c-chapter")
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_1()
-                        .ml_3()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(hsla(0., 0., 1., 0.15)))
-                        .text_sm()
-                        .text_color(white())
-                        .child(div().flex_none().child("•"))
-                        .child(div().min_w_0().max_w(px(260.)).truncate().child(c))
-                        .child(icon("chevron-right").size_4().text_color(white()))
-                        // opens the chapter list beside the player
-                        .on_click(|_, _, cx| {
-                            cx.stop_propagation();
-                            crate::ui::pages::watch::toggle_chapters(cx);
-                        }),
-                )
-            });
-
-        let right = div()
+        });
+        // the slider slides out from the button under the pointer
+        let vol_icon = if muted || volume <= 0.0 { "volume-x" } else if volume < 50.0 { "volume-1" } else { "volume-2" };
+        let vol_frac = if muted { 0.0 } else { (volume / 100.0).min(1.0) as f32 };
+        let vol_b = self.vol_bounds.clone();
+        let sound = div()
+            .id("vol-group")
             .flex()
             .flex_none()
             .items_center()
-            .gap_1()
-            .when_some(jump_to.filter(|_| bar_w >= 380.0), |d, t| {
+            .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                if this.vol_hover != *h {
+                    this.vol_hover = *h;
+                    cx.notify();
+                }
+            }))
+            // the wheel over the mute button or the slider changes the volume,
+            // and only there: anywhere else the page scrolls as usual
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                if crate::ui::music::scroll_volume_of(ev, &this.player, cx) {
+                    // the same level popup as the up/down keys
+                    this.player.update(cx, |p, cx| {
+                        p.show_keyboard_feedback(KeyboardFeedback::Volume(p.volume), cx)
+                    });
+                    this.poke(cx);
+                }
+            }))
+            .when((self.vol_hover || self.drag_vol) && !tiny, |d| {
                 d.child(
                     div()
-                        .id("c-jump")
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .h_8()
-                        .px_2()
-                        .when(label_jump, |button| button.px_3())
-                        .rounded_full()
-                        .bg(hsla(0., 0., 1., 0.14))
-                        .hover(|s| s.bg(hsla(0., 0., 1., 0.24)))
+                        .id("vol-slider")
+                        .relative()
+                        .w(px(if narrow { 48. } else { 76. }))
+                        .py_3()
+                        .mx_2()
                         .cursor_pointer()
-                        .text_sm()
-                        .text_color(white())
-                        .child(icon("fast-forward").size_4().text_color(white()))
-                        .when(label_jump, |button| button.child(translate("Jump ahead")))
-                        .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Jump ahead")).build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.player.update(cx, |p, _| p.seek_to(t));
-                            this.poke(cx);
-                        })),
-                )
-            })
-            // youtube.com's bar, right side: Autoplay, Subtitles/CC, Settings, Miniplayer,
-            // Theater, Fullscreen
-            .when(!self.pip && !narrow && !ui.shorts, |d| {
-                let on = store::settings_snapshot().autoplay_next;
-                d.child(
-                    div()
-                        .id("c-autoplay")
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .h(if compact { px(32.) } else { px(40.) })
-                        .px_2()
-                        .cursor_pointer()
-                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(if on { "Autoplay is on" } else { "Autoplay is off" })).build(window, cx))
+                        .child(canvas(move |b, _, _| vol_b.set(b), |_, _, _, _| {}).absolute().size_full())
                         .child(
                             div()
                                 .relative()
-                                .w(px(36.))
-                                .h(px(14.))
+                                .w_full()
+                                .h(px(3.))
                                 .rounded_full()
-                                .bg(hsla(0., 0., 1., if on { 0.55 } else { 0.3 }))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-3.))
-                                        .left(if on { px(16.) } else { px(0.) })
-                                        .size(px(20.))
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(if on { white() } else { hsla(0., 0., 0.85, 1.) })
-                                        .child(icon(if on { "play" } else { "pause" }).size(px(11.)).text_color(black())),
-                                ),
+                                .bg(ink.opacity(0.24))
+                                .child(div().h_full().rounded_full().w(relative(vol_frac)).bg(ink))
+                                .child(div().absolute().top(px(-4.)).left(relative(vol_frac)).ml(px(-5.5)).size(px(11.)).rounded_full().bg(ink)),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            store::update_settings(|s| s.autoplay_next ^= true);
-                            cx.refresh_windows();
-                            this.poke(cx);
-                        })),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.drag_vol = true;
+                                let f = Self::frac_in(this.vol_bounds.get(), ev.position.x);
+                                this.player.update(cx, |p, _| p.set_volume_live(f as f64 * 100.0));
+                                cx.notify();
+                            }),
+                        ),
                 )
             })
-            .when(!has_captions, |d| {
-                // like youtube.com, the button stays, dimmed, when a video has no captions
-                d.child(
-                    div().id("c-cc-none").flex().flex_none().items_center().justify_center().size(if compact { px(32.) } else { px(40.) })
-                        .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Subtitles/closed captions unavailable")).build(window, cx))
-                        .child(icon("captions-off").size(if compact { px(20.) } else { px(24.) }).text_color(hsla(0., 0., 1., 0.4))),
-                )
-            })
-            .when(has_captions, |d| {
-                d.child(
-                    ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
-                        let caption = this.player.read(cx).caption;
-                        if caption.is_some() {
-                            this.player.update(cx, |p, cx| p.set_caption(None, cx));
-                        } else {
-                            this.menu = Some(Menu::Captions);
-                            cx.notify();
-                        }
-                    })),
-                )
-            })
-            .child(ctl_btn("c-settings", "settings").when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Settings")).build(window, cx))).on_click(cx.listener(|this, _, _, cx| {
+            .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
+                let pp = pp.clone();
+                move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
+            }));
+        let captions = (has_captions && !tiny).then(|| {
+            ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
+                let caption = this.player.read(cx).caption;
+                if caption.is_some() {
+                    this.player.update(cx, |p, cx| p.set_caption(None, cx));
+                } else {
+                    this.menu = Some(Menu::Captions);
+                    cx.notify();
+                }
+            }))
+        });
+        let fuka = (docked && !is_live && crate::fuka::available()).then(|| {
+            ctl_btn("c-fuka", "fuka")
+                .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Continue in Fuka (sound only)")).build(window, cx))
+                .on_click(|_, _, cx| crate::fuka::continue_there(cx))
+        });
+        let settings = ctl_btn("c-settings", "settings")
+            .when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Settings")).build(window, cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
                 // a mouse-down here already closed an open menu (outside click); don't reopen it
-                let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                let just_closed = this.menu_closed_at.elapsed() < Duration::from_millis(400);
                 this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Main) };
                 cx.notify();
-            })))
-            .when(!self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| {
-                    if store::settings_snapshot().pip_always_on_top {
-                        crate::ui::app::exit_fullscreen(window, cx);
-                        crate::ui::pip::open(cx);
-                    } else {
-                        crate::ui::app::go_back_keep_playing(window, cx);
-                    }
-                }))
-            })
-            .when(!ui.fullscreen && !self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
-                    crate::ui::app::toggle_theater_mode(cx);
-                }))
-                // The menu item is easy to miss; bring the button back next to Theater (#462).
-                .child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, "'")).on_click(|_, window, cx| {
-                    crate::ui::app::toggle_windowed_fullscreen(window, cx);
-                }))
-            })
-            .when(!self.pip, |d| {
-                d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f")).on_click(|_, window, cx| {
-                    crate::ui::app::toggle_fullscreen(window, cx);
-                }))
-            });
+            }));
+        let theater = (!ui.fullscreen && !self.pip && !narrow && !ui.shorts && !crate::ui::music::on(cx)).then(|| {
+            ctl_btn("c-theater", "rectangle-horizontal")
+                .tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t"))
+                .on_click(|_, _, cx| crate::ui::app::toggle_theater_mode(cx))
+        });
+        let full = (!self.pip).then(|| {
+            ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" })
+                .tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f"))
+                .on_click(|_, window, cx| crate::ui::app::toggle_fullscreen(window, cx))
+        });
 
-        let _ = p;
+        if docked {
+            return div()
+                .id("player-dock")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w_full()
+                .h(px(crate::ui::slot::DOCK))
+                .child(line)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .h(px(40.))
+                        // the glyphs line up with the film's edges, not the round buttons
+                        .mx(px(-6.))
+                        .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).child(div().w_1()).child(clock).children(chapter))
+                        .child(div().flex().flex_none().items_center().gap_1().children(jump).child(sound).children(captions).children(fuka).child(settings).children(theater).children(full)),
+                )
+                .into_any_element();
+        }
+        let shade = match st.controls_shade.as_str() {
+            "light" => 0.66,
+            "strong" => 0.96,
+            _ => 0.84,
+        };
         div()
             .id("player-control-bar")
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                this.over_bar = *h;
                 if !*h {
                     // hide on the usual delay from here, not at once
                     this.poke(cx);
@@ -2512,72 +2510,34 @@ impl PlayerView {
                 cx.notify();
             }))
             .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
+            .bottom(px(if narrow { 10. } else { 18. } - 26. * (1. - here)))
+            .opacity(here)
+            .left(px((room - bar_w) / 2.))
+            .w(px(bar_w))
+            .h(px(48.))
             .flex()
-            .flex_col()
-            .px_3()
-            .pt(px(36.))
-            // only where the video itself has rounded corners (#377)
-            .when(!self.pip && !ui.fullscreen && !ui.windowed && !st.theater_mode, |d| d.rounded_b_xl())
-            .bg(linear_gradient(
-                0.,
-                linear_color_stop(
-                    hsla(
-                        0.,
-                        0.,
-                        0.,
-                        match store::settings_snapshot().controls_shade.as_str() {
-                            "light" => 0.45,
-                            "strong" => 0.92,
-                            _ => 0.75,
-                        },
-                    ),
-                    0.,
-                ),
-                linear_color_stop(hsla(0., 0., 0., 0.), 1.),
-            ))
-            .children(preview)
-            .child(
-                div()
-                    .id("seek-wrap")
-                    .pt(px(12.))
-                    .pb(px(8.))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            let f = Self::frac_in(this.seek_bounds.get(), ev.position.x);
-                            this.drag_seek = Some(f);
-                            this.hover_frac = Some(f);
-                            cx.notify();
-                        }),
-                    )
-                    // the click is the bar's release; it's kept from the pause layer,
-                    // so the seek it ends is finished here
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.finish_drag(cx);
-                    }))
-                    .child(bar),
-            )
-            .child(
-                div()
-                    .id("ctl-row")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h_12()
-                    // keep clicks on the control row from reaching the click-to-pause layer,
-                    // and presses from starting its press-and-hold 2x timer: the row eats
-                    // the release, so the layer would think the button is still held
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(left)
-                    .child(right),
-            )
+            .items_center()
+            .gap(px(if narrow { 2. } else { 6. }))
+            .px(px(if narrow { 6. } else { 10. }))
+            .rounded(px(14.))
+            // plain glass keeps the shade asked for; liquid glass has its own
+            .child(if store::settings_snapshot().glass { crate::ui::look::ground(crate::ui::look::Kind::Film, px(20.), cx) } else { div().absolute().inset_0().rounded(px(14.)).bg(hsla(0.62, 0.18, 0.085, shade)).into_any_element() })
+            // presses and clicks here stay away from the click-to-pause layer below and its
+            // press-and-hold 2x timer: the bar eats the release, so the layer would think
+            // the button is still held
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(play)
+            .children(next.filter(|_| !narrow))
+            .child(div().flex().flex_1().min_w_0().px_2().child(line))
+            .when(!narrow || is_live, |d| d.child(clock))
+            .children(jump)
+            .when(!tiny, |d| d.child(sound))
+            .children(captions.filter(|_| !self.pip))
+            .child(settings)
+            .children(theater)
+            .children(full)
+            .into_any_element()
     }
 
     /// Ends a seek-bar, volume or speed drag: seeks to where the bar was let go, or saves the value.
@@ -2672,7 +2632,11 @@ impl PlayerView {
             .with_animation("stats-in", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
     }
 
-    fn render_menu(&mut self, menu: Menu, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_menu(&mut self, menu: Menu, docked: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        // above the button it opens from: the row under the film, or the bar over it
+        let room = f32::from(self.root_bounds.get().size.width);
+        let (right, bottom) = if docked { (0., 46.) } else { (((room - 880.) / 2.).max(12.), 74.) };
+        let p = pal(cx);
         let pl = self.player.read(cx);
         let row = |id: SharedString, icon_name: Option<&str>, label: String, value: Option<String>, active: bool| {
             div()
@@ -2688,8 +2652,8 @@ impl PlayerView {
                 .text_color(white())
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
                 .child(div().w_5().when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_5().text_color(white()))).when(active && icon_name.is_none(), |d| d.child(icon("check").size_5().text_color(white()))))
-                .child(div().flex_1().child(label))
-                .when_some(value, |d, v| d.child(div().text_color(hsla(0., 0., 1., 0.7)).child(v)).child(icon("chevron-right").size_4().text_color(white())))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when_some(value, |d, v| d.child(div().flex_none().text_color(hsla(0., 0., 1., 0.7)).child(v)).child(icon("chevron-right").flex_none().size_4().text_color(white())))
         };
         let header = |title: &str, back: Menu, cx: &mut Context<Self>| {
             div()
@@ -2714,15 +2678,11 @@ impl PlayerView {
         };
         let mut panel = div()
             .id("player-menu")
-            .absolute()
-            .right_3()
-            .bottom(px(64.))
-            .w(px(300.))
-            .max_h(px(380.))
+            .w(px(320.))
+            .max_h((self.root_bounds.get().size.height - px(if docked { 0. } else { 90. })).clamp(px(200.), px(560.)))
+            .relative()
             .overflow_y_scroll()
             .py_2()
-            .rounded_xl()
-            .bg(hsla(0., 0., 0.11, 0.92))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             // any press outside the menu closes it, anywhere in the window
@@ -2759,6 +2719,34 @@ impl PlayerView {
                 // Subtitles/CC, Playback speed, Quality. The app's own audio options go
                 // first, where youtube.com has Stable Volume; Loop, Stats for nerds and the
                 // rest are in the right-click menu, as on youtube.com.
+                let ui = *cx.global::<UiState>();
+                if !self.pip && !ui.shorts {
+                    let on = store::settings_snapshot().autoplay_next;
+                    let toggle = row("m-next".into(), Some("list-video"), translate("Autoplay").into(), None, false).child(
+                        div().relative().w(px(30.)).h(px(18.)).rounded_full().bg(if on { p.on_video() } else { hsla(0., 0., 1., 0.25) }).child(
+                            div().absolute().top(px(3.)).left(px(if on { 15. } else { 3. })).size(px(12.)).rounded_full().bg(white()),
+                        ),
+                    );
+                    panel = panel.child(toggle.on_click(cx.listener(|_, _, _, cx| {
+                        store::update_settings(|s| s.autoplay_next ^= true);
+                        cx.refresh_windows();
+                    })));
+                    if !ui.fullscreen {
+                        panel = panel.child(row("m-fill".into(), Some(if ui.windowed { "shrink" } else { "expand" }), translate(if ui.windowed { "Exit full window" } else { "Fill the window" }).into(), None, false).on_click(cx.listener(|this, _, window, cx| {
+                            this.menu = None;
+                            crate::ui::app::toggle_windowed_fullscreen(window, cx);
+                        })));
+                    }
+                    panel = panel.child(row("m-pip".into(), Some("picture-in-picture"), translate("Miniplayer").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
+                        this.menu = None;
+                        if store::settings_snapshot().pip_always_on_top {
+                            crate::ui::app::exit_fullscreen(window, cx);
+                            crate::ui::pip::open(cx);
+                        } else {
+                            crate::ui::app::go_back_keep_playing(window, cx);
+                        }
+                    })));
+                }
                 panel = panel
                     .child(
                         row("m-ao".into(), Some("headphones"), translate("Audio only (background)").into(), Some(translate(if audio_only { "On" } else { "Off" }).into()), false)
@@ -2990,7 +2978,7 @@ impl PlayerView {
                                     store::update_settings(|s| s.ambient_mode = on);
                                     t.player.update(cx, |p, cx| {
                                         if !on {
-                                            p.ambient = None;
+                                            p.glow.look(None);
                                         }
                                         cx.notify()
                                     });
@@ -3197,10 +3185,11 @@ impl PlayerView {
         div()
             .id("player-menu-wrap")
             .absolute()
-            .right_3()
-            .bottom(px(64.))
+            .right(px(right))
+            .bottom(px(bottom))
             .on_scroll(|_, _, cx| cx.stop_propagation())
-            .child(panel.relative().right_0().bottom_0())
+            .child(crate::ui::look::ground(crate::ui::look::Kind::Film, crate::ui::look::corner(16.), cx))
+            .child(panel)
     }
 }
 
@@ -3323,75 +3312,6 @@ fn smooth_heatmap_points(heatmap: &[(f64, f64, f32)], duration: f64) -> Vec<(f32
         }
     }
     pts
-}
-
-fn render_heatmap(heatmap: &[(f64, f64, f32)], duration: f64, base_h: f32) -> AnyElement {
-    let pts = smooth_heatmap_points(heatmap, duration);
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom(px(base_h + 1.))
-        .h(px(36.))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    if pts.len() < 2 || f32::from(bounds.size.width) <= 1.0 || f32::from(bounds.size.height) <= 1.0 {
-                        return;
-                    }
-                    let w = f32::from(bounds.size.width);
-                    let h = f32::from(bounds.size.height);
-                    let x0 = f32::from(bounds.origin.x);
-                    let y0 = f32::from(bounds.origin.y);
-                    let bottom = y0 + h;
-                    let screen: Vec<(f32, f32)> = pts
-                        .iter()
-                        .map(|&(nx, ny)| (x0 + w * nx, y0 + h * (1.0 - (0.06 + 0.88 * ny))))
-                        .collect();
-
-                    let mut fill = PathBuilder::fill();
-                    let mut stroke = PathBuilder::stroke(px(1.25));
-                    fill.move_to(point(px(x0), px(bottom)));
-                    fill.line_to(point(px(screen[0].0), px(screen[0].1)));
-                    stroke.move_to(point(px(screen[0].0), px(screen[0].1)));
-
-                    let last = screen.len() - 1;
-                    for i in 0..last {
-                        let p0 = screen[i.saturating_sub(1)];
-                        let p1 = screen[i];
-                        let p2 = screen[i + 1];
-                        let p3 = screen[(i + 2).min(last)];
-
-                        // Clamp Catmull-Rom tangents to each segment's vertical bounds
-                        // so the curve stays smooth without overshooting or dipping below zero.
-                        let min_y = p1.1.min(p2.1);
-                        let max_y = p1.1.max(p2.1);
-                        let c1x = (p1.0 + (p2.0 - p0.0) / 6.0).clamp(p1.0, p2.0);
-                        let c1y = (p1.1 + (p2.1 - p0.1) / 6.0).clamp(min_y, max_y);
-                        let c2x = (p2.0 - (p3.0 - p1.0) / 6.0).clamp(p1.0, p2.0);
-                        let c2y = (p2.1 - (p3.1 - p1.1) / 6.0).clamp(min_y, max_y);
-
-                        let to = point(px(p2.0), px(p2.1));
-                        let c1 = point(px(c1x), px(c1y));
-                        let c2 = point(px(c2x), px(c2y));
-                        fill.cubic_bezier_to(to, c1, c2);
-                        stroke.cubic_bezier_to(to, c1, c2);
-                    }
-                    fill.line_to(point(px(x0 + w), px(bottom)));
-                    fill.close();
-
-                    if let Ok(path) = fill.build() {
-                        window.paint_path(path, hsla(0., 0., 1., 0.22));
-                    }
-                    if let Ok(path) = stroke.build() {
-                        window.paint_path(path, hsla(0., 0., 1., 0.42));
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
 }
 
 #[cfg(test)]

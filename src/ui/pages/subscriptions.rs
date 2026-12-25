@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::types::*;
 use crate::i18n::{t, tf};
 use crate::store::{self, SubscriptionFilter as Kind};
@@ -561,7 +562,7 @@ impl Render for ChannelsPage {
                     .px_3()
                     .py_2()
                     .rounded_lg()
-                    .hover(move |st| st.bg(p.surface))
+                    .hover(move |st| st.bg(look::lit(&p)))
                     .child(avatar(s.avatar.as_deref(), px(48.), &s.name, cx))
                     .child(
                         div()

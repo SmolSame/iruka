@@ -1,12 +1,15 @@
 pub mod app;
 pub mod app_icon;
+pub mod caelestia;
 pub mod cards;
 pub(crate) mod history;
 pub mod image_cache;
+pub mod look;
 pub mod music;
 pub mod pages;
 pub mod pip;
 pub mod slot;
+pub mod themes;
 pub mod transcript_menu;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod topbar_drag;
@@ -30,6 +33,8 @@ pub struct Pal {
     pub text2: Hsla,
     pub text3: Hsla,
     pub accent: Hsla,
+    /// text and icons on `accent`
+    pub on_accent: Hsla,
     pub link: Hsla,
     pub chip: Hsla,
     pub chip_active_bg: Hsla,
@@ -40,11 +45,55 @@ pub struct Pal {
 
 impl Global for Pal {}
 
+/// `a` to `b` in RGB.
+pub(crate) fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b) = (Rgba::from(a), Rgba::from(b));
+    let at = |a: f32, b: f32| a + (b - a) * t;
+    Rgba { r: at(a.r, b.r), g: at(a.g, b.g), b: at(a.b, b.b), a: at(a.a, b.a) }.into()
+}
+
 impl Pal {
     /// A button while it's held down: a step past `hover`, like youtube.com's
     /// press feedback.
     pub fn pressed(&self) -> Hsla {
-        if self.dark { rgb(0x4a4a4a).into() } else { rgb(0xd4d4d4).into() }
+        let mut c = self.hover;
+        c.l = (c.l + if self.dark { 0.063 } else { -0.067 }).clamp(0.0, 1.0);
+        c
+    }
+
+    /// This palette, `t` of the way (0 to 1) to another.
+    pub fn towards(&self, to: &Pal, t: f32) -> Pal {
+        let m = |a: Hsla, b: Hsla| mix(a, b, t);
+        Pal {
+            dark: if t < 0.5 { self.dark } else { to.dark },
+            bg: m(self.bg, to.bg),
+            surface: m(self.surface, to.surface),
+            surface2: m(self.surface2, to.surface2),
+            hover: m(self.hover, to.hover),
+            border: m(self.border, to.border),
+            text: m(self.text, to.text),
+            text2: m(self.text2, to.text2),
+            text3: m(self.text3, to.text3),
+            accent: m(self.accent, to.accent),
+            on_accent: m(self.on_accent, to.on_accent),
+            link: m(self.link, to.link),
+            chip: m(self.chip, to.chip),
+            chip_active_bg: m(self.chip_active_bg, to.chip_active_bg),
+            chip_active_fg: m(self.chip_active_fg, to.chip_active_fg),
+            members: m(self.members, to.members),
+        }
+    }
+
+    /// The accent for drawing over a video: a scheme's dark accent (made for a light
+    /// page) is lifted until it shows on a dark picture.
+    pub fn on_video(&self) -> Hsla {
+        let mut c = self.accent;
+        let r = Rgba::from(c);
+        let lin = |v: f32| v.powf(2.2);
+        if 0.2126 * lin(r.r) + 0.7152 * lin(r.g) + 0.0722 * lin(r.b) < 0.18 {
+            c.l = c.l.max(0.64);
+        }
+        c
     }
 
     pub fn new(dark: bool, accent: u32) -> Self {
@@ -60,6 +109,7 @@ impl Pal {
                 text2: rgb(0xaaaaaa).into(),
                 text3: rgb(0x717171).into(),
                 accent: rgb(accent).into(),
+                on_accent: white(),
                 link: rgb(0x3ea6ff).into(),
                 chip: rgb(0x272727).into(),
                 chip_active_bg: rgb(0xf1f1f1).into(),
@@ -78,6 +128,7 @@ impl Pal {
                 text2: rgb(0x606060).into(),
                 text3: rgb(0x909090).into(),
                 accent: rgb(accent).into(),
+                on_accent: white(),
                 link: rgb(0x065fd4).into(),
                 chip: rgb(0xf2f2f2).into(),
                 chip_active_bg: rgb(0x0f0f0f).into(),
@@ -96,19 +147,51 @@ pub fn rem_size_for_scale(scale: f32) -> Pixels {
     px(16.0 * scale.clamp(crate::store::UI_SCALE_MIN, crate::store::UI_SCALE_MAX))
 }
 
+/// The typeface of the interface: the user's choice, or the system's.
+pub fn font_family() -> SharedString {
+    let font = &crate::store::settings_snapshot().font;
+    if font.is_empty() { ".SystemUIFont".into() } else { font.clone().into() }
+}
+
 pub fn ui_rem_size() -> Pixels {
     rem_size_for_scale(crate::store::settings_snapshot().ui_scale)
 }
 
+/// The accent a theme comes with, whatever the user put in its place.
+pub fn theme_accent(s: &crate::store::Settings) -> Hsla {
+    if s.theme == caelestia::THEME {
+        if let Some(scheme) = caelestia::current() {
+            return rgb(scheme.accent()).into();
+        }
+    }
+    rgb(themes::find(&s.theme).map_or(s.accent, |t| t.accent)).into()
+}
+
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let s = crate::store::settings_snapshot();
+    cx.set_reduce_motion(s.motion == "off");
+    let named = themes::find(&s.theme);
+    let scheme = Some(()).filter(|_| s.theme == caelestia::THEME).and_then(|_| caelestia::current());
     let dark = match s.theme.as_str() {
+        _ if scheme.is_some() => scheme.as_ref().is_some_and(|s| s.dark),
+        _ if named.is_some() => named.is_some_and(|t| t.dark),
         "light" => false,
         "system" => window.as_ref().map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)).unwrap_or(true),
         _ => true,
     };
-    let p = Pal::new(dark, s.accent);
+    let mut p = match (scheme, named) {
+        (Some(scheme), _) => scheme.pal(),
+        (_, Some(theme)) => theme.pal(),
+        _ => Pal::new(dark, s.accent),
+    };
+    if s.own_accent {
+        p.accent = rgb(s.accent).into();
+        p.on_accent = themes::ink_on(s.accent);
+    }
     cx.set_global(p);
+    if let Some(window) = &window {
+        window.set_background_appearance(if s.window_clear > 0. { WindowBackgroundAppearance::Transparent } else { WindowBackgroundAppearance::Opaque });
+    }
     let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(
         if dark { gpui_kit::component::ThemeMode::Dark } else { gpui_kit::component::ThemeMode::Light },
@@ -122,6 +205,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         t.ring = p.accent;
         t.selection = p.accent.opacity(0.35);
         t.font_size = rem;
+        t.font_family = font_family().into();
     });
 }
 
@@ -202,9 +286,7 @@ impl Global for Toasts {}
 /// notes are untrusted, so only http(s) goes to the system: never files, network
 /// shares or other programs' URL schemes.
 pub fn open_web(url: &str) {
-    if is_web_url(url) {
-        let _ = open::that(url.trim());
-    }
+    crate::browser::open(url);
 }
 
 pub fn is_web_url(url: &str) -> bool {
@@ -270,14 +352,33 @@ pub fn icon_button(id: impl Into<ElementId>, name: &str, cx: &App) -> Stateful<D
         .rounded_full()
         .cursor_pointer()
         .text_color(p.text)
-        .hover(move |s| s.bg(p.hover))
-        .active(move |s| s.bg(p.pressed()))
-        .child(icon(name).text_color(p.text))
+        .map(|d| touch(d, false, None, px(99.), cx))
+        .child(icon(name).relative().text_color(p.text))
+}
+
+/// The ground of a button, and how it answers the pointer: glass, or plain colours.
+fn touch(d: Stateful<Div>, rests: bool, colour: Option<Hsla>, radius: Pixels, cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    if look::liquid() {
+        return d.relative().child(look::jelly(rests, colour, radius, cx));
+    }
+    let d = d.when(rests, |d| d.bg(colour.unwrap_or(p.chip)));
+    match colour {
+        Some(c) => d.hover(move |s| s.bg(c.opacity(0.85))),
+        None => d.hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())),
+    }
 }
 
 /// Pill button with optional icon.
 pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    pill_in(None, id, icon_name, label, cx)
+}
+
+/// A [`pill`] in a colour of its own, and that of its words.
+pub fn pill_in(colour: Option<(Hsla, Hsla)>, id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
+    let ink = colour.map_or(p.text, |(_, ink)| ink);
+    let colour = colour.map(|(ground, _)| ground);
     let label: SharedString = label.into();
     let translated = crate::i18n::t(&label);
     let label = if translated != label.as_ref() { SharedString::from(translated.to_owned()) } else { label };
@@ -290,15 +391,13 @@ pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<
         .h_9()
         .px_4()
         .rounded_full()
-        .bg(p.chip)
         .cursor_pointer()
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text)
-        .hover(move |s| s.bg(p.hover))
-        .active(move |s| s.bg(p.pressed()))
-        .when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_4().text_color(p.text)))
-        .when(!label.is_empty(), |d| d.child(label))
+        .text_color(ink)
+        .map(|d| touch(d, true, colour, px(99.), cx))
+        .when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).relative().size_4().text_color(ink)))
+        .when(!label.is_empty(), |d| d.child(div().relative().child(label)))
 }
 
 pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
@@ -308,13 +407,15 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .flex_none()
         .px_3()
         .py_1p5()
-        .rounded_lg()
+        .rounded(look::corner(10.))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
-        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())))
-        .child(label.into())
+        .map(|d| {
+            let (ink, colour) = if active { (p.chip_active_fg, Some(p.chip_active_bg)) } else { (p.text, None) };
+            touch(d.text_color(ink), true, colour, look::corner(10.), cx)
+        })
+        .child(div().relative().child(label.into()))
 }
 
 pub fn spinner(cx: &App) -> impl IntoElement {
@@ -325,12 +426,12 @@ pub fn spinner(cx: &App) -> impl IntoElement {
         .justify_center()
         .py_8()
         .child(
-            icon("loader-circle")
-                .size_8()
+            icon("ring")
+                .size(px(32.))
                 .text_color(p.text2)
                 .with_animation(
                     "spin",
-                    Animation::new(std::time::Duration::from_millis(900)).repeat().with_max_fps(20.0),
+                    Animation::new(std::time::Duration::from_millis(900)).repeat().with_max_fps(30.0),
                     |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
                 ),
         )
@@ -471,24 +572,24 @@ pub fn copy_text_to_clipboard(text: String, cx: &mut App) {
     toast(cx, crate::i18n::t("Copied to clipboard"));
 }
 
-/// The Stream Tube app logo.
-/// The logo, in the current accent colour.
-pub fn logo(size: Pixels) -> Img {
-    let accent = app_icon::icon_accent(crate::store::settings_snapshot().accent);
-    img(SharedString::from(format!("brand/logo-{accent:06x}.svg"))).size(size).flex_none()
+/// The Iruka app logo, dressed for the day or the night theme. Small ones use a drawing
+/// of their own, with a bigger eye.
+pub fn logo(size: Pixels, cx: &App) -> Img {
+    let time = if pal(cx).dark { "night" } else { "day" };
+    let cut = if size <= px(32.) { "-small" } else { "" };
+    img(SharedString::from(format!("brand/{time}{cut}.svg"))).size(size).flex_none()
 }
 
-/// "Stream Tube" wordmark next to the logo.
+/// The name next to the logo.
 pub fn wordmark(cx: &App) -> Div {
     let p = pal(cx);
     div()
         .flex()
         .items_baseline()
-        .gap(px(5.))
         .text_lg()
         .font_weight(FontWeight::BOLD)
-        .child(div().text_color(p.text).child("Stream"))
-        .child(div().text_color(p.accent).child("Tube"))
+        .child(div().text_color(p.text).child("Iru"))
+        .child(div().text_color(p.accent).child("ka"))
 }
 
 #[cfg(test)]

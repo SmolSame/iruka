@@ -1,4 +1,5 @@
 //! Video / channel / playlist cards in YouTube desktop style.
+use crate::ui::look;
 use super::*;
 use crate::i18n::{t, tf};
 use crate::api::types::*;
@@ -300,7 +301,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }));
     let id2 = v.id.clone();
     extras.push(MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
-        let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
+        crate::browser::open(&format!("https://www.youtube.com/watch?v={id2}"));
     }));
     let hid = v.clone();
     items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
@@ -402,7 +403,7 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .bg(hsla(0., 0., 0., 0.55))
-        .hover(move |s| s.bg(p.hover))
+        .hover(move |s| s.bg(look::lit(&p)))
         .invisible()
         .group_hover("card", |s| s.visible())
         .child(icon("x").size_3p5().text_color(white()))
@@ -466,21 +467,11 @@ fn selected_text_item(window: &mut Window, cx: &mut App) -> Vec<MenuItem> {
     })]
 }
 
-/// The lighter rounded background that appears behind a card under the pointer. It
+/// The lighter rounded ground that swells up behind a card under the pointer. It
 /// reaches past the card's edges so the thumbnail isn't flush with it, as on YouTube.
-fn hover_backdrop(cx: &App) -> impl IntoElement {
+fn hover_backdrop(id: &str, cx: &App) -> impl IntoElement + use<> {
     let p = pal(cx);
-    div()
-        .id("card-hover")
-        .absolute()
-        .top(px(-8.))
-        .bottom(px(-8.))
-        .left(px(-8.))
-        .right(px(-8.))
-        .rounded_xl()
-        .bg(p.surface)
-        .invisible()
-        .group_hover("card", |s| s.visible())
+    look::swell(SharedString::from(format!("card-{id}")), if p.dark { p.surface2 } else { p.surface }, look::corner(16.))
 }
 
 /// A card's three-dots button, shown while the pointer is over the card. `menu`
@@ -498,7 +489,7 @@ fn menu_button(id: SharedString, menu: impl Fn() -> Vec<MenuItem> + 'static, cx:
         .cursor_pointer()
         .invisible()
         .group_hover("card", |s| s.visible())
-        .hover(move |s| s.bg(p.hover))
+        .hover(move |s| s.bg(look::lit(&p)))
         .child(icon("ellipsis-vertical").size_4().text_color(p.text))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
@@ -594,7 +585,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
             }
             navigate(route.clone(), window, cx)
         })
-        .child(hover_backdrop(cx))
+        .child(hover_backdrop(&v.id, cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
         .when(s.hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
@@ -658,6 +649,94 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         .into_any_element()
 }
 
+/// The first video of the home page: a large picture with its story beside it.
+pub fn lead_card(v: &VideoItem, width: Pixels, picture: Pixels, description: &str, cx: &mut App) -> AnyElement {
+    let p = pal(cx);
+    let s = store::settings_snapshot();
+    let (title, mut thumb) = branded_with(v, &s, cx);
+    if thumb == v.thumbnail && v.id.len() == 11 {
+        // sharp at this size; not every video has it, `thumbnail` falls back then
+        thumb = format!("https://i.ytimg.com/vi/{}/maxresdefault.jpg", v.id);
+    }
+    let route = watch_route(v);
+    let channel_route = v.channel_id.clone().map(Route::Channel);
+    let meta = meta_line_with(v, &s);
+    let gap = px(36.);
+    div()
+        .id(SharedString::from(format!("vc-{}", v.id)))
+        .on_hover(prefetch_hover(&v.id))
+        .relative()
+        .flex()
+        .items_center()
+        .w(width)
+        .gap(gap)
+        .cursor_pointer()
+        .group("card")
+        .on_aux_click(middle_click_tab(route.clone()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
+        .on_click(move |_, window, cx| {
+            if has_text_selection(window, cx) {
+                return;
+            }
+            navigate(route.clone(), window, cx)
+        })
+        .child(thumbnail(v, thumb, picture, picture * (9. / 16.), px(14.), cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .max_w(px(520.))
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(px(if width > px(1300.) { 34. } else { 27. }))
+                        .line_height(relative(1.14))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .text_ellipsis()
+                        .line_clamp(3)
+                        .child(title),
+                )
+                .when(!description.is_empty(), |d| {
+                    d.child(div().text_sm().line_height(relative(1.5)).text_color(p.text2).text_ellipsis().line_clamp(3).child(description.to_string()))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .pt_1()
+                        .when(!s.hide_channel_avatars, |d| d.child(avatar(v.channel_avatar.as_deref(), px(36.), &v.channel_name, cx)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("vn-{}", v.id)))
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .truncate()
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(r) = channel_route.clone() {
+                                                cx.stop_propagation();
+                                                navigate(r, window, cx);
+                                            }
+                                        })
+                                        .child(v.channel_name.clone()),
+                                )
+                                .child(div().text_sm().text_color(p.text2).truncate().child(meta))
+                                .children(members_only_label(v, p)),
+                        )
+                        .child(more_button(SharedString::from(format!("vm-{}", v.id)), v, cx)),
+                ),
+        )
+        .into_any_element()
+}
+
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
     shorts_card_from(v, width, |_| {}, cx)
 }
@@ -691,7 +770,7 @@ pub fn shorts_card_from(v: &VideoItem, width: Pixels, before_open: impl Fn(&mut 
             before_open(cx);
             navigate(route.clone(), window, cx)
         })
-        .child(hover_backdrop(cx))
+        .child(hover_backdrop(&v.id, cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
         .when(s.hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
@@ -738,7 +817,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
             }
             navigate(route.clone(), window, cx)
         })
-        .child(hover_backdrop(cx))
+        .child(hover_backdrop(&v.id, cx))
         .child(thumbnail(v, thumb, thumb_w, thumb_w * (9. / 16.), px(12.), cx))
         .child(
             div()
@@ -821,7 +900,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
         .cursor_pointer()
         .group("card")
         .when(active, |d| d.bg(p.hover))
-        .hover(move |s| s.bg(p.surface))
+        .hover(move |s| s.bg(look::lit(&p)))
         .on_aux_click(middle_click_tab(route.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone()))
         .on_click(move |_, window, cx| {
@@ -883,7 +962,7 @@ pub fn channel_menu_items(c: &ChannelItem) -> Vec<MenuItem> {
             copy_to_clipboard(format!("https://www.youtube.com/channel/{id}"), cx)
         }),
         MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
-            let _ = open::that(format!("https://www.youtube.com/channel/{id2}"));
+            crate::browser::open(&format!("https://www.youtube.com/channel/{id2}"));
         }),
     ];
     let (id, name) = (c.id.clone(), c.name.clone());
@@ -1013,6 +1092,10 @@ pub(crate) fn set_subscribed(c: &ChannelItem, on: bool, cx: &mut App) {
 /// bell (it rings once on subscribing) and a menu to unsubscribe from, so one
 /// stray click doesn't drop the channel.
 pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx: &App) -> AnyElement {
+    // nobody subscribes to themselves
+    if crate::api::own::is_own(&c.id, c.handle.as_deref()) {
+        return div().hidden().into_any_element();
+    }
     let p = pal(cx);
     let c = c.clone();
     let subscribed = !crate::incognito::active() && subscribed;
@@ -1040,17 +1123,17 @@ pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx:
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .when(subscribed, move |d| {
-            d.bg(p.chip)
+            d.bg(look::pane(&p))
                 .text_color(p.text)
                 .pr_3()
-                .hover(move |s| s.bg(p.hover))
+                .hover(move |s| s.bg(look::lit(&p)))
                 .active(move |s| s.bg(p.pressed()))
                 .child(bell)
                 .child(t("Subscribed"))
                 .child(icon("chevron-down").size_4().text_color(p.text))
         })
         .when(!subscribed, |d| {
-            d.bg(p.chip_active_bg)
+            d.bg(look::tinted(p.chip_active_bg, &p))
                 .text_color(p.chip_active_fg)
                 .hover(|s| s.opacity(0.85))
                 .active(|s| s.opacity(0.7))
@@ -1119,6 +1202,12 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
 pub fn playlist_card(pl: &PlaylistItem, width: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let id = pl.id.clone();
+    let mix = id.starts_with("RD") && pl.first_video_id.is_some();
+    // a mix has no page of its own: it plays, with the rest of it queued
+    let route = match &pl.first_video_id {
+        Some(first) if mix => Route::Watch { id: first.clone(), playlist: Some(id.clone()), start: None },
+        _ => Route::Playlist(id.clone()),
+    };
     let h = width * (9. / 16.);
     div()
         .id(SharedString::from(format!("pc-{}", pl.id)))
@@ -1131,7 +1220,7 @@ pub fn playlist_card(pl: &PlaylistItem, width: Pixels, cx: &mut App) -> AnyEleme
             if has_text_selection(window, cx) {
                 return;
             }
-            navigate(Route::Playlist(id.clone()), window, cx)
+            navigate(route.clone(), window, cx)
         })
         .child(playlist_thumb(pl.thumbnail.clone(), pl.video_count_text.clone(), width, h, cx))
         .child(
@@ -1148,7 +1237,7 @@ pub fn playlist_card(pl: &PlaylistItem, width: Pixels, cx: &mut App) -> AnyEleme
                         .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("pct-{}", pl.id)), pl.title.clone())),
                 )
                 .when_some(pl.channel_name.clone(), |d, c| d.child(div().text_sm().text_color(p.text2).truncate().child(c)))
-                .child(div().text_sm().text_color(p.text2).child(t("View full playlist"))),
+                .when(!mix, |d| d.child(div().text_sm().text_color(p.text2).child(t("View full playlist")))),
         )
         .into_any_element()
 }

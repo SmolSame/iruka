@@ -1,8 +1,8 @@
 [package]
-name = "streamtube"
-version = "1.2.0"
+name = "iruka"
+version = "0.1.0"
 edition = "2024"
-description = "A YouTube desktop client in Rust + GPUI with SponsorBlock, DeArrow, RYD, local subscriptions & more"
+description = "A YouTube player with a dolphin in the seek bar, based on Stream Tube"
 license = "MIT"
 
 [dependencies]

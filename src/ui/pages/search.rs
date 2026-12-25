@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::innertube::{self, SearchFilter};
 use crate::api::types::*;
 use crate::i18n::t;
@@ -299,7 +300,7 @@ impl Render for SearchPage {
                 .p_4()
                 .mb_4()
                 .rounded_xl()
-                .bg(p.surface)
+                .bg(look::slab(&p))
                 .child(self.filter_group("Upload date", &[("Last hour", 1), ("Today", 2), ("This week", 3), ("This month", 4), ("This year", 5)], f.date, |f, v| f.date = v, cx))
                 .child(self.filter_group("Type", &[("Video", 1), ("Channel", 2), ("Playlist", 3), ("Movie", 4)], f.kind, |f, v| f.kind = v, cx))
                 .child(self.filter_group("Duration", &[("Under 4 minutes", 1), ("4 - 20 minutes", 3), ("Over 20 minutes", 2)], f.duration, |f, v| f.duration = v, cx))

@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::innertube::{self, EXPLORE};
 use crate::i18n::{t, tf};
 use crate::api::types::*;
@@ -11,8 +12,6 @@ use std::sync::Arc;
 const ACCOUNT: &str = "acct:";
 /// Continuation of the account's music picks.
 const MUSIC: &str = "music:";
-/// The chip of the "Music" explore page.
-const MUSIC_CHIP: usize = 1;
 /// Marks continuations of the home feed loaded with the browser sign-in.
 const WEB: &str = "web:";
 
@@ -103,8 +102,34 @@ fn save_home(items: &[Item]) {
     store::kv_set("home_cache", &v.to_string());
 }
 
-/// The "Recently uploaded" chip (after All and the Explore categories).
-const RECENT: usize = usize::MAX;
+/// What the page shows: one of the chips over the feed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tab {
+    All,
+    /// "Recently uploaded", put together here
+    Recent,
+    /// one of the account's own tabs on youtube.com, by its name there
+    Own(String),
+    /// one of [`EXPLORE`], the same for everybody
+    Explore(usize),
+}
+
+impl Tab {
+    /// An Explore page, as the account's own tab of that name if it has one.
+    pub fn explore(index: usize) -> Self {
+        let name = EXPLORE[index].0;
+        if crate::api::web::chips().iter().any(|c| c.name == name) { Self::Own(name.into()) } else { Self::Explore(index) }
+    }
+
+    fn is_music(&self) -> bool {
+        match self {
+            Self::Own(name) => name == EXPLORE[0].0,
+            Self::Explore(i) => *i == 0,
+            _ => false,
+        }
+    }
+}
+
 /// How far back "Recently uploaded" reaches.
 const RECENT_DAYS: i64 = 14;
 
@@ -173,7 +198,8 @@ fn recently_uploaded() -> anyhow::Result<Vec<Item>> {
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub struct HomePage {
-    chip: usize,
+    turn: look::Turn,
+    tab: Tab,
     items: Load<Arc<Vec<Item>>>,
     continuation: Option<String>,
     loading_more: bool,
@@ -183,18 +209,48 @@ pub struct HomePage {
     row_size: (Pixels, Pixels),
     serial: u64,
     feed_hidden: bool,
+    extras: Arc<Extras>,
+    /// where the feed was when last drawn, and whether the tabs are out
+    last_at: Pixels,
+    chips_shown: bool,
     /// redraws the music mode button when the mode changes elsewhere
     _music: Subscription,
 }
 
 #[derive(PartialEq)]
 enum FeedRow {
+    /// the first video, large, with its story beside it
+    Lead { index: usize, gap: Pixels },
+    Title { text: &'static str, gap: Pixels },
+    /// videos that go with the last song in Fuka (indices into `Extras::fuka`)
+    Fuka { indices: Vec<usize>, gap: Pixels },
     Cards { indices: Vec<usize>, gap: Pixels },
     Shorts { indices: Vec<usize>, gap: Pixels },
     Loading { gap: Pixels },
 }
 
-fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: Pixels, rem: Pixels, cx: &App) -> Vec<FeedRow> {
+/// What the home page shows beside the feed, each filled in when it arrives.
+#[derive(Default)]
+struct Extras {
+    /// the lead video's id and the start of its description
+    story: Option<(String, String)>,
+    song: String,
+    fuka: Vec<Item>,
+}
+
+/// The start of a description as a short paragraph: up to the first links and credits.
+fn story(description: &str) -> String {
+    let line = |l: &&str| !l.is_empty() && !l.contains("http") && !l.contains("www.") && !l.starts_with('#');
+    let text = description.lines().map(str::trim).skip_while(|l| !line(l)).take_while(line).collect::<Vec<_>>().join(" ");
+    text.chars().take(400).collect()
+}
+
+/// The widest the lead video's picture gets, or none where a plain grid fits better.
+fn lead_width(width: Pixels, window: &Window) -> Option<Pixels> {
+    (width >= px(820.)).then(|| (width * 0.58).min(window.viewport_size().height * (0.46 * 16. / 9.)))
+}
+
+fn feed_rows(items: &[Item], extras: Option<&Extras>, settings: &store::Settings, columns: usize, width: Pixels, rem: Pixels, cx: &App) -> Vec<FeedRow> {
     let shorts_count = ((f32::from(width + rem) / f32::from(px(200.) + rem)).ceil() as usize).clamp(1, 8);
     let row_gap = grid_row_gap();
     let section_gap = rem * 2.0;
@@ -219,12 +275,35 @@ fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: 
         cards.push(index);
     }
 
+    let mut rows = Vec::new();
+    let columns = columns.max(1);
+    // the first video leads, one row of the feed follows, then what goes with the music
+    if let Some(extras) = extras
+        && let Some(at) = cards.iter().take(4).position(|&i| matches!(&items[i], Item::Video(v) if !v.is_upcoming))
+    {
+        rows.push(FeedRow::Lead { index: cards.remove(at), gap: section_gap });
+        if !cards.is_empty() {
+            rows.push(FeedRow::Title { text: "Suggested for you", gap: rem });
+        }
+        let shown: std::collections::HashSet<(u8, &str)> = items.iter().map(item_key).collect();
+        let songs: Vec<usize> = extras
+            .fuka
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| !shown.contains(&item_key(i)) && !matches!(i, Item::Video(v) if store::is_filtered(v, settings)))
+            .map(|(i, _)| i)
+            .take(columns)
+            .collect();
+        if songs.len() == columns && cards.len() > columns {
+            rows.push(FeedRow::Cards { indices: cards.drain(..columns).collect(), gap: section_gap });
+            rows.push(FeedRow::Fuka { indices: songs, gap: section_gap });
+        }
+    }
+
     // about 12 cards before the Shorts shelf, in whole rows: 12 leaves a ragged
     // third row at 5 or 7 columns (#480)
-    let columns = columns.max(1);
     let split = cards.len().min(12usize.div_ceil(columns) * columns);
     let (first, rest) = cards.split_at(split);
-    let mut rows = Vec::new();
     for (index, row) in first.chunks(columns).enumerate() {
         let gap = if index + 1 < first.len().div_ceil(columns) {
             row_gap
@@ -245,8 +324,36 @@ fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: 
     rows
 }
 
-fn render_feed_row(row: &FeedRow, items: &[Item], card_width: Pixels, cx: &mut App) -> AnyElement {
+fn render_feed_row(row: &FeedRow, items: &[Item], extras: &Extras, card_width: Pixels, window: &Window, cx: &mut App) -> AnyElement {
     match row {
+        FeedRow::Lead { index, gap } => {
+            let Some(video) = items[*index].as_video() else { return div().into_any_element() };
+            let width = content_width(cx);
+            let picture = lead_width(width, window).unwrap_or(width * 0.58);
+            let story = extras.story.as_ref().filter(|(id, _)| *id == video.id).map_or("", |(_, text)| text);
+            div().pb(*gap).child(lead_card(video, width, picture, story, cx)).into_any_element()
+        }
+        FeedRow::Title { text, gap } => div().pb(*gap).child(row_title(t(text), cx)).into_any_element(),
+        FeedRow::Fuka { indices, gap } => {
+            let p = pal(cx);
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap_4()
+                .pb(*gap)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(row_title(t("Goes with what you just heard in Fuka"), cx))
+                        .child(icon("fuka").size_4().text_color(p.text2))
+                        .child(div().min_w_0().truncate().text_sm().text_color(p.text2).child(extras.song.clone())),
+                )
+                .child(grid(indices.iter().map(|&i| grid_item(&extras.fuka[i], card_width, true, cx)).collect(), card_width).flex_nowrap())
+                .into_any_element()
+        }
         FeedRow::Cards { indices, gap } => grid(
             indices.iter().map(|&index| grid_item(&items[index], card_width, true, cx)).collect(),
             card_width,
@@ -269,10 +376,14 @@ fn render_feed_row(row: &FeedRow, items: &[Item], card_width: Pixels, cx: &mut A
     }
 }
 
+fn row_title(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().flex_none().text_size(px(17.)).font_weight(FontWeight::MEDIUM).text_color(pal(cx).text).child(text.into())
+}
+
 impl HomePage {
-    pub fn new(chip: usize, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(tab: Tab, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut s = Self {
-            chip,
+            tab,
             items: Load::Loading,
             continuation: None,
             loading_more: false,
@@ -282,8 +393,12 @@ impl HomePage {
             row_size: (px(0.), px(0.)),
             serial: 0,
             feed_hidden: false,
+            turn: Default::default(),
+            extras: Arc::default(),
+            last_at: px(0.),
+            chips_shown: true,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|this, cx| {
-                if this.chip == MUSIC_CHIP {
+                if this.tab.is_music() {
                     cx.notify();
                 }
             }),
@@ -300,33 +415,44 @@ impl HomePage {
         self.rows = Arc::default();
         self.serial += 1;
         let serial = self.serial;
-        let chip = self.chip;
-        self.feed_hidden = chip == 0 && store::settings_snapshot().hide_home_feed;
+        let tab = self.tab.clone();
+        let all = tab == Tab::All;
+        self.feed_hidden = all && store::settings_snapshot().hide_home_feed;
         if self.feed_hidden {
             cx.notify();
             return;
         }
         // at startup, show the last feed right away instead of a spinner
         let mut from_cache = false;
-        if chip == 0 && !crate::incognito::active() && !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if all && !crate::incognito::active() && !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
             if let Some(items) = cached_home() {
                 self.items = Load::Ready(Arc::new(unique(items, &[])));
                 from_cache = true;
             }
         }
+        if all {
+            if from_cache {
+                self.load_story(cx);
+            }
+            self.load_fuka(cx);
+        }
         let shown_at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let res = blocking(move || -> anyhow::Result<(Vec<Item>, Option<String>)> {
-                if chip == 0 && crate::api::web::connected() {
-                    // the account's home feed exactly as youtube.com builds it
+                if let Tab::Own(name) = &tab {
+                    let p = crate::api::web::chip_feed(name)?;
+                    return Ok((p.items, p.continuation.map(|c| format!("{WEB}{c}"))));
+                }
+                if all && crate::api::web::connected() {
+                    // the account's home feed exactly as youtube.com builds it, in its order
                     for _ in 0..2 {
                         match crate::api::web::home() {
-                            Ok(p) if !p.items.is_empty() => return Ok((freshen(p.items), p.continuation.map(|c| format!("{WEB}{c}")))),
+                            Ok(p) if !p.items.is_empty() => return Ok((p.items, p.continuation.map(|c| format!("{WEB}{c}")))),
                             _ => std::thread::sleep(std::time::Duration::from_millis(400)),
                         }
                     }
                 }
-                if chip == 0 && crate::api::auth::signed_in() {
+                if all && crate::api::auth::signed_in() {
                     // YouTube's own recommendations for the account (a failed request is
                     // retried once before falling back, so the feed stays personal)
                     let home = crate::api::auth::home().ok().filter(|p| !p.items.is_empty()).or_else(|| {
@@ -341,7 +467,7 @@ impl HomePage {
                         }
                     }
                 }
-                if chip == 0 && crate::recommend::available() {
+                if all && crate::recommend::available() {
                     // no account: videos related to what was watched and searched here,
                     // with new uploads from local subscriptions mixed in
                     let mut picks = crate::recommend::for_you();
@@ -361,10 +487,10 @@ impl HomePage {
                         return Ok((freshen(picks), None));
                     }
                 }
-                if chip == RECENT {
+                if tab == Tab::Recent {
                     return Ok((recently_uploaded()?, None));
                 }
-                if chip == 0 {
+                if all {
                     if !crate::incognito::active() {
                         let subs = store::subscriptions();
                         if !subs.is_empty() {
@@ -410,7 +536,7 @@ impl HomePage {
                     }
                     Ok((freshen(out), None))
                 } else {
-                    if chip == MUSIC_CHIP && crate::api::auth::signed_in() {
+                    if tab.is_music() && crate::api::auth::signed_in() {
                         // the account's own music picks, each opening as a mix
                         if let Ok(p) = crate::api::auth::music() {
                             if !p.items.is_empty() {
@@ -418,7 +544,8 @@ impl HomePage {
                             }
                         }
                     }
-                    let p = innertube::explore(EXPLORE[chip - 1].1)?;
+                    let Tab::Explore(i) = tab else { return Ok((Vec::new(), None)) };
+                    let p = innertube::explore(EXPLORE[i].1)?;
                     Ok((p.items, p.continuation))
                 }
             })
@@ -431,7 +558,7 @@ impl HomePage {
                 match res {
                     Ok((items, cont)) => {
                         let items = unique(items, &[]);
-                        if chip == 0 && !items.is_empty() {
+                        if all && !items.is_empty() {
                             save_home(&items);
                         }
                         // the cached feed stays if the user is already scrolling through it,
@@ -447,11 +574,57 @@ impl HomePage {
                     Err(_) if from_cache => {}
                     Err(e) => this.items = Load::Error(e.to_string()),
                 }
+                if all {
+                    this.load_story(cx);
+                }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// The text beside the lead video: a feed has no descriptions, so it is asked for.
+    fn load_story(&mut self, cx: &mut Context<Self>) {
+        let settings = store::settings_snapshot();
+        let Some(rows) = self.items.ready().map(|items| feed_rows(items, Some(&Extras::default()), &settings, 4, px(1200.), px(16.), cx)) else { return };
+        let Some(FeedRow::Lead { index, .. }) = rows.first() else { return };
+        let Some(id) = self.items.ready().and_then(|i| i[*index].as_video()).map(|v| v.id.clone()) else { return };
+        if self.extras.story.as_ref().is_some_and(|(of, _)| *of == id) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let of = id.clone();
+            let Ok(info) = blocking(move || innertube::watch_next(&of, None)).await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let old = &this.extras;
+                this.extras = Arc::new(Extras { story: Some((id, story(&info.description))), song: old.song.clone(), fuka: old.fuka.clone() });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Videos YouTube puts beside the song Fuka played last.
+    fn load_fuka(&mut self, cx: &mut Context<Self>) {
+        if !crate::fuka::available() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let found = blocking(|| {
+                let (id, title) = crate::fuka::last_song()?;
+                let related = innertube::watch_next(&id, None).ok()?.related;
+                let videos = related.into_iter().filter(|i| matches!(i, Item::Video(v) if !v.is_short && !v.is_live && !v.is_upcoming)).take(14).collect::<Vec<_>>();
+                Some((title, unique(videos, &[])))
+            })
+            .await;
+            let Some((song, fuka)) = found else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.extras = Arc::new(Extras { story: this.extras.story.clone(), song, fuka });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -540,64 +713,66 @@ impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let s = store::settings_snapshot();
-        if self.feed_hidden != (self.chip == 0 && s.hide_home_feed) {
+        if self.feed_hidden != (self.tab == Tab::All && s.hide_home_feed) {
             self.load(cx);
         }
         let rem = window.rem_size();
         let width = content_width(cx);
         let (columns, card_width) = grid_columns(width, 300.0, rem);
-        let mut chips: Vec<AnyElement> = vec![
-            chip(
-                "chip-all",
-                if !crate::incognito::active() && (crate::api::auth::signed_in() || crate::api::web::connected() || !store::subscriptions().is_empty()) {
-                    t("All")
-                } else if crate::recommend::available() {
-                    t("For you")
-                } else {
-                    t("Popular")
-                },
-                self.chip == 0,
-                cx,
-            )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.chip = 0;
-                    this.load(cx);
-                }))
-                .into_any_element(),
-        ];
-        if !crate::incognito::active() {
-            chips.push(
-                chip("chip-recent", t("Recently uploaded"), self.chip == RECENT, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.chip = RECENT;
+        let all = if !crate::incognito::active() && (crate::api::auth::signed_in() || crate::api::web::connected() || !store::subscriptions().is_empty()) {
+            t("All")
+        } else if crate::recommend::available() {
+            t("For you")
+        } else {
+            t("Popular")
+        };
+        // the account's own tabs where there are any, the ones for everybody where not
+        let own = crate::api::web::chips();
+        let mut tabs: Vec<(SharedString, SharedString, Tab)> = vec![("chip-all".into(), all.into(), Tab::All)];
+        tabs.extend(own.iter().map(|c| (format!("chip-own-{}", c.name).into(), c.name.clone().into(), Tab::Own(c.name.clone()))));
+        let recent = t("Recently uploaded");
+        if !crate::incognito::active() && !own.iter().any(|c| c.name == recent || c.name == "Recently uploaded") {
+            let at = if own.is_empty() { 1 } else { tabs.len() };
+            tabs.insert(at, ("chip-recent".into(), recent.into(), Tab::Recent));
+        }
+        if own.is_empty() && !s.hide_explore {
+            tabs.extend(EXPLORE.iter().enumerate().map(|(i, (name, _))| (format!("chip-{i}").into(), t(name).into(), Tab::Explore(i))));
+        }
+        // opened from the sidebar, or gone from YouTube's row meanwhile
+        if !tabs.iter().any(|(_, _, tab)| *tab == self.tab) {
+            let name: SharedString = match &self.tab {
+                Tab::Explore(i) => t(EXPLORE[*i].0).into(),
+                Tab::Own(name) => name.clone().into(),
+                Tab::All | Tab::Recent => recent.into(),
+            };
+            tabs.insert(1, ("chip-here".into(), name, self.tab.clone()));
+        }
+        self.turn.to(tabs.iter().position(|(_, _, tab)| *tab == self.tab).unwrap_or(0));
+        let mut chips: Vec<AnyElement> = tabs
+            .into_iter()
+            .map(|(id, label, tab)| {
+                row_chip("home-chips", id, label, self.tab == tab, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = tab.clone();
                         this.load(cx);
                     }))
-                    .into_any_element(),
-            );
-        }
-        if !s.hide_explore {
-            for (i, (name, _)) in EXPLORE.iter().enumerate() {
-                chips.push(
-                    chip(SharedString::from(format!("chip-{i}")), t(name), self.chip == i + 1, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.chip = i + 1;
-                            this.load(cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-        }
-        if self.chip == MUSIC_CHIP {
+                    .into_any_element()
+            })
+            .collect();
+        if self.tab.is_music() {
             let on = crate::ui::music::on(cx);
-            chips.push(div().flex_1().into_any_element());
+            chips.push(div().flex_none().w(px(1.)).h_5().mx_1().bg(p.border).into_any_element());
             chips.push(
                 chip("chip-music-mode", t(if on { "Leave music mode" } else { "Music mode" }), on, cx)
                     .on_click(move |_, _, cx| crate::ui::music::set(!on, cx))
                     .into_any_element(),
             );
         }
+        // the bars and the chips float over the feed
+        let inset = cx.global::<crate::ui::app::UiState>().top_inset;
+        let top = inset + rem * 3.75;
         let message = |content: AnyElement| {
-            div().absolute().inset_0().px_6().pt_2().pb_24().child(content).into_any_element()
+            div().absolute().inset_0().px_6().pt(top).pb_24().child(content).into_any_element()
         };
         let body: AnyElement = match &self.items {
             _ if self.feed_hidden => div().into_any_element(),
@@ -605,13 +780,15 @@ impl Render for HomePage {
             Load::Error(e) => message(error_state(e, cx).into_any_element()),
             Load::Ready(items) => {
                 let items = items.clone();
-                let mut rows = feed_rows(&items, &s, columns, width, rem, cx);
+                let extras = self.extras.clone();
+                let lead = (self.tab == Tab::All && lead_width(width, window).is_some()).then_some(&*extras);
+                let mut rows = feed_rows(&items, lead, &s, columns, width, rem, cx);
                 if rows.is_empty() && self.continuation.is_none() {
                     message(empty_state("tv", "Nothing here yet", "", cx).into_any_element())
                 } else {
                     if self.loading_more {
                         rows.push(FeedRow::Loading { gap: rem * 6.0 });
-                    } else if let Some(FeedRow::Cards { gap, .. } | FeedRow::Shorts { gap, .. }) = rows.last_mut() {
+                    } else if let Some(FeedRow::Cards { gap, .. } | FeedRow::Shorts { gap, .. } | FeedRow::Lead { gap, .. }) = rows.last_mut() {
                         // Include the bottom margin in the last item's measured height
                         // so jumping to the end also reveals the last card's metadata.
                         *gap += rem * 6.0;
@@ -623,23 +800,48 @@ impl Render for HomePage {
                         cx.notify();
                     }
                     let rows = self.rows.clone();
-                    list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &items, card_width, cx))
-                        .absolute().inset_0().px_6().pt_2().into_any_element()
+                    list(self.scroll.clone(), move |index, window, cx| render_feed_row(&rows[index], &items, &extras, card_width, window, cx))
+                        .absolute().inset_0().px_6().pt(top).into_any_element()
                 }
             }
         };
+        // the tabs leave when scrolling down and are back on the way up
+        let at = self.scroll.scroll_px_offset_for_scrollbar().y;
+        if at > px(-90.) || at > self.last_at + px(3.) {
+            self.chips_shown = true;
+        } else if at < self.last_at - px(3.) {
+            self.chips_shown = false;
+        }
+        self.last_at = at;
+        let here = look::shown("home-chips", self.chips_shown, window, cx);
         div()
             .size_full()
-            .flex()
-            .flex_col()
-            .child(chip_row("home-chips", &self.chip_scroll, chips, cx.entity_id(), cx).py_3().bg(p.bg))
-            .child(scroll_viewport("home-scroll", &self.scroll, body, window, cx))
+            .relative()
+            .child(look::come_in(
+                div().size_full().child(scroll_viewport("home-scroll", &self.scroll, body, window, cx)),
+                SharedString::from(format!("feed-{}-{}", self.turn.count, matches!(self.items, Load::Ready(_)))),
+                self.turn.way,
+            ))
+            .child(
+                deferred(
+                    div()
+                        .absolute()
+                        .top(inset + px(4.) - rem * 3.5 * (1. - here))
+                        .left_6()
+                        .right_6()
+                        .flex()
+                        .opacity(here)
+                        .when(here > 0.02, |d| d.child(chip_row("home-chips", &self.chip_scroll, chips, cx.entity_id(), cx))),
+                )
+                // over a preview playing in the feed, under the bars
+                .with_priority(0),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{item_key, unique};
+    use super::{item_key, story, unique};
     use crate::api::types::{Item, VideoItem};
 
     fn video(id: &str) -> Item {
@@ -656,6 +858,12 @@ mod tests {
         assert_eq!(ids(&first), ["a", "b"]);
         let next = unique(vec![video("b"), video("c"), video("c")], &first);
         assert_eq!(ids(&next), ["c"]);
+    }
+
+    #[test]
+    fn a_story_stops_at_the_links() {
+        assert_eq!(story("\nhttps://a.b\nA film about\na sheep.\n\nMusic: x"), "A film about a sheep.");
+        assert_eq!(story("#shorts\nwww.a.b"), "");
     }
 
     #[test]

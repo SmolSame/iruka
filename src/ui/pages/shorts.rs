@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::innertube::{self, SearchFilter};
 use crate::i18n::t;
 use crate::api::json::compact_number;
@@ -712,7 +713,7 @@ impl ShortsPage {
                                     .when(can_react, |button| {
                                         button
                                             .cursor_pointer()
-                                            .hover(move |s| s.bg(p.hover))
+                                            .hover(move |s| s.bg(look::lit(&p)))
                                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_comment_like(comment.clone(), cx)))
                                     })
                             })
@@ -727,7 +728,7 @@ impl ShortsPage {
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text)
                                         .cursor_pointer()
-                                        .hover(move |s| s.bg(p.hover))
+                                        .hover(move |s| s.bg(look::lit(&p)))
                                         .active(move |s| s.bg(p.pressed()))
                                         .child(t("Reply"))
                                         .on_click(cx.listener(move |this, _, window, cx| this.compose_comment(Some(id.clone()), params.clone(), window, cx))),
@@ -793,10 +794,10 @@ impl ShortsPage {
                 .rounded_full()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .bg(p.chip)
+                .bg(look::pane(&p))
                 .text_color(p.text)
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
+                .hover(move |s| s.bg(look::lit(&p)))
                 .child(label)
                 .when_some(tok, |d, tok| d.on_click(cx.listener(move |t, _, _, cx| t.load_comment_page(tok.clone(), false, cx))))
         };
@@ -888,7 +889,7 @@ impl ShortsPage {
             .h(h)
             .rounded_xl()
             .overflow_hidden()
-            .bg(p.surface)
+            .bg(look::slab(&p))
             .border_1()
             .border_color(p.border)
             .child(header)
@@ -1118,7 +1119,7 @@ impl Render for ShortsPage {
                         .size_12()
                         .rounded_full()
                         .bg(if active && thumb.is_none() { p.hover } else { p.chip })
-                        .hover(move |s| s.bg(p.hover))
+                        .hover(move |s| s.bg(look::lit(&p)))
                         .active(move |s| s.bg(p.pressed()))
                         .child(glyph),
                 )
@@ -1300,8 +1301,8 @@ impl Render for ShortsPage {
                     .flex_col()
                     .gap_4()
                     .when(edge_nav, |d| d.absolute().right(px(24.)).top_0().bottom_0().justify_center())
-                    .child(icon_button("sh-up", "arrow-up", cx).size_12().bg(p.chip).when(!can_up, |d| d.opacity(0.3)).on_click(cx.listener(|t, _, _, cx| t.step(-1, cx))))
-                    .child(icon_button("sh-down", "arrow-down", cx).size_12().bg(p.chip).when(!can_down, |d| d.opacity(0.3)).on_click(cx.listener(|t, _, _, cx| t.step(1, cx)))),
+                    .child(icon_button("sh-up", "arrow-up", cx).size_12().bg(look::pane(&p)).when(!can_up, |d| d.opacity(0.3)).on_click(cx.listener(|t, _, _, cx| t.step(-1, cx))))
+                    .child(icon_button("sh-down", "arrow-down", cx).size_12().bg(look::pane(&p)).when(!can_down, |d| d.opacity(0.3)).on_click(cx.listener(|t, _, _, cx| t.step(1, cx)))),
             )
             .when_some(panel_over, |d, panel| {
                 // deferred: the player is drawn over the page, and the panel goes over it

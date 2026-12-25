@@ -600,6 +600,9 @@ pub enum BorderStyle {
     Solid = 0,
     /// A dashed border.
     Dashed = 1,
+    /// Not a border: the quad is a piece of glass, see [`crate::Window::paint_glass`].
+    #[doc(hidden)]
+    Glass = 2,
 }
 
 /// A data type representing a 2 dimensional transformation that can be applied to an element.

@@ -4458,7 +4458,7 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -4811,6 +4811,27 @@ impl Window {
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.paint_outer_shadows(bounds, corner_radii, shadows, false)
+    }
+
+    /// Like [`Self::paint_drop_shadows`], but nothing falls within the element itself: for
+    /// see-through ones such as [`Self::paint_glass`].
+    pub fn paint_hollow_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+    ) {
+        self.paint_outer_shadows(bounds, corner_radii, shadows, true)
+    }
+
+    fn paint_outer_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        hollow: bool,
+    ) {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
@@ -4833,7 +4854,7 @@ impl Window {
                 element_bounds,
                 element_corner_radii,
                 inset: 0,
-                pad: 0,
+                pad: hollow as u32,
             });
         }
     }
@@ -4922,6 +4943,48 @@ impl Window {
         }
     }
 
+    /// A number for the place of the element being painted: the ids from the root down to it.
+    pub fn element_place(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.element_id_stack.global_id().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Paint a piece of glass over what has been painted so far.
+    ///
+    /// The WGPU renderer copies the few pixels below it and draws them back bent, so the
+    /// cost follows the size of the glass. Other renderers draw the tint alone.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_glass(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, glass: Glass) {
+        self.invalidator.debug_assert_paint();
+        let scale = self.scale_factor();
+        let opacity = self.element_opacity();
+        if opacity <= 0. {
+            return;
+        }
+        let background = Background::glass(
+            glass.tint,
+            glass.bend.0 * scale,
+            glass.band.0 * scale,
+            glass.blur.0 * scale,
+            glass.rainbow,
+            opacity,
+        );
+        let quad = Quad {
+            order: 0,
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            background,
+            border_color: glass.rim,
+            corner_radii: corner_radii.scale(scale),
+            border_widths: Edges::default(),
+            border_style: BorderStyle::Glass,
+        };
+        self.next_frame.scene.insert_primitive(quad);
+    }
+
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
@@ -4933,6 +4996,12 @@ impl Window {
     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
+
+        if let Some(mut glass) = quad.background.as_glass() {
+            // an edge no wider than the corner it goes round
+            glass.band = glass.band.min(quad.corner_radii.top_left.max(quad.corner_radii.bottom_left).max(px(8.)));
+            return self.paint_glass(quad.bounds, quad.corner_radii, glass);
+        }
 
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
@@ -5324,9 +5393,31 @@ impl Window {
             frame_index,
         };
 
-        let tile = self
+        #[cfg(target_os = "linux")]
+        let imported = match data.dmabuf() {
+            Some(frame) => {
+                match self
+                    .sprite_atlas
+                    .get_or_import_dmabuf(params.clone().into(), frame)?
+                {
+                    Some(tile) => Some(tile),
+                    // there are no pixels to fall back to: skip this picture
+                    None => return Ok(()),
+                }
+            }
+            None => None,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let imported = None;
+
+        let tile = match imported {
+            Some(tile) => tile,
+            None => match self
             .sprite_atlas
             .get_or_insert_with(params.into(), &mut || {
+                if data.is_husk() {
+                    return Ok(None);
+                }
                 Ok(Some((
                     data.size(frame_index),
                     Cow::Borrowed(
@@ -5334,8 +5425,17 @@ impl Window {
                             .expect("It's the caller's job to pass a valid frame index"),
                     ),
                 )))
-            })?
-            .expect("Callback above only returns Some");
+            })? {
+                Some(tile) => tile,
+                None => {
+                    crate::assets::note_lost_husk();
+                    // whoever holds the image gets to replace it
+                    self.on_next_frame(|window, _| window.refresh());
+                    return Ok(());
+                }
+            },
+        };
+        data.mark_uploaded();
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -8049,6 +8149,24 @@ impl From<[u8; 20]> for ElementId {
     fn from(opaque_id: [u8; 20]) -> Self {
         ElementId::OpaqueId(opaque_id)
     }
+}
+
+/// A piece of glass: what was painted below it shows through, bent along the edge.
+/// Passed as an argument to [`Window::paint_glass`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    /// The glass's colour. Its alpha is how much it covers of what lies below.
+    pub tint: Hsla,
+    /// The light caught by the edge.
+    pub rim: Hsla,
+    /// How far the edge bends what lies below.
+    pub bend: Pixels,
+    /// How wide that edge is.
+    pub band: Pixels,
+    /// How much what lies below is blurred.
+    pub blur: Pixels,
+    /// How far the edge splits light into colours, 0 to 1.
+    pub rainbow: f32,
 }
 
 /// A rectangle to be rendered in the window at the given position and size.

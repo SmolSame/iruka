@@ -747,6 +747,10 @@ pub(crate) enum BackgroundTag {
     LinearGradient = 1,
     PatternSlash = 2,
     Checkerboard = 3,
+    /// Only on its way to `Window::paint_quad`, which makes a `BorderStyle::Glass` of it.
+    Glass = 4,
+    Water = 5,
+    Ambient = 6,
 }
 
 /// A color space for color interpolation.
@@ -786,9 +790,71 @@ pub struct Background {
     pad: u32,
 }
 
+impl Background {
+    /// The filling of a quad drawn as glass: the lengths are in device pixels.
+    #[doc(hidden)]
+    pub fn glass(tint: Hsla, bend: f32, band: f32, blur: f32, rainbow: f32, opacity: f32) -> Self {
+        let mut background = Self::from(tint);
+        background.colors[0] = LinearColorStop {
+            color: Hsla { h: bend, s: band, l: blur, a: rainbow },
+            percentage: opacity,
+        };
+        background
+    }
+
+    /// Light in water: two colours in soft pools and three swells across the whole quad, on
+    /// a clear ground. `strength` is the most it covers, `phase` moves the swells. Only the
+    /// WGPU renderer knows it.
+    pub fn water(colour: Hsla, second: Hsla, strength: f32, phase: f32) -> Self {
+        Self {
+            tag: BackgroundTag::Water,
+            gradient_angle_or_pattern_height: phase,
+            colors: [
+                LinearColorStop { color: colour, percentage: strength },
+                LinearColorStop { color: second, percentage: 0. },
+            ],
+            ..Self::default()
+        }
+    }
+
+    /// The light of the film in [`crate::film_light`] around the place it is shown in: `sides`
+    /// and `ends` are how much of the quad's width and height lies beside and above (or below)
+    /// the film. `strength` is how bright it gets; on a `pale` page it dyes instead of shining.
+    /// Follows the light without being painted again. Only the WGPU renderer knows it.
+    pub fn film_light(sides: f32, ends: f32, strength: f32, pale: bool) -> Self {
+        let mark = Hsla { h: 0., s: 0., l: 1., a: 1. };
+        Self {
+            tag: BackgroundTag::Ambient,
+            gradient_angle_or_pattern_height: if pale { -strength } else { strength },
+            colors: [LinearColorStop { color: mark, percentage: sides }, LinearColorStop { color: mark, percentage: ends }],
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn as_glass(&self) -> Option<crate::Glass> {
+        let [optics, rim] = &self.colors;
+        (self.tag == BackgroundTag::Glass).then(|| crate::Glass {
+            tint: self.solid,
+            rim: rim.color,
+            bend: crate::px(optics.color.h),
+            band: crate::px(optics.color.s),
+            blur: crate::px(optics.color.l),
+            rainbow: optics.color.a,
+        })
+    }
+
+    #[doc(hidden)]
+    pub fn glass_blur(&self) -> f32 {
+        self.colors[0].color.l
+    }
+}
+
 impl std::fmt::Debug for Background {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.tag {
+            BackgroundTag::Glass => write!(f, "Glass({:?})", self.solid),
+            BackgroundTag::Water => write!(f, "Water({:?}, {:?})", self.colors[0], self.colors[1]),
+            BackgroundTag::Ambient => write!(f, "FilmLight({})", self.gradient_angle_or_pattern_height),
             BackgroundTag::Solid => write!(f, "Solid({:?})", self.solid),
             BackgroundTag::LinearGradient => write!(
                 f,
@@ -943,7 +1009,20 @@ impl Background {
             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
             BackgroundTag::PatternSlash => self.solid.is_transparent(),
             BackgroundTag::Checkerboard => self.solid.is_transparent(),
+            BackgroundTag::Glass => false,
+            BackgroundTag::Water => self.colors[0].percentage <= 0.,
+            BackgroundTag::Ambient => self.gradient_angle_or_pattern_height == 0.,
         }
+    }
+}
+
+/// Lets anything that takes a background be made of glass.
+impl From<crate::Glass> for Background {
+    fn from(glass: crate::Glass) -> Self {
+        let mut background = Self::glass(glass.tint, glass.bend.0, glass.band.0, glass.blur.0, glass.rainbow, 1.);
+        background.tag = BackgroundTag::Glass;
+        background.colors[1].color = glass.rim;
+        background
     }
 }
 

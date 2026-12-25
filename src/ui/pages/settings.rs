@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::api::services::SB_CATEGORIES;
 use crate::i18n::{AppLanguage, t, tf};
 use crate::store::{self, Settings};
@@ -7,6 +8,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
+    Appearance,
+    Performance,
     General,
     Player,
     Premium,
@@ -22,7 +25,9 @@ enum Section {
 }
 
 const SECTIONS: &[(Section, &str, &str)] = &[
-    (Section::General, "General", "palette"),
+    (Section::General, "General", "settings"),
+    (Section::Appearance, "Appearance", "palette"),
+    (Section::Performance, "Performance", "gauge"),
     (Section::Player, "Player", "circle-play"),
     (Section::Premium, "Premium features", "sparkles"),
     (Section::Tweaks, "Tweaks", "sliders-horizontal"),
@@ -48,9 +53,12 @@ pub struct SettingsPage {
     tools_gen: u64,
     /// open dropdown (by id) and when the last one closed (an outside click closes it
     /// right before the button's own click would reopen it)
-    open_dd: Option<&'static str>,
+    pub(super) open_dd: Option<&'static str>,
     dd_closed_at: std::time::Instant,
     cap_drag: Option<u32>,
+    /// the slider being dragged, and where the piece of glass to try is
+    pub(super) sliding: Option<&'static str>,
+    pub(super) lens: std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     search: Entity<InputState>,
     /// SponsorBlock contribution stats for the private ID (None while loading)
@@ -62,6 +70,10 @@ pub struct SettingsPage {
 type Setter = fn(&mut Settings, String);
 
 impl SettingsPage {
+    pub(super) fn shows_performance(&self) -> bool {
+        matches!(self.section, Section::Performance)
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let s = store::settings_snapshot();
         let fields: Vec<(&'static str, String, &'static str, Setter)> = vec![
@@ -132,6 +144,8 @@ impl SettingsPage {
             open_dd: None,
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
+            sliding: None,
+            lens: Default::default(),
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
             sb_stats: None,
@@ -195,20 +209,27 @@ impl SettingsPage {
 }
 
 /// Applies a changed setting to the running app (theme, palette, current playback).
-fn after_change(id: &str, window: &mut Window, cx: &mut App) {
+pub(super) fn after_change(id: &str, window: &mut Window, cx: &mut App) {
+    let before = pal(cx);
     if id == "app-language" {
         crate::i18n::apply_component_locale();
-        window.set_window_title(&format!("{} - Stream Tube", t("Settings")));
+        window.set_window_title(&format!("{} - Iruka", t("Settings")));
     } else {
         apply_theme(Some(window), cx);
         crate::player::controller::apply_settings(cx);
+        look::blend_from(before, cx);
     }
     crate::ui::app::refresh_all_pages(cx);
 }
 
-fn card(cx: &App) -> Div {
+pub(super) fn card(cx: &App) -> Div {
     let p = pal(cx);
-    div().flex().flex_col().rounded_xl().bg(p.surface).px_5().py_2()
+    div().flex().flex_col().rounded(look::corner(18.)).bg(look::slab(&p)).px_5().py_2()
+}
+
+/// Only the rows that match a search are shown.
+pub(super) fn searching() -> bool {
+    QUERY.with(|q| !q.borrow().is_empty())
 }
 
 thread_local! {
@@ -260,7 +281,7 @@ fn rgb_to(c: u32) -> Hsla {
     rgb(c).into()
 }
 
-fn row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
+pub(super) fn row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
     row_text(t(title), t(desc), control, cx)
 }
 
@@ -346,8 +367,7 @@ fn stacked_row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> 
         .child(div().w_full().min_w_0().child(control))
 }
 
-fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) -> impl IntoElement {
-    let p = pal(cx);
+pub(super) fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) -> impl IntoElement + use<> {
     div()
         .id(id)
         .flex_none()
@@ -356,8 +376,7 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .h(rems(1.375))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { p.accent } else { p.hover })
-        .child(div().absolute().top(rems(0.1875)).left(if on { rems(1.3125) } else { rems(0.1875) }).size(rems(1.)).rounded_full().bg(white()))
+        .child(look::toggle(id, on, cx))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| set(s, !on));
             after_change(id, window, cx);
@@ -365,9 +384,9 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
 }
 
 /// Inline segmented control, for settings with a few (3 or fewer) options.
-fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &str)], cur: T, set: fn(&mut Settings, T), cx: &App) -> Div {
+pub(super) fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &str)], cur: T, set: fn(&mut Settings, T), cx: &App) -> Div {
     let p = pal(cx);
-    let mut d = div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded_lg().bg(p.chip);
+    let mut d = div().relative().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(look::corner(12.)).bg(look::pane(&p)).child(look::glider(id, p.accent, look::corner(9.)));
     for (i, (v, label)) in options.iter().enumerate() {
         let v2 = v.clone();
         let active = *v == cur;
@@ -378,11 +397,12 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
                 .h(px(28.))
                 .flex()
                 .items_center()
-                .rounded_md()
+                .relative()
+                .rounded(look::corner(9.))
                 .cursor_pointer()
                 .text_sm()
-                .when(active, |d| d.bg(p.accent).text_color(white()).font_weight(FontWeight::MEDIUM))
-                .when(!active, |d| d.text_color(p.text).hover(move |s| s.bg(p.hover)))
+                .when(active, |d| d.child(look::glider_mark(id)).text_color(p.on_accent).font_weight(FontWeight::MEDIUM))
+                .when(!active, |d| d.text_color(p.text).hover(move |s| s.bg(look::lit(&p))))
                 .child(t(label).to_string())
                 .on_click(move |_, window, cx| {
                     let v3 = v2.clone();
@@ -394,39 +414,55 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
     d
 }
 
-fn accent_swatches(cur: u32, cx: &App) -> Div {
+pub(super) fn accent_swatches(s: &Settings, cx: &App) -> Div {
     let p = pal(cx);
-    let mut d = div().flex().flex_none().items_center().gap_2();
-    for (c, name) in [(0xff0033u32, "Red"), (0xf0307e, "Pink"), (0xab47bc, "Purple"), (0x3ea6ff, "Blue"), (0x00bfa5, "Teal"), (0x2ba640, "Green"), (0xffa000, "Amber")] {
-        let active = c == cur;
-        d = d.child(
-            div()
-                .id(SharedString::from(format!("accent-{name}")))
-                .size(px(28.))
-                .rounded_full()
-                .p(px(3.))
-                .border_2()
-                .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
-                .cursor_pointer()
-                .child(div().size_full().rounded_full().bg(rgb(c)).flex().items_center().justify_center().when(active, |d| d.child(icon("check").size_3().text_color(white()))))
-                .on_click(move |_, window, cx| {
-                    store::update_settings(|s| s.accent = c);
-                    after_change("accent", window, cx);
-                    crate::ui::app_icon::apply(cx);
-                }),
-        );
+    let plain = matches!(s.theme.as_str(), "dark" | "light" | "system");
+    let own = plain || s.own_accent;
+    let mut d = div().flex().flex_none().items_center().gap_1p5();
+    let swatch = |id: SharedString, fill: Hsla, active: bool, name: &'static str| {
+        div()
+            .id(id)
+            .size(px(30.))
+            .rounded_full()
+            .p(px(3.))
+            .border_2()
+            .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
+            .cursor_pointer()
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(t(name)).build(window, cx))
+            .child(div().size_full().rounded_full().bg(fill).flex().items_center().justify_center().when(active, |d| d.child(icon("check").size_3().text_color(white()))))
+    };
+    if !plain {
+        // the theme's own colour
+        let theirs = if s.own_accent { crate::ui::theme_accent(s) } else { p.accent };
+        d = d.child(swatch("accent-theme".into(), theirs, !own, "The theme's own").on_click(|_, window, cx| {
+            store::update_settings(|s| s.own_accent = false);
+            after_change("accent", window, cx);
+        }));
+        d = d.child(div().w(px(1.)).h_5().mx_1().bg(p.border));
+    }
+    for (c, name) in [
+        (0xff0033u32, "Red"), (0xf0307e, "Pink"), (0xab47bc, "Purple"), (0x6d7cff, "Indigo"), (0x3ea6ff, "Blue"),
+        (0x00bfa5, "Teal"), (0x2ba640, "Green"), (0xffa000, "Amber"), (0xff6b3d, "Orange"),
+    ] {
+        d = d.child(swatch(SharedString::from(format!("accent-{name}")), rgb(c).into(), own && c == s.accent, name).on_click(move |_, window, cx| {
+            store::update_settings(|s| {
+                s.accent = c;
+                s.own_accent = true;
+            });
+            after_change("accent", window, cx);
+        }));
     }
     d
 }
 
 fn text_field(st: &Entity<InputState>, w: f32, cx: &App) -> impl IntoElement {
     let p = pal(cx);
-    div().w(px(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
+    div().w(px(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(look::well(&p)).child(Input::new(st).appearance(false))
 }
 
 impl SettingsPage {
     /// The right control for a choice: inline buttons for up to 3 options, a dropdown above that.
-    fn choice<T: PartialEq + Clone + 'static>(&self, id: &'static str, options: &[(T, &str)], cur: T, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn choice<T: PartialEq + Clone + 'static>(&self, id: &'static str, options: &[(T, &str)], cur: T, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         if options.len() <= 3 {
             return segmented(id, options, cur, set, cx).into_any_element();
         }
@@ -526,7 +562,7 @@ impl SettingsPage {
     }
 
     /// A dropdown button: `items` are (label, detail, active, value).
-    fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
         let mut el = div().relative().flex_none().w(rems(width / 16.)).child(
@@ -541,9 +577,9 @@ impl SettingsPage {
                 .rounded_lg()
                 .border_1()
                 .border_color(if open { p.accent } else { p.border })
-                .bg(p.bg)
+                .bg(look::well(&p))
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
+                .hover(move |s| s.bg(look::lit(&p)))
                 .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.text).child(label))
                 .child(icon(if open { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.text2))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -555,18 +591,13 @@ impl SettingsPage {
         if open {
             let mut list = div()
                 .id(SharedString::from(format!("{id}-list")))
-                .occlude()
+                .relative()
                 .flex()
                 .flex_col()
                 // short enough to fit above or below the button in any window
                 .max_h(px(340f32.min(f32::from(cx.global::<crate::ui::app::UiState>().viewport.height) * 0.5 - 48.).max(120.)))
                 .overflow_y_scroll()
-                .py_1()
-                .rounded_lg()
-                .bg(p.surface2)
-                .border_1()
-                .border_color(p.border)
-                .shadow_lg()
+                .p_1p5()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.open_dd = None;
                     this.dd_closed_at = std::time::Instant::now();
@@ -579,13 +610,14 @@ impl SettingsPage {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .px_3()
+                        .px_2()
                         .py_1p5()
+                        .rounded(look::corner(10.))
                         .cursor_pointer()
                         .text_sm()
                         .text_color(p.text)
-                        .when(active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
-                        .hover(move |s| s.bg(p.hover))
+                        .when(active, |d| d.bg(p.accent.opacity(0.16)).font_weight(FontWeight::MEDIUM))
+                        .hover(move |s| s.bg(p.text.opacity(0.09)))
                         .child(div().w_4().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
                         .child(div().flex_1().child(name))
                         .when(!detail.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(detail)))
@@ -598,11 +630,12 @@ impl SettingsPage {
                         })),
                 );
             }
-            let list = list.with_animation(
-                SharedString::from(format!("{id}-in")),
-                Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |d, t| d.opacity(t).mt(px((1. - t) * -6.)),
-            );
+            let list = div()
+                .relative()
+                .occlude()
+                .child(look::ground(look::Kind::Panel, look::corner(16.), cx))
+                .child(list)
+                .with_animation(SharedString::from(format!("{id}-in")), look::anim(200), |d, t| d.opacity(t).mt(px((1. - t) * -10.)));
             // Anchored at the button: the list opens below it, or above it when
             // the window has no room below. The 40px top padding is the button's
             // height, so in either case the list sits just beside the button.
@@ -641,7 +674,7 @@ impl SettingsPage {
                     div()
                         .text_sm()
                         .text_color(p.text)
-                        .child(t("These are built into Stream Tube, so they work without YouTube Premium and without signing in.")),
+                        .child(t("These are built into Iruka, so they work without YouTube Premium and without signing in.")),
                 )
         });
         card(cx)
@@ -649,7 +682,7 @@ impl SettingsPage {
             .child(row("Background play", "Keep playing when the window is minimized (off: pause, resume on restore)", switch("bgp", s.background_play, |s, v| s.background_play = v, cx), cx))
             .child(row(
                 "Independent tab playback",
-                "Play up to three tabs at once. Restart Stream Tube to apply.",
+                "Play up to three tabs at once. Restart Iruka to apply.",
                 switch("independent-tab-playback", s.independent_tab_playback, |s, v| s.independent_tab_playback = v, cx),
                 cx,
             ))
@@ -659,10 +692,11 @@ impl SettingsPage {
                 switch("miniplayer-on-leave", s.miniplayer_on_leave, |s, v| s.miniplayer_on_leave = v, cx),
                 cx,
             ))
-            .child(row("Most replayed graph", "Heat line above the seek bar", switch("heat", s.show_heatmap, |s, v| s.show_heatmap = v, cx), cx))
+            .child(row("Most replayed graph", "The seek bar is thicker where people watch most", switch("heat", s.show_heatmap, |s, v| s.show_heatmap = v, cx), cx))
             .child(row("Jump ahead", "Button to skip to the most replayed part", switch("jump", s.jump_ahead, |s, v| s.jump_ahead = v, cx), cx))
             .child(row("Enhanced bitrate", "Picks the highest-bitrate stream YouTube offers for the chosen quality", switch("ebr", s.enhanced_bitrate, |s, v| s.enhanced_bitrate = v, cx), cx))
             .child(row("Ambient mode", "Soft glow of the video's colors around the player", switch("amb", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx))
+            .when(s.ambient_mode, |c| c.child(row("Ambient light brightness", "", self.slider("ambient", s.ambient_strength, 100., "%", |s, v| s.ambient_strength = v, cx), cx)))
             .child(row(
                 "Annotations",
                 "Notes and links on older videos, restored from the Annotations Restored archive",
@@ -711,11 +745,28 @@ impl SettingsPage {
             .child(row("Exit fullscreen when a video ends", "", switch("efe", s.exit_fullscreen_at_end, |s, v| s.exit_fullscreen_at_end = v, cx), cx))
             .child(row(
                 "Controls shade",
-                "Gradient behind the player controls",
+                "The bar over the film in fullscreen",
                 self.choice("shade", &[("light".to_string(), "Subtle"), ("default".to_string(), "Default"), ("strong".to_string(), "Strong")], s.controls_shade.clone(), |s, v| s.controls_shade = v, cx),
                 cx,
             ))
     }
+
+    #[cfg(target_os = "linux")]
+    fn take_links(on: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let done = blocking(move || crate::browser::take(on)).await;
+            let _ = this.update(cx, |_, cx| {
+                if let Err(error) = done {
+                    toast(cx, tf!("Could not change it: {0}", error));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn take_links(_: bool, _: &mut Context<Self>) {}
 
     fn general(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
@@ -743,14 +794,6 @@ impl SettingsPage {
         } else {
             account.map(|a| a.name).unwrap_or_else(|| t("Personal recommendations, subscriptions, likes and history").into())
         };
-        // 50–150% in 5% steps (21 values), shared with Ctrl + + / - / 0
-        let scale_options: Vec<(f32, String)> = (0..=20)
-            .map(|i| {
-                let percent = 50 + i * 5;
-                (percent as f32 / 100.0, format!("{percent}%"))
-            })
-            .collect();
-        let scale_refs: Vec<(f32, &str)> = scale_options.iter().map(|(v, l)| (*v, l.as_str())).collect();
         card(cx)
             .child(row_text(t("YouTube account"), &account_desc, account_ctl, cx))
             .child({
@@ -786,14 +829,63 @@ impl SettingsPage {
                 };
                 row("YouTube watch history", &desc, ctl, cx)
             })
+            .when(!incognito && (!crate::api::web::connected() || crate::api::web::expired()), |c| {
+                let browsers = crate::api::web::firefox::browsers();
+                if browsers.is_empty() {
+                    return c;
+                }
+                let pills = browsers.into_iter().enumerate().map(|(i, name)| {
+                    pill(("web-browser", i), Some("circle-user"), name, cx).on_click(move |_, _, cx| crate::ui::app::connect_web_browser(name, cx))
+                });
+                c.child(row(
+                    "Recommendations like on youtube.com",
+                    "Uses the YouTube sign-in of a browser on this computer. Only its youtube.com cookies are read; they stay here and go only to YouTube",
+                    div().flex().flex_wrap().gap_2().children(pills),
+                    cx,
+                ))
+            })
+            .when(cfg!(target_os = "linux"), |d| {
+                #[cfg(target_os = "linux")]
+                let on = crate::browser::taken();
+                #[cfg(not(target_os = "linux"))]
+                let on = false;
+                d.child(row(
+                    "Open YouTube links in Iruka",
+                    "For links clicked in chats, terminals and other apps. All other links go on to your browser",
+                    div()
+                        .id("take-links")
+                        .flex_none()
+                        .relative()
+                        .w(rems(2.5))
+                        .h(rems(1.375))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .child(look::toggle("take-links", on, cx))
+                        .on_click(cx.listener(move |_, _, _, cx| Self::take_links(!on, cx))),
+                    cx,
+                ))
+            })
+            .child(row(
+                "YouTube links inside the browser",
+                "First add Violentmonkey to the browser, then our script to that. The first click on each site asks whether it may open Iruka: choose always. Shift+click stays in the browser",
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(pill("links-manager", Some("puzzle"), "1. Violentmonkey", cx).on_click(|_, _, _| crate::browser::open(crate::browser::SCRIPT_MANAGER)))
+                    .child(pill("links-script", Some("download"), "2. Script", cx).on_click(|_, _, cx| {
+                        if let Err(error) = crate::browser::offer_script() {
+                            crate::ui::toast(cx, error.to_string());
+                        }
+                    })),
+                cx,
+            ))
             .child(row(
                 "App language",
                 "",
                 self.app_language(s.app_language, cx),
                 cx,
             ))
-            .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
-            .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
+            .when(crate::fuka::available(), |card| card.child(row("Take turns with Fuka", "When a video starts here Fuka pauses, and the other way round", switch("fuka-turns", s.fuka_turns, |s, v| s.fuka_turns = v, cx), cx)))
             .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
             .child(row(
                 "Cast over LAN",
@@ -824,7 +916,6 @@ impl SettingsPage {
                 },
                 cx,
             ))
-            .child(row("Interface size", "", self.choice("scale", &scale_refs, s.ui_scale, |s, v| s.ui_scale = v, cx), cx))
             .child(row(
                 "Always show scrollbars",
                 "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll",
@@ -851,14 +942,10 @@ impl SettingsPage {
             ))
             .when(cfg!(windows), |card| card.child(row(
                 "Minimize to tray",
-                "Keep Stream Tube open in the Windows notification area when you minimize or close it",
+                "Keep Iruka open in the Windows notification area when you minimize or close it",
                 switch("minimize-to-tray", s.minimize_to_tray, |s, v| s.minimize_to_tray = v, cx),
                 cx,
             )))
-            .child(row("Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))
-            .child(row("Thumbnail corners", "", self.choice("radius", &[(0.0f32, "Square"), (6.0, "Small"), (12.0, "Rounded"), (18.0, "Large")], s.thumb_radius, |s, v| s.thumb_radius = v, cx), cx))
-            .child(row("Up next thumbnail size", "", self.choice("up-next-thumbnail-size", store::UP_NEXT_THUMBNAIL_SIZES, s.up_next_thumbnail_width, |s, v| s.up_next_thumbnail_width = v, cx), cx))
-            .child(row("Grid columns", "", self.choice("cols", &[(0u32, "Auto"), (3, "3"), (4, "4"), (5, "5"), (6, "6")], s.grid_columns, |s, v| s.grid_columns = v, cx), cx))
             .child(row("Play videos on hover", "Muted preview when the pointer rests on a thumbnail", switch("hovp", s.hover_preview, |s, v| s.hover_preview = v, cx), cx))
             .child(row("Region", "Trending, Explore and search results", self.dropdown("dd-region", crate::locale::REGIONS, s.region.clone(), |s, v| s.region = v, cx), cx))
             .child(row("YouTube language", "Titles, dates and YouTube's text", self.dropdown("dd-lang", crate::locale::LANGUAGES, s.language.clone(), |s, v| s.language = v, cx), cx))
@@ -1011,7 +1098,7 @@ impl SettingsPage {
                             .rounded_lg()
                             .border_1()
                             .border_color(p.border)
-                            .bg(p.bg)
+                            .bg(look::well(&p))
                             .child(Input::new(&self.input("sb_user_id")).appearance(false))
                     })
                     .when(!s.sb_user_id.is_empty(), |d| {
@@ -1078,7 +1165,7 @@ impl SettingsPage {
                 .gap_1()
                 .p_4()
                 .rounded_lg()
-                .bg(p.bg)
+                .bg(look::well(&p))
                 .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(value))
                 .child(div().text_xs().text_color(p.text2).child(t(label).to_string()))
         };
@@ -1108,7 +1195,7 @@ impl SettingsPage {
                             .text_color(p.text)
                             .child(icon("shield-check").size_4().text_color(p.accent))
                             .child(if u.user_name.is_empty() { t("Your contributions").to_string() } else { tf!("{0}, your contributions", u.user_name) })
-                            .when(u.vip, |d| d.child(div().px_2().rounded_full().bg(p.accent).text_xs().text_color(white()).child("VIP"))),
+                            .when(u.vip, |d| d.child(div().px_2().rounded_full().bg(p.accent).text_xs().text_color(p.on_accent).child("VIP"))),
                     )
                     .child(
                         div()
@@ -1153,7 +1240,7 @@ impl SettingsPage {
                     .px_3()
                     .py_1()
                     .rounded_full()
-                    .bg(p.chip)
+                    .bg(look::pane(&p))
                     .text_sm()
                     .cursor_pointer()
                     .child(k.clone())
@@ -1310,7 +1397,7 @@ impl SettingsPage {
         card(cx)
             .child(row(
                 "Playback client",
-                "Which YouTube app Stream Tube presents itself as to get video streams. Try another one if videos stop playing or fail to load.",
+                "Which YouTube app Iruka presents itself as to get video streams. Try another one if videos stop playing or fail to load.",
                 self.choice(
                     "sb2",
                     &[
@@ -1386,7 +1473,7 @@ impl SettingsPage {
                 "yt-dlp",
                 &match &self.ytdlp_version {
                     Some(v) => tf!("Installed ({0}). Downloads in every quality, with SponsorBlock chapters", v),
-                    None => "Needed for downloads above 360p. Stream Tube can fetch it for you".into(),
+                    None => "Needed for downloads above 360p. Iruka can fetch it for you".into(),
                 },
                 if let Some(f) = crate::downloads::ytdlp_fetch() {
                     fetch_progress("ytdlp-prog", f, cx)
@@ -1403,7 +1490,7 @@ impl SettingsPage {
                 "FFmpeg",
                 match self.ffmpeg_found {
                     Some(true) => "Installed. Joins the video and audio of downloads above 360p",
-                    Some(false) => "Needed to join video and audio above 360p. Stream Tube can fetch it for you",
+                    Some(false) => "Needed to join video and audio above 360p. Iruka can fetch it for you",
                     None => "",
                 },
                 if let Some(f) = crate::downloads::ffmpeg_fetch() {
@@ -1433,7 +1520,7 @@ impl SettingsPage {
                 card(cx)
                     .child(row(
                         "Import",
-                        "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup",
+                        "Takeout, NewPipe, FreeTube, OPML or Iruka backup",
                         pill("imp", Some("upload"), "Choose file…", cx).on_click(|_, _, cx| {
                             let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import".into()) });
                             cx.spawn(async move |cx| {
@@ -1455,7 +1542,7 @@ impl SettingsPage {
                         }),
                         cx,
                     ))
-                    .child(row("Export full backup", "", export_button("exp-all", "streamtube-backup.json", ExportKind::Backup, cx), cx))
+                    .child(row("Export full backup", "", export_button("exp-all", "iruka-backup.json", ExportKind::Backup, cx), cx))
                     .child(row("Export subscriptions (NewPipe JSON)", "", export_button("exp-np", "subscriptions.json", ExportKind::Subs, cx), cx))
                     .child(row("Export subscriptions (YouTube CSV)", "", export_button("exp-csv", "subscriptions.csv", ExportKind::Subs, cx), cx))
                     .child(row("Export subscriptions (OPML)", "For RSS readers", export_button("exp-opml", "subscriptions.opml", ExportKind::Subs, cx), cx)),
@@ -1466,9 +1553,13 @@ impl SettingsPage {
         let s = store::settings_snapshot();
         let mpv = crate::player::mpv::available();
         card(cx)
-            .child(row("Stream Tube", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
+            .child(row("Iruka", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
+            .child(row("Based on Stream Tube", "By Avaneesh Inamdar, MIT license", pill("upstream", Some("external-link"), "Open", cx).on_click(|_, _, _| {
+                let _ = open::that(crate::updater::UPSTREAM);
+            }), cx))
             .child(row("Video engine", if mpv { "libmpv" } else if cfg!(windows) { "libmpv-2.dll not found" } else { "libmpv not found (install the libmpv package)" }, div(), cx))
             .child(row("yt-dlp", self.ytdlp_version.as_deref().unwrap_or("not installed"), div(), cx))
+            .when(crate::updater::AVAILABLE, |card| card
             .child({
                 use crate::updater::Status;
                 // read, not `default_global`: that counts as a change, and every
@@ -1492,7 +1583,7 @@ impl SettingsPage {
             .child(row("Delete downloaded installer after update", "Frees disk space once the update finishes installing", switch("upd-del", s.delete_installer_after_update, |s, v| s.delete_installer_after_update = v, cx), cx))
             .child(row("Releases", "Changelog and downloads on GitHub", pill("upd-page", Some("external-link"), "Open", cx).on_click(|_, _, _| {
                 let _ = open::that(crate::updater::RELEASES_PAGE);
-            }), cx))
+            }), cx)))
 
     }
 }
@@ -1541,7 +1632,7 @@ impl Render for SettingsPage {
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(rems(15.)).flex_none().child(
+        let mut nav = div().relative().flex().flex_col().gap_1().w(rems(15.)).flex_none().child(look::glider("settings-nav", p.accent.opacity(if p.dark { 0.2 } else { 0.15 }), look::corner(12.))).child(
             div()
                 .flex()
                 .items_center()
@@ -1552,7 +1643,7 @@ impl Render for SettingsPage {
                 .rounded_full()
                 .border_1()
                 .border_color(p.border)
-                .bg(p.bg)
+                .bg(look::well(&p))
                 .child(icon("search").size_4().text_color(p.text2))
                 .child(div().flex_1().child(Input::new(&self.search).appearance(false).cleanable(true))),
         );
@@ -1567,22 +1658,26 @@ impl Render for SettingsPage {
                     .gap_3()
                     .px_3()
                     .h_10()
-                    .rounded_lg()
+                    .relative()
+                    .rounded(look::corner(12.))
                     .cursor_pointer()
                     .text_sm()
                     .text_color(p.text)
-                    .when(active, |d| d.bg(p.chip).font_weight(FontWeight::SEMIBOLD))
-                    .hover(move |s| s.bg(p.hover))
+                    .when(active, |d| d.child(look::glider_mark("settings-nav")).font_weight(FontWeight::SEMIBOLD))
+                    .hover(move |s| s.bg(p.text.opacity(0.06)))
                     .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
                     .child(t(name).to_string())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.section = sec;
+                        this.scroll.set_offset(point(px(0.), px(0.)));
                         cx.notify();
                     })),
             );
         }
         let render_section = |this: &Self, sec: Section, cx: &mut Context<Self>| match sec {
             Section::General => this.general(cx),
+            Section::Appearance => this.appearance(cx),
+            Section::Performance => this.performance(cx),
             Section::Player => this.player(cx),
             Section::Premium => this.premium(cx),
             Section::Tweaks => this.tweaks(cx),
@@ -1618,20 +1713,7 @@ impl Render for SettingsPage {
                 ),
             );
         }
-        let content = match self.section {
-            Section::General => self.general(cx),
-            Section::Player => self.player(cx),
-            Section::Premium => self.premium(cx),
-            Section::Tweaks => self.tweaks(cx),
-            Section::SponsorBlock => self.sponsorblock(cx),
-            Section::Content => self.content(cx),
-            Section::Subscriptions => self.subscriptions(cx),
-            Section::Privacy => self.privacy(cx),
-            Section::Network => self.network(cx),
-            Section::Downloads => self.downloads(cx),
-            Section::Data => self.data(cx),
-            Section::About => self.about(cx),
-        };
+        let content = render_section(self, self.section, cx);
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
         page_scroll("settings-scroll", &self.scroll).child(
             div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
@@ -1642,7 +1724,8 @@ impl Render for SettingsPage {
                     .flex_1().max_w(rems(53.75))
                     .min_w_0()
                     .child(section_title(title, cx).text_2xl())
-                    .child(content),
+                    .child(content)
+                    .with_animation(SharedString::from(format!("section-{title}")), look::settle(340), |d, t| look::arrive(d, 0., t)),
             ),
         )
     }

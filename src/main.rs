@@ -1,9 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod memory;
 mod api;
 mod assets;
+mod browser;
 mod display;
 mod downloads;
 mod feed;
+mod fuka;
 mod i18n;
 mod idle_inhibit;
 mod import;
@@ -107,23 +111,57 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
     }
 }
 
+/// `iruka --connect floorp`: the same as that browser's button in Settings. Says how
+/// many videos the account's home has, never which.
+fn connect_from_terminal() {
+    let wanted = std::env::args().nth(2).unwrap_or_default();
+    let found = api::web::firefox::browsers();
+    let Some(browser) = found.iter().find(|b| b.eq_ignore_ascii_case(&wanted)) else {
+        eprintln!("iruka: choose one of: {}", found.join(", "));
+        std::process::exit(2);
+    };
+    match api::web::connect_browser(browser).and_then(|_| api::web::home()) {
+        Ok(page) => println!("connected to {browser}, {} videos on the home page", page.items.len()),
+        Err(e) => {
+            eprintln!("iruka: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    memory::tune();
     perf::mark("main");
     // the local stream proxy must never be reached through the user's proxy
     // SAFETY: set before any other thread starts
     unsafe {
         std::env::set_var("no_proxy", "127.0.0.1,localhost,::1");
         std::env::set_var("NO_PROXY", "127.0.0.1,localhost,::1");
+        #[cfg(target_os = "linux")]
+        display::leave_idle_nvidia_alone();
     }
     perf::init();
     // one running app: a second launch (e.g. a clicked streamtube: link) hands over and
     // exits before it opens the database the running one is using
-    let arg = std::env::args().nth(1).unwrap_or_default();
+    let mut arg = std::env::args().nth(1).unwrap_or_default();
+    if arg == "--link" {
+        // a web link of any kind, see `browser`
+        arg = std::env::args().nth(2).unwrap_or_default();
+        if !browser::opens_here(&arg) {
+            return browser::open(&arg);
+        }
+    }
     if !display::relaunched() && links::forward_to_running(&arg) {
         return;
     }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    memory::tidy();
     store::init();
     api::web::sweep_cookie_files();
+    if arg == "--connect" {
+        return connect_from_terminal();
+    }
     perf::mark("store");
     display::choose();
     perf::mark("display");
@@ -146,12 +184,12 @@ fn main() {
             let (window_bounds, display_id) = saved_window_placement(cx);
             let opts = WindowOptions {
                 // Without this the Wayland/X11 window has no identity, so docks and
-                // taskbars can't match it to streamtube.desktop (StartupWMClass).
-                app_id: Some("streamtube".into()),
+                // taskbars can't match it to iruka.desktop (StartupWMClass).
+                app_id: Some("iruka".into()),
                 window_bounds: Some(window_bounds),
                 display_id,
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Stream Tube".into()),
+                    title: Some("Iruka".into()),
                     appears_transparent: true,
                     ..Default::default()
                 }),
@@ -175,13 +213,17 @@ fn main() {
                 media_controls::init(window, cx);
                 #[cfg(target_os = "linux")]
                 mpris::init(cx);
+                fuka::init(cx);
                 let app = cx.new(|cx| ui::app::AppView::new(window, cx));
                 cx.new(|_| ui::app::Shell::new(app))
             })
             .expect("failed to open window");
             perf::mark("window open");
-            ui::app_icon::apply(cx);
+            ui::app_icon::install();
+            ui::caelestia::watch(cx);
             links::register_scheme();
+            #[cfg(target_os = "linux")]
+            browser::refresh();
             perf::mark("icon");
             if let Some(mut rx) = incoming {
                 cx.spawn(async move |cx| {

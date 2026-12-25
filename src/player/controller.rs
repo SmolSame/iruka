@@ -28,8 +28,6 @@ pub enum PlayerEvent {
     Ended,
     Loaded,
     PlaybackReadyChanged,
-    /// average colour of the picture changed (ambient mode)
-    Ambient,
     QueueChanged,
     Feedback,
 }
@@ -42,15 +40,27 @@ pub enum KeyboardFeedback {
     Seek(f64),
     /// the playback speed after a change from the keyboard
     Speed(f64),
-    /// playback started or paused: the round icon in the middle that grows and fades
+    /// playback started or paused: a round drop in the middle
     Play,
     Pause,
     /// muted (true) or unmuted
     Mute(bool),
 }
 
+/// How long the drop over the film stays after the last key.
+pub(crate) const FEEDBACK_MS: u64 = 950;
+
 const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
+
+/// How much film is held in memory: (setting, fetched ahead at most, seconds of it, kept
+/// behind for seeking back).
+const BUFFERS: [(&str, &str, &str, &str); 3] = [("long", "48MiB", "40", BACK_CACHE_SIZE), ("medium", "32MiB", "25", "8MiB"), ("short", "20MiB", "15", "4MiB")];
+
+fn buffer(setting: &str) -> (&'static str, &'static str, &'static str) {
+    let (_, ahead, seconds, back) = *BUFFERS.iter().find(|b| b.0 == setting).unwrap_or(&BUFFERS[0]);
+    (ahead, seconds, back)
+}
 
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
 pub const CAPTION_MARGIN: u32 = 40;
@@ -104,7 +114,7 @@ pub struct Player {
     /// the quality readout does not query mpv on every render.
     fps: f64,
     keyboard_feedback: Option<(KeyboardFeedback, Task<()>)>,
-    /// counts feedback shown, so each one starts its animation afresh
+    /// counts what was shown, so that each key press moves the drop
     feedback_serial: u64,
     pub eof: bool,
     pub frame: Option<Arc<RenderImage>>,
@@ -114,8 +124,8 @@ pub struct Player {
     skipped: SbSkips,
     pub sb_prompt: Option<Segment>,
     muted_by_sb: bool,
-    /// when the ambient colour last changed (see `MpvEvent::Frame`)
-    ambient_at: std::time::Instant,
+    /// the film's light on the page (ambient mode)
+    pub glow: super::glow::Glow,
     pub caption: Option<usize>,
     pub queue: Vec<VideoItem>,
     pub queue_pos: Option<usize>,
@@ -134,8 +144,6 @@ pub struct Player {
     pub annotations: Arc<Vec<crate::api::annotations::Annotation>>,
     /// YouTube end-screen cards (#334)
     pub endscreen: Arc<Vec<crate::api::types::EndScreenElement>>,
-    /// average colour of recent frames, for the ambient glow
-    pub ambient: Option<Rgba>,
     ambient_tick: u32,
     /// black bars found in recent frames, for the "Auto" aspect mode
     pub auto_crop: super::aspect::AutoCrop,
@@ -374,7 +382,7 @@ impl Player {
             skipped: SbSkips::default(),
             sb_prompt: None,
             muted_by_sb: false,
-            ambient_at: std::time::Instant::now(),
+            glow: Default::default(),
             caption: None,
             queue: Vec::new(),
             queue_pos: None,
@@ -388,7 +396,6 @@ impl Player {
             heatmap: Vec::new(),
             annotations: Arc::new(Vec::new()),
             endscreen: Arc::new(Vec::new()),
-            ambient: None,
             ambient_tick: 0,
             auto_crop: Default::default(),
             loop_video: s.loop_video,
@@ -575,9 +582,19 @@ impl Player {
         let (tx, rx) = futures::channel::mpsc::unbounded::<MpvEvent>();
         let vol = format!("{}", s.volume.round());
         let ua = crate::api::http::BROWSER_UA;
-        let hw = if s.hwdec { "auto-copy" } else { "no" };
+        let hw = hwdec(s.hwdec, self.rotation);
+        let (ahead, seconds, back) = buffer(&s.buffer);
         let opts: Vec<(&str, &str)> = vec![
             ("vo", "libmpv"),
+            // GPU path: plain scaling, like the memory path. The window scales once more.
+            ("scale", "bilinear"),
+            ("dscale", "bilinear"),
+            ("cscale", "bilinear"),
+            ("dither", "no"),
+            ("correct-downscaling", "no"),
+            ("linear-downscaling", "no"),
+            ("sigmoid-upscaling", "no"),
+            ("hdr-compute-peak", "no"),
             ("vid", if self.video_visible() { "auto" } else { "no" }),
             ("hwdec", hw),
             ("keep-open", "yes"),
@@ -587,17 +604,27 @@ impl Player {
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("osc", "no"),
+            // the console, statistics and menus mpv would draw itself: six scripts, each with
+            // a thread and an interpreter of its own
+            ("load-scripts", "no"),
+            ("load-stats-overlay", "no"),
+            ("load-console", "no"),
+            ("load-commands", "no"),
+            ("load-auto-profiles", "no"),
+            ("load-select", "no"),
+            ("load-positioning", "no"),
+            ("load-context-menu", "no"),
             ("cache", "yes"),
-            ("demuxer-max-bytes", "48MiB"),
-            ("demuxer-max-back-bytes", BACK_CACHE_SIZE),
-            ("demuxer-readahead-secs", "40"),
+            ("demuxer-max-bytes", ahead),
+            ("demuxer-max-back-bytes", back),
+            ("demuxer-readahead-secs", seconds),
             ("network-timeout", "20"),
             ("user-agent", ua),
             ("volume", &vol),
             ("volume-max", "150"),
             ("hr-seek", "yes"),
             ("force-seekable", "yes"),
-            ("audio-client-name", "Stream Tube"),
+            ("audio-client-name", "Iruka"),
             ("sub-font-size", "42"),
             ("sub-border-size", "2.5"),
             ("sub-auto", "no"),
@@ -624,6 +651,11 @@ impl Player {
             "af".into(),
             audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
         ));
+        if let Some(node) = decoder_node() {
+            opts_owned.push(("vaapi-device".into(), node));
+            // else mpv loads every decoder's driver to see whether it is there
+            opts_owned.push(("gpu-hwdec-interop".into(), "vaapi".into()));
+        }
         opts_owned.push(("vf".into(), rotation_filter(self.rotation).into()));
         // Embedded libmpv can have no default cache directory.
         let cache_dir = store::data_dir().join("playback-cache");
@@ -646,7 +678,7 @@ impl Player {
         }
         let refs: Vec<(&str, &str)> = opts_owned.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         let t_init = std::time::Instant::now();
-        let created = Mpv::new(&refs, move |ev| {
+        let created = Mpv::with_output(&refs, super::mpv::Output::Gpu, move |ev| {
             let _ = tx.unbounded_send(ev);
         });
         if crate::perf::on() {
@@ -736,25 +768,17 @@ impl Player {
                         }
                         self.hold_picture = None;
                         self.ambient_tick += 1;
-                        // Each change re-renders the whole watch page around the glow: follow
-                        // the picture's colours about once a second, and only clear changes
-                        let ambient_due = self.ambient.is_none() || self.ambient_at.elapsed() >= std::time::Duration::from_millis(900);
-                        if ambient_due && self.ambient_tick % 12 == 1 && store::settings_snapshot().ambient_mode {
-                            if let Some(c) = average_color(&f.data, f.width, f.height) {
-                                let changed = self.ambient.map(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.08).unwrap_or(true);
-                                if changed {
-                                    self.ambient_at = std::time::Instant::now();
-                                    self.ambient = Some(c);
-                                    cx.emit(PlayerEvent::Ambient);
-                                }
-                            }
+                        if (f.sample.is_some() || self.ambient_tick % 8 == 1) && store::settings_snapshot().ambient_mode {
+                            self.glow.look(f.pixels());
                         }
                         // a few looks a second are enough to follow the bars
-                        if self.ambient_tick % 10 == 0 && store::settings_snapshot().aspect_mode == "auto" {
-                            self.auto_crop.feed(super::aspect::detect_bars(&f.data, f.width, f.height));
+                        if (f.sample.is_some() || self.ambient_tick % 10 == 0) && store::settings_snapshot().aspect_mode == "auto" {
+                            if let Some((d, w, h)) = f.pixels() {
+                                self.auto_crop.feed(super::aspect::detect_bars(d, w, h));
+                            }
                         }
-                        if let Some(buf) = image::RgbaImage::from_raw(f.width, f.height, f.data) {
-                            let img = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
+                        if let Some(img) = f.into_image() {
+                            let img = Arc::new(img);
                             if let Some(old) = self.frame.replace(img) {
                                 self.old_frames.push(old);
                             }
@@ -1375,7 +1399,7 @@ impl Player {
         self.heatmap.clear();
         self.annotations = Arc::new(Vec::new());
         self.endscreen = Arc::new(Vec::new());
-        self.ambient = None;
+        self.glow.look(None);
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
@@ -1798,7 +1822,11 @@ impl Player {
         let s = store::settings_snapshot();
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
-            m.set("hwdec", if s.hwdec { "auto-copy" } else { "no" });
+            m.set("hwdec", hwdec(s.hwdec, self.rotation));
+            let (ahead, seconds, back) = buffer(&s.buffer);
+            m.set("demuxer-max-bytes", ahead);
+            m.set("demuxer-readahead-secs", seconds);
+            m.set("demuxer-max-back-bytes", back);
             m.set(
                 "af",
                 &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
@@ -2140,7 +2168,7 @@ impl Player {
             if let Some(mpv) = &self.mpv {
                 // Write incoming packets to a temporary file while closing the gap.
                 // Their headers still use RAM even when the payload is on disk.
-                mpv.set("file-local-options/demuxer-max-back-bytes", if target.is_some() { "20MiB" } else { BACK_CACHE_SIZE });
+                mpv.set("file-local-options/demuxer-max-back-bytes", if target.is_some() { "20MiB" } else { buffer(&store::settings_snapshot().buffer).2 });
                 mpv.set("file-local-options/cache-on-disk", if target.is_some() { "yes" } else { "no" });
             }
         }
@@ -2167,16 +2195,13 @@ impl Player {
             (Some(KeyboardFeedback::Seek(before)), KeyboardFeedback::Seek(by)) if before * by > 0.0 => {
                 KeyboardFeedback::Seek(before + by)
             }
-            (_, feedback) => {
-                self.feedback_serial += 1;
-                feedback
-            }
+            (_, feedback) => feedback,
         };
+        self.feedback_serial += 1;
         let hide_serial = self.feedback_serial;
         let shown = match feedback {
-            // youtube.com's bezel animation lasts half a second
-            KeyboardFeedback::Play | KeyboardFeedback::Pause | KeyboardFeedback::Mute(_) => 600,
-            _ => 900,
+            KeyboardFeedback::Play | KeyboardFeedback::Pause | KeyboardFeedback::Mute(_) => 650,
+            _ => FEEDBACK_MS,
         };
         let hide = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(shown)).await;
@@ -2418,6 +2443,7 @@ impl Player {
         self.rotation = degrees;
         self.auto_crop = Default::default();
         if let Some(mpv) = &self.mpv {
+            mpv.set("hwdec", hwdec(store::settings_snapshot().hwdec, degrees));
             mpv.set("vf", rotation_filter(degrees));
             if self.paused && !self.loading && !self.is_live() {
                 let _ = mpv.command(&["seek", "0", "relative+exact"]);
@@ -2530,7 +2556,7 @@ impl Player {
 
     pub fn screenshot(&mut self, cx: &mut Context<Self>) {
         if let Some(m) = &self.mpv {
-            let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("Stream Tube");
+            let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("Iruka");
             let _ = std::fs::create_dir_all(&dir);
             let name = format!("{}-{}", self.video.as_ref().map(|v| v.id.as_str()).unwrap_or("frame"), self.time as u64);
             // several shots within one second each keep their own file
@@ -2611,28 +2637,6 @@ impl<F: FnMut()> Drop for Guard<F> {
 }
 fn scopeguard<F: FnMut()>(f: F) -> Guard<F> {
     Guard(f)
-}
-
-/// Average colour of a BGRA frame from a sparse sample grid, slightly brightened
-/// so dark scenes still give a visible glow.
-fn average_color(data: &[u8], w: u32, h: u32) -> Option<Rgba> {
-    if w < 4 || h < 4 || data.len() < (w * h * 4) as usize {
-        return None;
-    }
-    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-    for gy in 0..12 {
-        for gx in 0..16 {
-            let x = (w - 1) * gx / 15;
-            let y = (h - 1) * gy / 11;
-            let i = ((y * w + x) * 4) as usize;
-            b += data[i] as u64;
-            g += data[i + 1] as u64;
-            r += data[i + 2] as u64;
-            n += 1;
-        }
-    }
-    let f = |v: u64| ((v as f32 / n as f32) / 255.0 * 1.25).min(1.0);
-    Some(Rgba { r: f(r), g: f(g), b: f(b), a: 1.0 })
 }
 
 /// Shuffles a queue with the playing item moved to the front, so everything else
@@ -3196,9 +3200,28 @@ fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) ->
     if current_id == Some(next_id) { rotation } else { 0 }
 }
 
+/// Which decoder mpv uses. On Linux: the one on the GPU that draws the window, so
+/// pictures stay there and a second (NVIDIA) GPU can sleep. mpv's own "auto-copy"
+/// takes NVDEC first. Filters (rotation) need pictures in memory, hence "copy".
+fn hwdec(on: bool, rotation: u16) -> &'static str {
+    match (on, decoder_node().is_some(), rotation % 360) {
+        (false, ..) => "no",
+        (true, false, _) => "auto-copy",
+        (true, true, 0) => "vaapi,vaapi-copy,auto-copy",
+        (true, true, _) => "vaapi-copy,auto-copy",
+    }
+}
+
+fn decoder_node() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return super::gpu::render_node().map(|p| p.to_string_lossy().into_owned());
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// mpv `vf` chain for per-video rotation.
 ///
-/// Stream Tube renders through libmpv's software render API (`"sw"`), whose
+/// Iruka renders through libmpv's software render API (`"sw"`), whose
 /// `libswscale` path does not apply VO-level `video-rotate`. Rotating in `vf`
 /// transforms the decoded frame before rendering, updates `dwidth`/`dheight`
 /// for aspect layout, and keeps subtitles upright.

@@ -1803,6 +1803,17 @@ pub trait PlatformAtlas {
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
 
+    /// Makes a picture in GPU memory drawable without copying it. `None` when this
+    /// renderer can't.
+    #[cfg(target_os = "linux")]
+    fn get_or_import_dmabuf(
+        &self,
+        _key: AtlasKey,
+        _frame: &crate::DmabufFrame,
+    ) -> Result<Option<AtlasTile>> {
+        Ok(None)
+    }
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn contains(&self, _key: &AtlasKey) -> bool {
         false
@@ -1869,6 +1880,22 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
                     .insert(entry.key().texture_kind(), size, &bytes)?;
                 entry.insert(tile);
                 Ok(Some(tile))
+            }
+        }
+    }
+
+    /// Like `get_or_insert_with`, for a tile the backend makes by itself.
+    pub fn get_or_insert_tile(
+        &mut self,
+        key: AtlasKey,
+        make: impl FnOnce(&mut Backend) -> Result<AtlasTile>,
+    ) -> Result<AtlasTile> {
+        match self.tiles_by_key.entry(key) {
+            Entry::Occupied(entry) => Ok(*entry.get()),
+            Entry::Vacant(entry) => {
+                let tile = make(&mut self.backend)?;
+                entry.insert(tile);
+                Ok(tile)
             }
         }
     }

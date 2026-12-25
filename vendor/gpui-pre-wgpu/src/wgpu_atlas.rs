@@ -37,6 +37,17 @@ struct WgpuAtlasTextures {
     storage: WgpuAtlasStorage,
     pending_uploads: Vec<PendingUpload>,
     next_texture_generation: u64,
+    /// Video buffers shared by the player, imported once each (see `import_dmabuf`).
+    #[cfg(target_os = "linux")]
+    dmabufs: std::collections::HashMap<u64, ImportedDmabuf>,
+}
+
+#[cfg(target_os = "linux")]
+struct ImportedDmabuf {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    /// Gone when the producer has freed the buffer.
+    owner: std::sync::Weak<std::os::fd::OwnedFd>,
 }
 
 pub struct WgpuTextureInfo {
@@ -60,6 +71,8 @@ impl WgpuAtlas {
             storage: WgpuAtlasStorage::default(),
             pending_uploads: Vec::new(),
             next_texture_generation: 0,
+            #[cfg(target_os = "linux")]
+            dmabufs: Default::default(),
         })))
     }
 
@@ -95,6 +108,8 @@ impl WgpuAtlas {
         self.0.lock().clear(|textures| {
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            #[cfg(target_os = "linux")]
+            textures.dmabufs.clear();
         });
     }
 
@@ -107,6 +122,8 @@ impl WgpuAtlas {
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            #[cfg(target_os = "linux")]
+            textures.dmabufs.clear();
         });
     }
 }
@@ -122,6 +139,26 @@ impl PlatformAtlas for WgpuAtlas {
 
     fn remove(&self, key: &AtlasKey) {
         self.0.lock().remove(key);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn get_or_import_dmabuf(
+        &self,
+        key: AtlasKey,
+        frame: &gpui::DmabufFrame,
+    ) -> Result<Option<AtlasTile>> {
+        match self
+            .0
+            .lock()
+            .get_or_insert_tile(key, |textures| textures.insert_dmabuf(frame))
+        {
+            Ok(tile) => Ok(Some(tile)),
+            Err(error) => {
+                log::error!("Could not import a video picture: {error:#}");
+                gpui::dmabuf::set_failed();
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -156,6 +193,111 @@ impl AtlasBackend for WgpuAtlasTextures {
                 *texture_slot = Some(texture);
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl WgpuAtlasTextures {
+    /// Adds a texture of its own for the picture. It is full from the start, so no
+    /// other image is ever placed (written) in it.
+    fn insert_dmabuf(&mut self, frame: &gpui::DmabufFrame) -> Result<AtlasTile> {
+        self.dmabufs.retain(|_, d| d.owner.strong_count() > 0);
+        if !self.dmabufs.contains_key(&frame.buffer_id) {
+            let imported = self.import_dmabuf(frame)?;
+            self.dmabufs.insert(frame.buffer_id, imported);
+        }
+        let imported = &self.dmabufs[&frame.buffer_id];
+        let (texture, view) = (imported.texture.clone(), imported.view.clone());
+        let size = Size {
+            width: DevicePixels(frame.width as i32),
+            height: DevicePixels(frame.height as i32),
+        };
+        let kind = AtlasTextureKind::Polychrome;
+        let generation = self.next_texture_generation;
+        self.next_texture_generation = self.next_texture_generation.wrapping_add(1);
+        let list = &mut self.storage[kind];
+        let index = list.free_list.pop();
+        let mut atlas_texture = WgpuAtlasTexture {
+            id: AtlasTextureId {
+                index: index.unwrap_or(list.textures.len()) as u32,
+                kind,
+            },
+            generation,
+            allocator: BucketedAtlasAllocator::new(device_size_to_etagere(size)),
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            texture,
+            view,
+            live_atlas_keys: 0,
+        };
+        let tile = atlas_texture.allocate(size);
+        match index {
+            Some(ix) if tile.is_some() => list.textures[ix] = Some(atlas_texture),
+            Some(ix) => list.free_list.push(ix),
+            None if tile.is_some() => list.textures.push(Some(atlas_texture)),
+            None => {}
+        }
+        tile.context("failed to allocate")
+    }
+
+    fn import_dmabuf(&self, frame: &gpui::DmabufFrame) -> Result<ImportedDmabuf> {
+        let size = wgpu::Extent3d {
+            width: frame.width,
+            height: frame.height,
+            depth_or_array_layers: 1,
+        };
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let hal_desc = wgpu::hal::TextureDescriptor {
+            label: Some("video"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::wgt::TextureUses::RESOURCE,
+            memory_flags: wgpu::hal::MemoryFlags::empty(),
+            view_formats: vec![],
+        };
+        let fd = frame.fd.try_clone()?;
+        // SAFETY: the producer describes its own buffer, allocated on this GPU
+        let raw = unsafe {
+            let device = self
+                .device
+                .as_hal::<wgpu::hal::api::Vulkan>()
+                .context("not a Vulkan device")?;
+            device.texture_from_dmabuf_fd(
+                fd,
+                &hal_desc,
+                frame.modifier,
+                frame.stride as u64,
+                frame.offset as u64,
+            )
+        }
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        // SAFETY: made by this device from the matching descriptor. The producer has
+        // finished drawing into it; claiming GENERAL-compatible contents keeps wgpu
+        // from discarding or clearing the first picture.
+        let texture = unsafe {
+            self.device.create_texture_from_hal::<wgpu::hal::api::Vulkan>(
+                raw,
+                &wgpu::TextureDescriptor {
+                    label: Some("video"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::wgt::TextureUses::RESOURCE,
+            )
+        };
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok(ImportedDmabuf {
+            texture,
+            view,
+            owner: Arc::downgrade(&frame.fd),
+        })
     }
 }
 

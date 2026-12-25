@@ -44,6 +44,28 @@ pub enum SubscriptionFilter {
 pub struct Settings {
     // Appearance
     pub theme: String,
+    /// `accent` instead of the theme's own (the plain themes have none)
+    pub own_accent: bool,
+    /// typeface of the interface, empty for the system's
+    pub font: String,
+    /// "full", "calm" or "off"
+    pub motion: String,
+    /// bars and menus are liquid glass (src/ui/look.rs); off, plain surfaces
+    pub glass: bool,
+    /// percent; the blur is in pixels
+    pub glass_clear: f32,
+    pub glass_blur: f32,
+    pub glass_bend: f32,
+    pub glass_rim: f32,
+    pub glass_rainbow: bool,
+    /// the accent colour falling into the page from above, percent
+    pub wash: f32,
+    /// how much of the desktop shows through the window, percent
+    pub window_clear: f32,
+    /// the seek bar is water (src/player/sea.rs); off, a plain line
+    pub water_bar: bool,
+    /// Fuka and this app pause each other (src/fuka.rs)
+    pub fuka_turns: bool,
     pub app_language: AppLanguage,
     pub accent: u32,
     pub start_page: String,
@@ -171,6 +193,8 @@ pub struct Settings {
     pub miniplayer_on_leave: bool,
     // Tweaks (from YouTube patch sets like Morphe/ReVanced)
     pub ambient_mode: bool,
+    /// how bright the light around the film is, 0 to 100
+    pub ambient_strength: f32,
     pub shorts_in_player: bool,
     pub shorts_autoadvance: bool,
     pub shorts_preload: u8,
@@ -189,6 +213,10 @@ pub struct Settings {
     pub hover_preview: bool,
     /// show archived annotations (notes and links YouTube removed in 2019)
     pub annotations: bool,
+    /// how much film is fetched ahead and kept in memory, a key of `player::controller::BUFFERS`
+    pub buffer: String,
+    /// "sharp" | "medium" | "small": how much of a card's thumbnail is kept in memory
+    pub thumbs: String,
     /// crop or zoom of the picture, a value of `player::aspect::MODES` ("original", "auto", "21:9"...)
     pub aspect_mode: String,
     /// keep page scrollbars on screen instead of showing them on hover
@@ -225,9 +253,22 @@ impl Default for Settings {
             sb.insert(c.to_string(), a.to_string());
         }
         Self {
-            theme: "dark".into(),
+            theme: if !cfg!(test) && crate::ui::caelestia::available() { crate::ui::caelestia::THEME } else { "dark" }.into(),
+            own_accent: false,
+            font: String::new(),
+            motion: "full".into(),
+            glass: true,
+            glass_clear: 70.0,
+            glass_blur: 6.0,
+            glass_bend: 65.0,
+            glass_rim: 75.0,
+            glass_rainbow: false,
+            wash: 35.0,
+            window_clear: 0.0,
+            water_bar: true,
+            fuka_turns: true,
             app_language: AppLanguage::default(),
-            accent: 0xff0033,
+            accent: 0x3ea6ff,
             start_page: "home".into(),
             minimize_to_tray: false,
             grid_columns: 0,
@@ -305,7 +346,7 @@ impl Default for Settings {
             only_youtube_playlists_in_save: false,
             delete_installer_after_update: true,
             download_dir: dirs::download_dir()
-                .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
+                .map(|d| d.join("Iruka").to_string_lossy().into_owned())
                 .unwrap_or_default(),
             download_dir_chosen: false,
             download_format: "1080".into(),
@@ -323,7 +364,7 @@ impl Default for Settings {
             caption_bg_opacity: 75,
             caption_edge: "outline-shadow".into(),
             caption_align: "center".into(),
-            controls_hide_ms: 2500,
+            controls_hide_ms: 1500,
             show_storyboard: true,
             sb_user_id: String::new(),
             show_heatmap: true,
@@ -334,6 +375,7 @@ impl Default for Settings {
             independent_tab_playback: false,
             miniplayer_on_leave: true,
             ambient_mode: true,
+            ambient_strength: 75.,
             shorts_in_player: false,
             shorts_autoadvance: false,
             shorts_preload: 1,
@@ -348,6 +390,8 @@ impl Default for Settings {
             video_wheel_volume: false,
             original_audio: true,
             hover_preview: true,
+            buffer: "long".into(),
+            thumbs: "sharp".into(),
         }
     }
 }
@@ -460,6 +504,13 @@ pub(crate) fn history_recording_revision() -> Option<u64> {
     settings.history_enabled.then(|| HISTORY_RECORDING_REVISION.load(Ordering::Relaxed))
 }
 
+/// Changes the settings of the running app without saving them: a slider being dragged.
+/// The next [`update_settings`] writes them down.
+pub fn preview_settings(f: impl FnOnce(&mut Settings)) {
+    let mut current = settings_lock().write();
+    f(Arc::make_mut(&mut current));
+}
+
 pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     // one writer at a time, so two quick changes from different threads
     // can't both start from the same old copy and drop one of them
@@ -543,6 +594,31 @@ pub fn data_dir() -> PathBuf {
     .clone()
 }
 
+/// Starts out with the profile of Stream Tube, the app Iruka grew from, if there is
+/// one. It is a copy: Stream Tube may still be in use, even running right now.
+#[cfg_attr(test, allow(dead_code))]
+fn copy_stream_tube(from: &std::path::Path, to: &std::path::Path) {
+    let db = from.join("streamtube.db");
+    if !db.is_file() {
+        return;
+    }
+    let part = to.join("import.part");
+    let _ = std::fs::remove_file(&part);
+    // SQLite writes the copy itself, so changes still in the -wal come along
+    let copied = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .and_then(|c| c.execute("VACUUM INTO ?1", [part.to_string_lossy()]));
+    match copied {
+        Ok(_) => {
+            let _ = std::fs::copy(from.join("settings.json"), to.join("settings.json"));
+            let _ = std::fs::rename(&part, to.join("streamtube.db"));
+        }
+        Err(e) => {
+            eprintln!("iruka: couldn't copy Stream Tube's data: {e}");
+            let _ = std::fs::remove_file(&part);
+        }
+    }
+}
+
 #[cfg(not(test))]
 fn system_data_dir() -> PathBuf {
     // portable mode (#371): with a portable.txt next to the executable, everything
@@ -553,14 +629,13 @@ fn system_data_dir() -> PathBuf {
         return d;
     }
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    let d = base.join("StreamTube");
-    // carry over data from the app's previous name
-    let old = base.join("Ferrotube");
-    if !d.exists() && old.exists() {
-        let _ = std::fs::rename(&old, &d);
-    }
+    let d = base.join("Iruka");
+    let first = !d.join("streamtube.db").exists();
     let _ = std::fs::create_dir_all(&d);
     make_private(&d);
+    if first {
+        copy_stream_tube(&base.join("StreamTube"), &d);
+    }
     // A -wal/-shm left without its database belongs to some other copy of it;
     // SQLite would replay it onto whatever database is put there next and
     // damage it, so drop it before anything opens the database.
@@ -736,6 +811,31 @@ pub(crate) fn db() -> &'static Mutex<Connection> {
 pub fn init() {
     let _ = db();
     let _ = settings_snapshot();
+    // once: a profile that came from Stream Tube puts on Iruka's looks
+    if kv_get("iruka").is_none() {
+        kv_set("iruka", env!("CARGO_PKG_VERSION"));
+        update_settings(|s| {
+            let new = Settings::default();
+            if s.accent == 0xff0033 {
+                s.accent = new.accent;
+            }
+            if s.theme == "dark" {
+                s.theme = new.theme;
+            }
+            if !s.download_dir_chosen && s.download_dir.ends_with("Stream Tube") {
+                s.download_dir = new.download_dir;
+            }
+        });
+    }
+    // once: the bar over the film is a slim one now and leaves sooner
+    if kv_get("slim_bar").is_none() {
+        kv_set("slim_bar", "1");
+        update_settings(|s| {
+            if s.controls_hide_ms == 2500 {
+                s.controls_hide_ms = Settings::default().controls_hide_ms;
+            }
+        });
+    }
 }
 
 fn load_setting_json<T: for<'de> Deserialize<'de>>(key: &str) -> Option<T> {

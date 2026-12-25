@@ -1,3 +1,4 @@
+use crate::ui::look;
 use crate::downloads::{Downloads, JobStatus};
 use crate::i18n::{t, tf};
 use crate::store;
@@ -44,7 +45,7 @@ impl Render for DownloadsPage {
                     .gap_4()
                     .p_3()
                     .rounded_xl()
-                    .bg(p.surface)
+                    .bg(look::slab(&p))
                     .child(
                         div()
                             .id(SharedString::from(format!("dlt-{id}")))

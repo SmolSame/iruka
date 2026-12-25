@@ -848,6 +848,10 @@ fn is_browse_id(id: &str) -> bool {
 /// Fast local parse of common URL shapes before falling back to resolve_url.
 pub fn parse_youtube_url(input: &str) -> Option<ResolvedUrl> {
     let s = input.trim();
+    // the host may be written in any case, the IDs may not
+    let host_end = s.find("://").map_or(0, |i| i + 3);
+    let host_end = s[host_end..].find(['/', '?', '#']).map_or(s.len(), |i| host_end + i);
+    let s = &format!("{}{}", s[..host_end].to_ascii_lowercase(), &s[host_end..]);
     if !s.contains("youtu") {
         return None;
     }

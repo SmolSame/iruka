@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Iruka
+GenericName=YouTube client
+Comment=A calm place to watch YouTube
+Exec=iruka %u
+Icon=iruka
+Terminal=false
+Categories=AudioVideo;Video;Player;Network;
+Keywords=youtube;video;player;iruka;
+MimeType=x-scheme-handler/iruka;
+StartupWMClass=iruka

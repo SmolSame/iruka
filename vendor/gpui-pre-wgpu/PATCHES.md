@@ -21,3 +21,22 @@ right-to-left lines (Arabic, Hebrew, ...) need visual left-to-right glyph orderi
   `ja-JP` fell through to Noto Sans CJK SC and kanji were drawn with Simplified
   Chinese glyph shapes. The locale is reduced to `ja` / `ko` before the font
   system is built. Fixed upstream in pop-os/cosmic-text#522 (not yet released).
+
+## Liquid glass
+
+- `WgpuRenderer`: quads with `BorderStyle::Glass` are drawn one at a time. The pass is broken,
+  the pixels below the quad are copied (the surface gets `COPY_SRC` when it can), shrunk to a
+  quarter when the blur is wider than 3 px, and drawn back by `fs_glass`: bent at the edge,
+  tinted, with a rim light, and evened out so that text on it can be read. The textures are
+  made with the first piece of glass; a scene without any costs nothing.
+- `shaders.wgsl`: `vs_glass`, `fs_glass`, `fs_glass_shrink`, and shadows with a hollow middle.
+- Test: `glass_shows_what_lies_below`.
+- `shaders.wgsl`: background tag 6 (`film_light`), colours from `GlobalParams::film_light`.
+- `shaders.wgsl`: background tag 5 (`water`), one pass of arithmetic over the quad.
+
+## Memory
+
+- `WgpuRenderer::path_strip`: the two textures curves are drawn into are only as high as the
+  strip of the window that holds the curves of the frame, not the whole window (41 MB at
+  1920x1080 with 4x MSAA), and they go when no curve was drawn for 120 frames.
+  `GlobalParams::path_top` and `path_size` say where the strip is.

@@ -80,7 +80,12 @@ fn apply_contrast_and_gamma_correction3(sample: vec3<f32>, color: vec3<f32>, enh
 struct GlobalParams {
     viewport_size: vec2<f32>,
     premultiplied_alpha: u32,
-    pad: u32,
+    // the strip of the window the paths are drawn into first: where it starts, its size
+    path_top: f32,
+    path_size: vec2<f32>,
+    pad: vec2<u32>,
+    // 12 by 8 cells of the film, squared colours
+    film_light: array<vec4<f32>, 96>,
 }
 
 struct GammaParams {
@@ -407,6 +412,9 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
 
     if (tag == 0u || tag == 2u || tag == 3u) {
         result.solid = hsla_to_rgba(solid);
+    } else if (tag == 5u || tag == 6u) {
+        result.color0 = hsla_to_rgba(colors[0].color);
+        result.color1 = hsla_to_rgba(colors[1].color);
     } else if (tag == 1u) {
         // The hsla_to_rgba is returns a linear sRGB color
         result.color0 = hsla_to_rgba(colors[0].color);
@@ -426,6 +434,86 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
     }
 
     return result;
+}
+
+fn pool(at: vec2<f32>, center: vec2<f32>, radius: f32) -> f32 {
+    let away = (at - center) / radius;
+    return exp(-dot(away, away));
+}
+
+// Light from above, pools of two colours, and three swells with a crisp crest: something for
+// the glass over it to bend.
+fn water(at: vec2<f32>, size: vec2<f32>, strength: f32, phase: f32, color0: vec4<f32>, color1: vec4<f32>) -> vec4<f32> {
+    let p = at / size.y;
+    let wide = size.x / size.y;
+    var first = 0.55 * (1.0 - smoothstep(0.0, 0.8, p.y)) + 0.5 * pool(p, vec2<f32>(0.08 * wide, 0.85), 0.5);
+    let second = 0.75 * pool(p, vec2<f32>(0.88 * wide, 0.16), 0.5) + 0.6 * pool(p, vec2<f32>(0.52 * wide, 1.06), 0.45);
+    for (var i = 0; i < 3; i++) {
+        let n = f32(i);
+        let crest = 0.42 + 0.2 * n + (0.034 - 0.006 * n) * sin(p.x * (3.4 + 1.1 * n) + n * 2.1 + phase * (0.6 + 0.5 * n));
+        let below = (p.y - crest) * size.y;
+        // a step that fades away downwards, and light on the crest
+        first += smoothstep(-0.7, 0.7, below) * exp(-max(below, 0.0) / (0.22 * size.y)) * 0.2;
+        first += exp(-abs(below) / 1.6) * 0.12;
+    }
+    let all = first + second;
+    // a grain finer than one step of the screen's colours, against banding
+    let grain = (fract(52.9829189 * fract(dot(at, vec2<f32>(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    return vec4<f32>((color0.rgb * first + color1.rgb * second) / max(all, 0.001), saturate(strength * all + grain * strength));
+}
+
+// The film's cells as one smooth surface (cubic B-spline), `at` from 0 to 1.
+fn film_colour(at: vec2<f32>) -> vec3<f32> {
+    let p = at * vec2<f32>(12.0, 8.0) - 0.5;
+    let cell = floor(p);
+    let f = p - cell;
+    let g = 1.0 - f;
+    var wx = array<f32, 4>(g.x * g.x * g.x, 4.0 - 3.0 * f.x * f.x * (2.0 - f.x), 4.0 - 3.0 * g.x * g.x * (2.0 - g.x), f.x * f.x * f.x);
+    var wy = array<f32, 4>(g.y * g.y * g.y, 4.0 - 3.0 * f.y * f.y * (2.0 - f.y), 4.0 - 3.0 * g.y * g.y * (2.0 - g.y), f.y * f.y * f.y);
+    var sum = vec3<f32>(0.0);
+    for (var j = 0; j < 4; j++) {
+        let y = clamp(i32(cell.y) + j - 1, 0, 7);
+        for (var i = 0; i < 4; i++) {
+            let x = clamp(i32(cell.x) + i - 1, 0, 11);
+            sum += globals.film_light[y * 12 + x].rgb * (wx[i] * wy[j]);
+        }
+    }
+    return sum / 36.0;
+}
+
+// The light a film sheds around itself. Each place gets it from the part of the film next to
+// it, further away from deeper and deeper inside, so the colours run into each other.
+fn film_light(at: vec2<f32>, size: vec2<f32>, beside: vec2<f32>, strength: f32) -> vec4<f32> {
+    let margin = beside * size;
+    let film = size - 2.0 * margin;
+    let p = at - margin;
+    let edge = clamp(p, vec2<f32>(0.0), film);
+    let away = p - edge;
+    let far = length(away) / film.y;
+    // the film itself covers this; its round corners don't
+    let inside = min(min(p.x, film.x - p.x), min(p.y, film.y - p.y));
+    if (inside > 40.0) {
+        return vec4<f32>(0.0);
+    }
+    let near = film_colour(edge / film);
+    let deep = film_colour(clamp((edge - away * 0.8) / film, vec2<f32>(0.0), vec2<f32>(1.0)));
+    var colour = sqrt(mix(near, deep, 0.75 * smoothstep(0.0, 0.45, far)));
+    colour = max(mix(vec3<f32>(dot(colour, GRAYSCALE_FACTORS)), colour, 1.3), vec3<f32>(0.0));
+    // bright at the edge, a long tail, and nothing left where the quad ends
+    let rim = min(at, size - at) / max(margin, vec2<f32>(1.0));
+    let fall = (0.62 * exp(-far * 3.2) + 0.38 * exp(-far * 9.0)) * smoothstep(0.0, 0.75, min(rim.x, rim.y));
+    let most = max(max(colour.r, colour.g), max(colour.b, 0.001));
+    let least = min(colour.r, min(colour.g, colour.b));
+    let grain = (fract(52.9829189 * fract(dot(at, vec2<f32>(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    if (strength > 0.0) {
+        // light: as much of it as the film is bright
+        return vec4<f32>(min(colour / most, vec3<f32>(1.0)), saturate(most * fall * strength + grain));
+    }
+    // on a pale page light can't be seen, its hue can; a dark or grey scene leaves it clean
+    let hue = colour / most;
+    let deepness = (most - least) / most;
+    let much = fall * -strength * sqrt(most) * (0.25 + 0.75 * smoothstep(0.0, 0.5, deepness));
+    return vec4<f32>(min(mix(hue, colour, 0.25), vec3<f32>(1.0)), saturate(much + grain));
 }
 
 fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
@@ -509,9 +597,157 @@ fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
             background_color = solid_color;
             background_color.a *= saturate(should_be_colored);
         }
+        case 5u: {
+            background_color = water(position - bounds.origin, bounds.size,
+                background.colors[0].percentage, background.gradient_angle_or_pattern_height, color0, color1);
+        }
+        case 6u: {
+            background_color = film_light(position - bounds.origin, bounds.size,
+                vec2<f32>(background.colors[0].percentage, background.colors[1].percentage),
+                background.gradient_angle_or_pattern_height);
+            background_color.a *= color0.a;
+        }
     }
 
     return background_color;
+}
+
+// --- glass --- //
+
+// A quad whose `border_style` is 2. What lies below it was copied to `t_sprite` (whole, or
+// at a quarter of its size when it is to be blurred), at the same place as in the target.
+//   background.solid           tint
+//   background.colors[0].color bend, band and blur in pixels, rainbow
+//   background.colors[0].percentage  opacity of the whole piece
+//   border_color               light on the edge
+
+struct GlassVarying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) quad_id: u32,
+    @location(1) clip_distances: vec4<f32>,
+    @location(2) @interpolate(flat) tint: vec4<f32>,
+    @location(3) @interpolate(flat) rim: vec4<f32>,
+}
+
+@vertex
+fn vs_glass(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> GlassVarying {
+    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    let quad = load_quad(instance_id);
+    var out = GlassVarying();
+    out.position = to_device_position(unit_vertex, quad.bounds);
+    out.quad_id = instance_id;
+    out.clip_distances = distance_from_clip_rect(unit_vertex, quad.bounds, quad.content_mask);
+    out.tint = hsla_to_rgba(quad.background.solid);
+    out.rim = hsla_to_rgba(quad.border_color);
+    return out;
+}
+
+// The copy at a quarter of its size: each pixel is the mean of the 16 it stands for.
+@fragment
+fn fs_glass_shrink(input: GlassVarying) -> @location(0) vec4<f32> {
+    let quad = load_quad(input.quad_id);
+    let low = quad.bounds.origin + 0.5;
+    let high = quad.bounds.origin + quad.bounds.size - 0.5;
+    let at = input.position.xy * 4.0;
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let corner = vec2<f32>(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0);
+        sum += textureSampleLevel(t_sprite, s_sprite, clamp(at + corner, low, high) / globals.viewport_size, 0.0);
+    }
+    return sum * 0.25;
+}
+
+fn glass_below(at: vec2<f32>, bounds: Bounds, blur: f32) -> vec3<f32> {
+    // a blurred copy has pixels four wide: stay clear of those half outside
+    let edge = select(0.5, 2.0, blur > GLASS_SHARP);
+    let low = bounds.origin + edge;
+    let high = max(low, bounds.origin + bounds.size - edge);
+    var sum = textureSampleLevel(t_sprite, s_sprite, clamp(at, low, high) / globals.viewport_size, 0.0);
+    if (blur > 0.25) {
+        // points spread evenly over a disc, nearer ones counting for more
+        var weight = 1.0;
+        for (var i = 1; i < 16; i++) {
+            let away = sqrt(f32(i) / 15.0);
+            let turn = f32(i) * 2.399963;
+            let w = 1.0 - 0.75 * away * away;
+            let point = at + vec2<f32>(cos(turn), sin(turn)) * away * blur;
+            sum += w * textureSampleLevel(t_sprite, s_sprite, clamp(point, low, high) / globals.viewport_size, 0.0);
+            weight += w;
+        }
+        sum /= weight;
+    }
+    // a see-through window: the colour itself, without its alpha
+    let alpha = select(1.0, sum.a, globals.premultiplied_alpha != 0u);
+    return sum.rgb / max(alpha, 0.004);
+}
+
+const GLASS_SHARP: f32 = 3.0;
+
+@fragment
+fn fs_glass(input: GlassVarying) -> @location(0) vec4<f32> {
+    if (any(input.clip_distances < vec4<f32>(0.0))) {
+        return vec4<f32>(0.0);
+    }
+    let quad = load_quad(input.quad_id);
+    let half_size = quad.bounds.size / 2.0;
+    let from_center = input.position.xy - quad.bounds.origin - half_size;
+    let radius = pick_corner_radius(from_center, quad.corner_radii);
+    let to_corner = abs(from_center) - half_size + radius;
+    let inside = -quad_sdf_impl(to_corner, radius);
+    let coverage = saturate(0.5 + inside) * quad.background.colors[0].percentage;
+    if (coverage <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+
+    // which way the nearest edge faces
+    let side = vec2<f32>(select(-1.0, 1.0, from_center.x >= 0.0), select(-1.0, 1.0, from_center.y >= 0.0));
+    var facing = vec2<f32>(0.0);
+    if (to_corner.x > 0.0 && to_corner.y > 0.0) {
+        facing = normalize(to_corner) * side;
+    } else if (to_corner.x > to_corner.y) {
+        facing.x = side.x;
+    } else {
+        facing.y = side.y;
+    }
+
+    // The edge is a quarter of a circle in section: steep outside, flat where it meets the
+    // rest. Light going through leans inwards by as much as the glass is steep.
+    let optics = quad.background.colors[0].color;
+    let band = max(optics.s, 1.0);
+    let rest = 1.0 - saturate(inside / band);
+    let steep = 1.0 - sqrt(max(0.0, 1.0 - rest * rest));
+    let blur = optics.l;
+    var color: vec3<f32>;
+    // and the whole piece enlarges a little, as a lens does
+    let lean = facing * steep * optics.h + clamp(from_center * 0.07, vec2<f32>(-14.0), vec2<f32>(14.0)) * min(1.0, optics.h / 24.0);
+    if (optics.a > 0.0 && steep * optics.h > 0.5) {
+        let split = 0.22 * optics.a;
+        color.r = glass_below(input.position.xy - lean * (1.0 - split), quad.bounds, blur).r;
+        color.g = glass_below(input.position.xy - lean, quad.bounds, blur).g;
+        color.b = glass_below(input.position.xy - lean * (1.0 + split), quad.bounds, blur).b;
+    } else {
+        color = glass_below(input.position.xy - lean, quad.bounds, blur);
+    }
+    // glass deepens colours a little, which keeps a tinted piece from looking grey
+    color = saturate(mix(vec3<f32>(color_brightness(color)), color, 1.25));
+    // Words stay readable over any picture: pale glass lifts what is dark below it, dark
+    // glass holds back what is bright, both keeping the colour.
+    let brightness = color_brightness(color);
+    let pale = color_brightness(input.tint.rgb) > 0.5;
+    let help = min(1.0, input.tint.a * 6.0);
+    color = select(color * (1.0 - 0.5 * help * brightness), saturate(color + 0.46 * help * (1.0 - brightness)), pale);
+    color = mix(color, input.tint.rgb, input.tint.a);
+
+    // light from the upper left: a thin line where the edge faces it, a fainter one opposite,
+    // and a glow that fades inwards
+    let lit = dot(facing, vec2<f32>(-0.55, -0.835));
+    let line = 1.0 - smoothstep(0.7, 1.9, inside);
+    let glint = pow(abs(lit), 6.0) * select(0.35, 0.6, lit > 0.0) * smoothstep(1.4, 2.6, inside) * (1.0 - smoothstep(2.6, 5.0, inside));
+    let light = line * (0.28 + 0.72 * pow(abs(lit), 1.6) * select(0.7, 1.0, lit > 0.0)) + 0.24 * rest * rest * max(lit, 0.0) + glint;
+    // the side away from the light lies in its own shade, and a fine line closes the shape
+    let shade = 0.2 * rest * rest * max(-lit, 0.0) + select(0.0, 0.2, pale) * (1.0 - smoothstep(0.3, 1.3, inside));
+    color = mix(color * (1.0 - shade * input.rim.a), input.rim.rgb, saturate(light * input.rim.a));
+    return blend_color(vec4<f32>(color, 1.0), coverage);
 }
 
 // --- quads --- //
@@ -1040,6 +1276,10 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
                                         shadow.element_corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else if (shadow.pad != 0u) {
+        // hollow: nothing within the element
+        alpha *= saturate(0.5 + quad_sdf(input.position.xy, shadow.element_bounds,
+                                         shadow.element_corner_radii));
     }
 
     return blend_color(input.color, alpha);
@@ -1069,7 +1309,7 @@ fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasteriza
     let v = load_path_vertex(vertex_id);
 
     var out = PathRasterizationVarying();
-    out.position = to_device_position_impl(v.xy_position);
+    out.position = to_device_position_impl(v.xy_position - vec2<f32>(0.0, globals.path_top));
     out.st_position = v.st_position;
     out.vertex_id = vertex_id;
     out.clip_distances = distance_from_clip_rect_impl(v.xy_position, v.bounds);
@@ -1104,7 +1344,7 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
         background.solid,
         background.colors,
     );
-    let color = gradient_color(background, input.position.xy, bounds,
+    let color = gradient_color(background, input.position.xy + vec2<f32>(0.0, globals.path_top), bounds,
         prepared_gradient.solid, prepared_gradient.color0, prepared_gradient.color1);
     return vec4<f32>(color.rgb * color.a * alpha, color.a * alpha);
 }
@@ -1129,7 +1369,7 @@ fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     let device_position = to_device_position(unit_vertex, sprite.bounds);
     // For screen-space intermediate texture, convert screen position to texture coordinates
     let screen_position = sprite.bounds.origin + unit_vertex * sprite.bounds.size;
-    let texture_coords = screen_position / globals.viewport_size;
+    let texture_coords = (screen_position - vec2<f32>(0.0, globals.path_top)) / globals.path_size;
 
     var out = PathVarying();
     out.position = device_position;

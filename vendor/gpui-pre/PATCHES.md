@@ -27,3 +27,22 @@ position put the end of the text on the first line. When such a line is wider th
 wrap width, `layout_wrapped_line` now wraps it in logical order (UAX #14 break
 opportunities, honouring `max_lines`), shapes every line on its own and joins them with
 wrap boundaries. Test: `right_to_left_lines_wrap_in_logical_order`.
+
+Liquid glass (`src/scene.rs`, `src/color.rs`, `src/window.rs`): `BorderStyle::Glass` marks a
+quad that shows what was painted below it, bent at the edge. `Window::paint_glass` takes a
+`Glass` (tint, rim light, bend, width of the bent edge, blur, rainbow), packed into the quad's
+border colour and `Background::glass`. Only the WGPU renderer knows the style; elsewhere the
+app draws a plain surface. `Window::paint_hollow_shadows` paints shadows without their middle,
+so that glass doesn't show its own shadow.
+A `Glass` can also be used wherever a background is taken (`From<Glass> for Background`);
+`Window::paint_quad` turns it into a glass quad. `Background::film_light` with the module `film_light` is a film's light on the page around it: the
+colours go to the renderer's globals each frame, the quad in a cached page stays as it is.
+`Background::water` is the page's backdrop: two
+colours in pools and three swells, drawn by one quad. `Window::element_place` numbers the
+element being painted by its ids, and `Window::with_element_opacity` is public.
+
+Pictures without their pixels (`src/assets.rs`, `src/window.rs`): once painted, an image's
+pixels are in the atlas, and `RenderImage::husk` gives the same image without the copy in
+memory. If the atlas doesn't have it after all, nothing is drawn, `husks_lost` turns true and
+the window is drawn again, so that whoever holds the image can load it again. Test:
+`a_husk_keeps_everything_but_the_pixels`.

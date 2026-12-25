@@ -4,6 +4,7 @@
 //! browsing for a while grows memory without limit. This cache keeps recently
 //! shown images and frees the rest whenever the user moves to another page, and
 //! while one long page is scrolled, the images that went off screen.
+use crate::store::Settings;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -17,6 +18,29 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 /// decoding them whole took 3.7 MB each (and as much again on the GPU). Wide
 /// channel banners still come out about 1570 px wide.
 const MAX_PIXELS: u64 = 854 * 480;
+
+/// At the end of an address: draw this one large, whatever its shape says.
+pub const LARGE: &str = "#large";
+
+/// How many pixels are kept of an image. A thumbnail on a card gets as many as the
+/// "Thumbnails" setting wants, at the size cards have on this screen; storyboard sheets,
+/// banners, avatars and pictures shown large keep theirs.
+fn pixels_for(url: &str, w: u32, h: u32, s: &Settings, density: f32) -> u64 {
+    let shape = w as f32 / h.max(1) as f32;
+    let card = (1.2..=2.2).contains(&shape) && !url.ends_with(LARGE) && !url.contains("maxresdefault") && !url.contains("/sb/");
+    let wide = match s.thumbs.as_str() {
+        "medium" => 480.,
+        "small" => 336.,
+        _ => return MAX_PIXELS,
+    };
+    if !card {
+        return MAX_PIXELS;
+    }
+    // few columns make large cards
+    let columns = if (1..=3).contains(&s.grid_columns) { 1.5 } else { 1. };
+    let wide = wide * columns * s.ui_scale.max(1.) * density.max(1.);
+    ((wide * wide * 9. / 16.) as u64).min(MAX_PIXELS)
+}
 
 type LoadResult = Result<Arc<RenderImage>, ImageCacheError>;
 
@@ -56,7 +80,7 @@ impl Slot {
         }
     }
 
-    fn new(resource: &Resource, cx: &mut App) -> Self {
+    fn new(resource: &Resource, density: f32, cx: &mut App) -> Self {
         let url = match resource {
             Resource::Uri(u) if u.starts_with("http") => u.to_string(),
             _ => return Slot::Gpui(ImageCacheItem::new(resource, cx)),
@@ -65,7 +89,7 @@ impl Slot {
         let weak = Rc::downgrade(&state);
         let cache_key = key(resource);
         let task = cx.spawn(async move |cx| {
-            let result = fetch_in_background(url).await.map_err(|e| ImageCacheError::Other(Arc::new(e)));
+            let result = fetch_in_background(url, density).await.map_err(|e| ImageCacheError::Other(Arc::new(e)));
             let Some(state) = weak.upgrade() else { return };
             let bytes = result.as_ref().map(size_of).unwrap_or(0);
             let prev = std::mem::replace(&mut *state.borrow_mut(), Own::Done(result));
@@ -77,6 +101,7 @@ impl Slot {
                                 record_bytes(&mut entry.bytes, &mut cache.total, bytes);
                             }
                             cache.schedule_trim(cx);
+                            cache.schedule_husks(cx);
                         });
                     }
                     for v in views {
@@ -89,10 +114,10 @@ impl Slot {
     }
 }
 
-type ImageRequest = (String, oneshot::Sender<anyhow::Result<Arc<RenderImage>>>);
+type ImageRequest = (String, f32, oneshot::Sender<anyhow::Result<Arc<RenderImage>>>);
 
 /// Keep blocking HTTP off GPUI's workers and bound concurrent downloads.
-async fn fetch_in_background(url: String) -> anyhow::Result<Arc<RenderImage>> {
+async fn fetch_in_background(url: String, density: f32) -> anyhow::Result<Arc<RenderImage>> {
     static QUEUE: OnceLock<mpsc::Sender<ImageRequest>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (sender, receiver) = mpsc::channel::<ImageRequest>();
@@ -101,29 +126,30 @@ async fn fetch_in_background(url: String) -> anyhow::Result<Arc<RenderImage>> {
             let receiver = receiver.clone();
             std::thread::spawn(move || loop {
                 let job = receiver.lock().unwrap().recv();
-                let Ok((url, result)) = job else { break };
+                let Ok((url, density, result)) = job else { break };
                 if !result.is_canceled() {
-                    let _ = result.send(fetch_decode(&url));
+                    let _ = result.send(fetch_decode(&url, density));
                 }
             });
         }
         sender
     });
     let (send, receive) = oneshot::channel();
-    queue.send((url, send)).map_err(|_| anyhow::anyhow!("image workers unavailable"))?;
+    queue.send((url, density, send)).map_err(|_| anyhow::anyhow!("image workers unavailable"))?;
     receive.await?
 }
 
 /// Downloads an image and decodes it (BGRA, like gpui), shrinking oversized ones.
-fn fetch_decode(url: &str) -> anyhow::Result<Arc<RenderImage>> {
-    let bytes = crate::api::http::get_bytes(url, &[])?;
+fn fetch_decode(url: &str, density: f32) -> anyhow::Result<Arc<RenderImage>> {
+    let bytes = crate::api::http::get_bytes(url.split('#').next().unwrap_or(url), &[])?;
     if let Some(frames) = animated(&bytes) {
         return Ok(Arc::new(RenderImage::new(frames)));
     }
     let img = image::load_from_memory(&bytes)?;
     let (w, h) = (img.width(), img.height());
-    let mut rgba = if w as u64 * h as u64 > MAX_PIXELS {
-        let k = (MAX_PIXELS as f64 / (w as f64 * h as f64)).sqrt() as f32;
+    let most = pixels_for(url, w, h, &crate::store::settings_snapshot(), density);
+    let mut rgba = if w as u64 * h as u64 > most {
+        let k = (most as f64 / (w as f64 * h as f64)).sqrt() as f32;
         let (nw, nh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
         image::imageops::resize(&img.into_rgba8(), nw, nh, image::imageops::FilterType::Triangle)
     } else {
@@ -194,6 +220,18 @@ fn animated(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
 /// Decoded images above this are freed, least recently shown first.
 const BUDGET_BYTES: usize = 48 * 1024 * 1024;
 
+fn budget() -> usize {
+    match crate::store::settings_snapshot().thumbs.as_str() {
+        "medium" => BUDGET_BYTES * 2 / 3,
+        "small" => BUDGET_BYTES / 3,
+        _ => BUDGET_BYTES,
+    }
+}
+
+/// Once drawn, a picture is on the GPU and its pixels here are of no more use. They go
+/// this long after it arrived.
+const HUSK_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// On the current page, an image last drawn this long before the newest draw has
 /// scrolled off screen (everything on screen is drawn in the same frame).
 const OFF_SCREEN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
@@ -221,6 +259,8 @@ pub struct LruImageCache {
     total: usize,
     /// a trim of the current page is scheduled
     trim_pending: bool,
+    /// the pixels of drawn pictures are about to be let go
+    husks_pending: bool,
 }
 
 #[derive(Clone)]
@@ -228,7 +268,7 @@ pub struct Images(pub Entity<LruImageCache>);
 impl Global for Images {}
 
 pub fn init(cx: &mut App) -> Entity<LruImageCache> {
-    let e = cx.new(|_| LruImageCache { items: HashMap::new(), gen_: 0, tick: 0, total: 0, trim_pending: false });
+    let e = cx.new(|_| LruImageCache { items: HashMap::new(), gen_: 0, tick: 0, total: 0, trim_pending: false, husks_pending: false });
     cx.set_global(Images(e.clone()));
     // STREAMTUBE_IMAGE_STATS=<file>: write what the cache holds every few seconds (diagnostics)
     if let Some(path) = std::env::var_os("STREAMTUBE_IMAGE_STATS") {
@@ -272,7 +312,15 @@ impl ImageCache for LruImageCache {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         self.tick += 1;
         let (g, t, now) = (self.gen_, self.tick, std::time::Instant::now());
-        let e = self.items.entry(key(resource)).or_insert_with(|| Entry { item: Slot::new(resource, cx), used_gen: g, used_tick: t, used_at: now, bytes: 0 });
+        let k = key(resource);
+        // the GPU lost what only it still had: fetch such pictures again
+        if gpui_kit::husks_lost() && self.items.get(&k).is_some_and(|e| matches!(e.item.get(), Some(Ok(i)) if i.is_husk())) {
+            if let Some(e) = self.items.remove(&k) {
+                self.total = self.total.saturating_sub(e.bytes);
+            }
+        }
+        let density = window.scale_factor();
+        let e = self.items.entry(k).or_insert_with(|| Entry { item: Slot::new(resource, density, cx), used_gen: g, used_tick: t, used_at: now, bytes: 0 });
         e.used_gen = g;
         e.used_tick = t;
         e.used_at = now;
@@ -296,11 +344,43 @@ fn record_bytes(entry: &mut usize, total: &mut usize, bytes: usize) {
 }
 
 impl LruImageCache {
+    /// Lets go of the pixels of pictures that have been drawn, a moment after the last
+    /// ones arrived. One not drawn yet keeps them and is looked at the next time.
+    fn schedule_husks(&mut self, cx: &mut App) {
+        if self.husks_pending || gpui_kit::husks_lost() {
+            return;
+        }
+        let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) else { return };
+        self.husks_pending = true;
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(HUSK_AFTER).await;
+            cx.update(|cx| {
+                images.update(cx, |c, _| {
+                    c.husks_pending = false;
+                    if gpui_kit::husks_lost() {
+                        return;
+                    }
+                    for e in c.items.values() {
+                        let Slot::Web { state, .. } = &e.item else { continue };
+                        let husk = match &*state.borrow() {
+                            Own::Done(Ok(image)) => image.husk(),
+                            _ => None,
+                        };
+                        if let Some(husk) = husk {
+                            *state.borrow_mut() = Own::Done(Ok(Arc::new(husk)));
+                        }
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
     fn schedule_trim(&mut self, cx: &mut App) {
         // Scrolling a long page draws new images without navigating, so nothing
         // else would bring the cache back within budget: free what went off screen
         // shortly after (once the scroll has settled into a frame).
-        if self.total > BUDGET_BYTES && !self.trim_pending {
+        if self.total > budget() && !self.trim_pending {
             if let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) {
                 self.trim_pending = true;
                 cx.spawn(async move |cx| {
@@ -315,7 +395,7 @@ impl LruImageCache {
                         let (freed, over) = cx.update(|cx| {
                             images.update(cx, |c, cx| {
                                 let freed = c.trim_off_screen(cx);
-                                (freed, c.total > BUDGET_BYTES)
+                                (freed, c.total > budget())
                             })
                         });
                         cx.update(|cx| {
@@ -354,14 +434,15 @@ impl LruImageCache {
     /// Frees the images `may_free` allows, least recently shown first, until the
     /// cache is a quarter under budget. Nothing happens while it is within budget.
     fn trim_where(&mut self, may_free: impl Fn(&Entry) -> bool, cx: &mut App) -> bool {
-        if self.total <= BUDGET_BYTES {
+        let budget = budget();
+        if self.total <= budget {
             return false;
         }
         let mut old: Vec<(u64, u64, u64)> = self.items.iter().filter(|(_, e)| may_free(e)).map(|(k, e)| (e.used_gen, e.used_tick, *k)).collect();
         old.sort_unstable();
         let mut freed = false;
         for (_, _, k) in old {
-            if self.total <= BUDGET_BYTES * 3 / 4 {
+            if self.total <= budget * 3 / 4 {
                 break;
             }
             if let Some(e) = self.items.remove(&k) {
@@ -396,7 +477,24 @@ pub fn on_navigate(cx: &mut App) {
 
 #[cfg(test)]
 mod accounting_tests {
-    use super::{record_bytes, BUDGET_BYTES};
+    use super::{BUDGET_BYTES, LARGE, MAX_PIXELS, Settings, pixels_for, record_bytes};
+
+    #[test]
+    fn only_cards_shrink_with_the_setting() {
+        let card = "https://i.ytimg.com/vi/x/hqdefault.jpg";
+        let set = |thumbs: &str, columns: u32| Settings { thumbs: thumbs.into(), grid_columns: columns, ..Settings::default() };
+        let small = |url: &str, w, h| pixels_for(url, w, h, &set("small", 0), 1.);
+        assert_eq!(pixels_for(card, 1280, 720, &set("sharp", 0), 1.), MAX_PIXELS);
+        assert_eq!(small(card, 1280, 720), 336 * 189);
+        assert_eq!(small(&format!("{card}{LARGE}"), 1280, 720), MAX_PIXELS);
+        assert_eq!(small("https://i.ytimg.com/vi/x/maxresdefault.jpg", 1280, 720), MAX_PIXELS);
+        assert_eq!(small("https://i.ytimg.com/sb/x/storyboard3_L2/M0.jpg", 1600, 900), MAX_PIXELS);
+        assert_eq!(small(card, 2560, 424), MAX_PIXELS);
+        assert_eq!(small(card, 176, 176), MAX_PIXELS);
+        // large cards and dense screens want more, never more than a sharp one
+        assert!(pixels_for(card, 1280, 720, &set("small", 3), 1.) > 336 * 189);
+        assert_eq!(pixels_for(card, 1280, 720, &set("medium", 3), 2.), MAX_PIXELS);
+    }
 
     #[test]
     fn completed_image_counts_before_redraw_and_only_once() {
