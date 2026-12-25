@@ -560,7 +560,7 @@ fn make_private(dir: &std::path::Path) {
 fn make_private(_dir: &std::path::Path) {}
 
 /// The "Data" folder next to the executable, when a `portable.txt` sits beside it.
-/// (The release zip's `streamtube.portable` only tells the updater how the app
+/// (The release zip's `iruka.portable` only tells the updater how the app
 /// was installed; it doesn't move the profile.)
 #[cfg_attr(test, allow(dead_code))]
 pub fn portable_data_dir() -> Option<PathBuf> {
@@ -573,7 +573,7 @@ pub fn data_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         // a separate profile (portable use, clean test runs)
-        if let Some(d) = std::env::var_os("STREAMTUBE_DATA_DIR").filter(|d| !d.is_empty()) {
+        if let Some(d) = std::env::var_os("IRUKA_DATA_DIR").filter(|d| !d.is_empty()) {
             let d = PathBuf::from(d);
             let _ = std::fs::create_dir_all(&d);
             make_private(&d);
@@ -675,14 +675,14 @@ fn open_checked(path: &std::path::Path) -> Connection {
     // Another copy of the app has the database open: moving the file away under it
     // would split its writes from ours. Repair at the next start instead.
     if crate::links::other_instance_running() {
-        eprintln!("streamtube: the database failed its check; it is repaired when no other copy is running");
+        eprintln!("iruka: the database failed its check; it is repaired when no other copy is running");
         return conn;
     }
-    eprintln!("streamtube: the database failed its check, rebuilding it");
+    eprintln!("iruka: the database failed its check, rebuilding it");
     let fresh = path.with_extension("db.rebuild");
     let _ = std::fs::remove_file(&fresh);
     if let Err(e) = rebuild_into(&conn, &fresh) {
-        eprintln!("streamtube: couldn't rebuild the database: {e}");
+        eprintln!("iruka: couldn't rebuild the database: {e}");
         let _ = std::fs::remove_file(&fresh);
         return conn;
     }
@@ -691,7 +691,7 @@ fn open_checked(path: &std::path::Path) -> Connection {
     let damaged = path.with_extension(format!("db.damaged-{stamp}"));
     let side = |base: &std::path::Path, ext: &str| PathBuf::from(format!("{}{ext}", base.display()));
     let reopen = |why: &str| {
-        eprintln!("streamtube: {why}; keeping the database as it is");
+        eprintln!("iruka: {why}; keeping the database as it is");
         Connection::open(path).expect("open db")
     };
     if std::fs::rename(path, &damaged).is_err() {
@@ -1018,7 +1018,7 @@ pub fn history_add(v: &VideoItem) {
         Ok(())
     })();
     if let Err(error) = result {
-        eprintln!("streamtube: could not save watch history: {error}");
+        eprintln!("iruka: could not save watch history: {error}");
     }
 }
 
@@ -1043,7 +1043,7 @@ pub fn history_import(v: &VideoItem, watched_at: Option<i64>, progress: f64, dur
         Ok(())
     })();
     if let Err(error) = &result {
-        eprintln!("streamtube: could not import a history entry: {error}");
+        eprintln!("iruka: could not import a history entry: {error}");
     }
     result.is_ok()
 }
@@ -1061,7 +1061,7 @@ pub fn history_fill_details(v: &VideoItem) {
         "UPDATE history SET json=?2 WHERE video_id=?1 AND json_extract(json, '$.title') = ''",
         params![v.id, j],
     ) {
-        eprintln!("streamtube: could not update watch history: {error}");
+        eprintln!("iruka: could not update watch history: {error}");
     }
 }
 
@@ -1102,7 +1102,7 @@ pub fn history_progress(video_id: &str, progress: f64, duration: f64) {
     }
     let result = write_local_progress(&mut db().lock(), video_id, progress, duration, chrono::Utc::now().timestamp_millis());
     if let Err(error) = result {
-        eprintln!("streamtube: could not save playback position: {error}");
+        eprintln!("iruka: could not save playback position: {error}");
     }
 }
 
@@ -1336,7 +1336,7 @@ fn merge_remote_history(
 
 pub fn history_remove(video_id: &str) {
     if let Err(error) = try_history_remove(video_id) {
-        eprintln!("streamtube: could not remove watch history: {error}");
+        eprintln!("iruka: could not remove watch history: {error}");
     }
 }
 
@@ -1368,7 +1368,7 @@ pub fn history_clear() {
         Ok(())
     })();
     if let Err(error) = result {
-        eprintln!("streamtube: could not clear watch history: {error}");
+        eprintln!("iruka: could not clear watch history: {error}");
     }
 }
 

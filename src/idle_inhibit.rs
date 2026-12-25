@@ -192,7 +192,7 @@ fn apply(s: &mut IdleState) {
     }
     match display::AssertionGuard::new() {
         Ok(g) => s.guard = Some(g),
-        Err(e) => eprintln!("streamtube: display idle inhibit unavailable: {e}"),
+        Err(e) => eprintln!("iruka: display idle inhibit unavailable: {e}"),
     }
 }
 
@@ -296,7 +296,7 @@ fn apply(s: &mut IdleState) {
                     Ok(connection) => s.x11_guard = Some(connection),
                     Err(e) => {
                         s.failed = true;
-                        eprintln!("streamtube: X11 idle inhibit unavailable: {e}");
+                        eprintln!("iruka: X11 idle inhibit unavailable: {e}");
                     }
                 }
             }
@@ -326,7 +326,7 @@ fn apply(s: &mut IdleState) {
             Ok(w) => s.wayland = Some(w),
             Err(e) => {
                 s.failed = true;
-                eprintln!("streamtube: idle inhibit unavailable: {e}");
+                eprintln!("iruka: idle inhibit unavailable: {e}");
                 return;
             }
         }
@@ -337,7 +337,7 @@ fn apply(s: &mut IdleState) {
         Err(e) => {
             s.guard = None;
             s.failed = true;
-            eprintln!("streamtube: idle inhibit unavailable: {e}");
+            eprintln!("iruka: idle inhibit unavailable: {e}");
         }
     }
 }

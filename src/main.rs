@@ -106,7 +106,7 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
     // 200 ms for async quit handlers, so wait here with a bounded exit delay.
     if let Some(pending) = api::web::pending_reports() {
         if pending.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
-            eprintln!("streamtube: YouTube watch reports did not finish before exit");
+            eprintln!("iruka: YouTube watch reports did not finish before exit");
         }
     }
 }

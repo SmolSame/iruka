@@ -673,7 +673,7 @@ impl Player {
         if crate::store::mpv_http_proxy(&proxy) {
             opts_owned.push(("http-proxy".into(), proxy));
         }
-        if let Ok(f) = std::env::var("STREAMTUBE_MPV_LOG") {
+        if let Ok(f) = std::env::var("IRUKA_MPV_LOG") {
             opts_owned.push(("log-file".into(), f));
         }
         let refs: Vec<(&str, &str)> = opts_owned.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
@@ -1357,7 +1357,7 @@ impl Player {
         self.rotation = rotation_for_video(self.video.as_ref().map(|current| current.id.as_str()), &video.id, self.rotation);
         self.remember_played(&video);
         self.autoplay_next = None;
-        self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
+        self.playback_timing = std::env::var_os("IRUKA_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
         self.keyboard_feedback = None;
         self.preloaded_until = 0.0;
         self.set_playback_ready(false, cx);
@@ -2141,7 +2141,7 @@ impl Player {
     }
 
     fn seek(&mut self, t: f64, mode: &str) {
-        self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("seek", Instant::now()));
+        self.playback_timing = std::env::var_os("IRUKA_PLAYBACK_TIMING").map(|_| ("seek", Instant::now()));
         self.frame_progress = None;
         self.preloaded_until = 0.0;
         let t = clamp_seek(t, self.duration);

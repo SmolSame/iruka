@@ -2,7 +2,7 @@
 //!
 //! Some Wayland compositors (ChromeOS's Linux container among them) accept the
 //! window but never show it. X11, through XWayland, works there. The choice is:
-//! `STREAMTUBE_BACKEND=x11|wayland` if set, else the "Display server" setting,
+//! `IRUKA_BACKEND=x11|wayland` if set, else the "Display server" setting,
 //! else X11 inside ChromeOS and Wayland elsewhere. If a Wayland window still
 //! hasn't drawn anything after a while, the app restarts itself on X11 and keeps
 //! that setting.
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Set once the main window has drawn its first frame.
 static DRAWN: AtomicBool = AtomicBool::new(false);
 /// Set in the environment of a copy started by the fallback.
-const RELAUNCHED: &str = "STREAMTUBE_RELAUNCHED";
+const RELAUNCHED: &str = "IRUKA_RELAUNCHED";
 /// How long a Wayland window may take to show up before falling back.
 #[cfg(target_os = "linux")]
 const GRACE: std::time::Duration = std::time::Duration::from_secs(12);
@@ -35,7 +35,7 @@ pub fn choose() {
         // only one of them is available: nothing to choose
         return;
     }
-    let forced = std::env::var("STREAMTUBE_BACKEND").unwrap_or_default().to_lowercase();
+    let forced = std::env::var("IRUKA_BACKEND").unwrap_or_default().to_lowercase();
     let setting = crate::store::settings_snapshot().display_server.clone();
     let use_x11 = match forced.as_str() {
         "x11" => true,
@@ -82,14 +82,14 @@ fn in_chromeos() -> bool {
 /// A laptop with a second, NVIDIA GPU that no screen is connected to: keeps its drivers
 /// out of this process. Listing the GPUs alone loads them (tens of megabytes) and wakes
 /// the card up, and the window is drawn by the other GPU anyway. Anything the user has
-/// set for these loaders wins. STREAMTUBE_ALL_GPUS=1 turns this off.
+/// set for these loaders wins. IRUKA_ALL_GPUS=1 turns this off.
 ///
 /// # Safety
 /// Changes the environment: call before other threads start.
 #[cfg(target_os = "linux")]
 pub unsafe fn leave_idle_nvidia_alone() {
     const TAKEN: [&str; 7] = [
-        "STREAMTUBE_ALL_GPUS",
+        "IRUKA_ALL_GPUS",
         "VK_DRIVER_FILES",
         "VK_ICD_FILENAMES",
         "VK_LOADER_DRIVERS_SELECT",

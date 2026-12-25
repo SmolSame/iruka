@@ -7,6 +7,6 @@ Exec=iruka %u
 Icon=iruka
 Terminal=false
 Categories=AudioVideo;Video;Player;Network;
-Keywords=youtube;video;player;iruka;
+Keywords=youtube;video;player;
 MimeType=x-scheme-handler/iruka;
 StartupWMClass=iruka

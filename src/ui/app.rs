@@ -932,7 +932,7 @@ mod tab_playback_smoke {
     #[::core::prelude::v1::test]
     #[ignore = "starts native windows and plays public YouTube videos"]
     fn tabs_keep_playing_and_pip_stays_with_its_tab() {
-        assert!(std::env::var_os("STREAMTUBE_DATA_DIR").is_some(), "use a dedicated test profile");
+        assert!(std::env::var_os("IRUKA_DATA_DIR").is_some(), "use a dedicated test profile");
         crate::store::init();
         crate::store::update_settings(|s| {
             s.independent_tab_playback = true;
@@ -1010,7 +1010,7 @@ mod watch_page_live {
 
     /// Opens the app off screen with a test profile, runs `body`, and returns its result.
     pub(super) fn run_app(size: Size<Pixels>, setup: impl FnOnce(&mut store::Settings), body: impl AsyncFnOnce(AnyWindowHandle, Entity<AppView>, &mut AsyncApp) -> anyhow::Result<()> + 'static) {
-        assert!(std::env::var_os("STREAMTUBE_DATA_DIR").is_some(), "use a dedicated test profile");
+        assert!(std::env::var_os("IRUKA_DATA_DIR").is_some(), "use a dedicated test profile");
         crate::store::init();
         crate::store::update_settings(|s| {
             s.volume = 0.;
@@ -1272,7 +1272,7 @@ mod watch_page_live {
     #[::core::prelude::v1::test]
     #[ignore = "starts a native window and opens a public YouTube live stream"]
     fn live_chat_fits_beside_the_player_and_scrolls() {
-        let id = std::env::var("STREAMTUBE_TEST_LIVE").unwrap_or_else(|_| "jfKfPfyJRdk".into());
+        let id = std::env::var("IRUKA_TEST_LIVE").unwrap_or_else(|_| "jfKfPfyJRdk".into());
         run_app(size(px(1400.), px(900.)), |s| s.theater_mode = false, async move |window, app, cx| {
             window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.go(Route::Watch { id: id.clone(), playlist: None, start: None }, w, cx)))?;
             for _ in 0..200 {

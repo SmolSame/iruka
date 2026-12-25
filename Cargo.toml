@@ -2,7 +2,8 @@
 name = "iruka"
 version = "0.1.0"
 edition = "2024"
-description = "A YouTube player with a dolphin in the seek bar, based on Stream Tube"
+description = "A light YouTube client with a water seek bar, based on Stream Tube"
+repository = "https://github.com/SmolSame/iruka"
 license = "MIT"
 
 [dependencies]

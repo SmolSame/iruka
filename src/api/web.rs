@@ -117,7 +117,7 @@ static EXPIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// Marks the stored browser session as refused by YouTube until it is connected again.
 pub fn mark_expired() {
     if has_stored_session() && !EXPIRED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        eprintln!("streamtube: YouTube refused the browser session; it needs to be connected again");
+        eprintln!("iruka: YouTube refused the browser session; it needs to be connected again");
     }
 }
 

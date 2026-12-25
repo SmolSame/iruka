@@ -178,9 +178,9 @@ pub fn render_node() -> Option<std::path::PathBuf> {
     p.exists().then_some(p)
 }
 
-/// STREAMTUBE_GPU_VIDEO=0 goes back to the usual path.
+/// IRUKA_GPU_VIDEO=0 goes back to the usual path.
 fn wanted() -> bool {
-    std::env::var("STREAMTUBE_GPU_VIDEO").map_or(true, |v| v != "0")
+    std::env::var("IRUKA_GPU_VIDEO").map_or(true, |v| v != "0")
 }
 
 impl Gl {

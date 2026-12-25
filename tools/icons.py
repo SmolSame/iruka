@@ -1,5 +1,5 @@
 """Makes the packaged icons from assets/icon/: assets/logo.png (the README, notifications),
-assets/icon/<size>.png (Linux menus) and assets/streamtube.ico (Windows).
+assets/icon/<size>.png (Linux menus) and assets/iruka.ico (Windows).
 
     python tools/icons.py        (needs Pillow and rsvg-convert)
 
@@ -24,4 +24,4 @@ images = [draw(s) for s in SIZES]
 images[-1].save(ASSETS / "logo.png", optimize=True)
 for size in (32, 48, 64, 128):
     images[SIZES.index(size)].save(ASSETS / "icon" / f"{size}.png", optimize=True)
-images[-1].save(ASSETS / "streamtube.ico", sizes=[(s, s) for s in SIZES], append_images=images[:-1])
+images[-1].save(ASSETS / "iruka.ico", sizes=[(s, s) for s in SIZES], append_images=images[:-1])

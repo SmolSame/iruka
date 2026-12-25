@@ -8,17 +8,10 @@ use anyhow::{Context as _, Result, anyhow};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const REPO: &str = "Avaneesh-Inamdar/Stream-Tube-Desktop";
-/// Where release files may come from. The project is moving to the StreamTubeProject
-/// organization; once it has, GitHub serves the files from there, so versions from
-/// before the move have to accept both places to keep updating.
-const RELEASE_REPOS: [&str; 2] = [REPO, "StreamTubeProject/Stream-Tube-Desktop"];
+const REPO: &str = "SmolSame/iruka";
 /// The app Iruka grew from.
 pub const UPSTREAM: &str = "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop";
-/// Iruka has no releases of its own yet, and Stream Tube's would replace it with
-/// another app, so nothing is checked until REPO names Iruka's.
-pub const AVAILABLE: bool = false;
-pub const RELEASES_PAGE: &str = "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases";
+pub const RELEASES_PAGE: &str = "https://github.com/SmolSame/iruka/releases";
 
 #[derive(Clone, Debug)]
 pub struct Release {
@@ -107,7 +100,7 @@ fn pick_asset(assets: &[Value]) -> Option<Asset> {
         let url = a.get("browser_download_url")?.as_str()?;
         // only files of this project's releases, saved under a plain file name
         let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with('.');
-        let ours = RELEASE_REPOS.iter().any(|repo| url.starts_with(&format!("https://github.com/{repo}/releases/download/")));
+        let ours = url.starts_with(&format!("https://github.com/{REPO}/releases/download/"));
         if !plain || !ours {
             return None;
         }
@@ -205,9 +198,6 @@ pub fn check_now(manual: bool, cx: &mut App) {
 /// Startup check, a few seconds after launch. Also cleans up any previously
 /// downloaded installer if `delete_installer_after_update` is enabled.
 pub fn check_on_startup(cx: &mut App) {
-    if !AVAILABLE {
-        return;
-    }
     if store::settings_snapshot().delete_installer_after_update {
         let dir = store::data_dir().join("update");
         if dir.exists() {
@@ -321,7 +311,7 @@ fn installer_command(path: &std::path::Path, executable: Option<&std::path::Path
 fn portable_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
     let dir = executable.parent()?;
     let name = executable.file_name()?.to_str()?;
-    let portable = dir.join("streamtube.portable").is_file() || dir.join("README.md").is_file();
+    let portable = dir.join("iruka.portable").is_file() || dir.join("README.md").is_file();
     (name.eq_ignore_ascii_case("iruka.exe") && portable && dir.join("libmpv-2.dll").is_file()).then_some(dir)
 }
 
@@ -378,15 +368,14 @@ mod tests {
         let asset = |name: &str, url: &str| {
             serde_json::json!({ "name": name, "browser_download_url": url, "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) })
         };
-        let good = format!("StreamTube-1.0.0-{ext}");
+        let good = format!("Iruka-1.0.0-{ext}");
         let ok = pick_asset(&[asset(&good, &format!("https://github.com/{}/releases/download/v1.0.0/{good}", super::REPO))]).unwrap();
         assert_eq!(ok.sha256.as_deref(), Some("ab".repeat(32).as_str()));
         // another repository, or a name that is a path
         assert!(pick_asset(&[asset(&good, &format!("https://github.com/someone/else/releases/download/v1.0.0/{good}"))]).is_none());
         assert!(pick_asset(&[asset(&format!("..\\{good}"), &format!("https://github.com/{}/releases/download/v1.0.0/x", super::REPO))]).is_none());
-        // the organization the project is moving to, but not names that only start the same
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_some());
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop-fork/releases/download/v1.0.0/{good}"))]).is_none());
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProjectX/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_none());
+        // a repository whose name only starts the same, and the app Iruka grew from
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/{}-fork/releases/download/v1.0.0/{good}", super::REPO))]).is_none());
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_none());
     }
 }

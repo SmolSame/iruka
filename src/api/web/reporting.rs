@@ -339,7 +339,7 @@ fn enabled(revision: u64) -> bool {
 fn report(watch: &mut Watch, position: f64, playing: bool, final_report: bool) {
     if watch.account.if_current(|| ()).is_some() && enabled(watch.recording_revision) {
         if let Err(error) = watch.report(position, playing, final_report) {
-            eprintln!("streamtube: YouTube watch progress failed: {error}");
+            eprintln!("iruka: YouTube watch progress failed: {error}");
         }
     }
 }
@@ -412,7 +412,7 @@ fn begin(start: &Start) -> Option<Watch> {
         Ok(watch) => Some(watch),
         // The error can contain details from an authenticated request.
         Err(_) => {
-            eprintln!("streamtube: could not start YouTube watch reporting");
+            eprintln!("iruka: could not start YouTube watch reporting");
             None
         }
     }
@@ -528,10 +528,10 @@ impl PlaybackReport {
 mod live_tests {
     use super::*;
 
-    /// Reports a short watch of VID with the profile in STREAMTUBE_DATA_DIR, then
+    /// Reports a short watch of VID with the profile in IRUKA_DATA_DIR, then
     /// checks the account's history page.
     #[test]
-    #[ignore = "needs a signed-in profile in STREAMTUBE_DATA_DIR and network"]
+    #[ignore = "needs a signed-in profile in IRUKA_DATA_DIR and network"]
     fn reports_to_the_account() {
         let id = std::env::var("VID").unwrap_or_else(|_| "aqz-KE-bpKQ".into());
         let account = Account::current().expect("a signed-in account");

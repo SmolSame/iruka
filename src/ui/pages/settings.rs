@@ -1559,7 +1559,6 @@ impl SettingsPage {
             }), cx))
             .child(row("Video engine", if mpv { "libmpv" } else if cfg!(windows) { "libmpv-2.dll not found" } else { "libmpv not found (install the libmpv package)" }, div(), cx))
             .child(row("yt-dlp", self.ytdlp_version.as_deref().unwrap_or("not installed"), div(), cx))
-            .when(crate::updater::AVAILABLE, |card| card
             .child({
                 use crate::updater::Status;
                 // read, not `default_global`: that counts as a change, and every
@@ -1583,8 +1582,7 @@ impl SettingsPage {
             .child(row("Delete downloaded installer after update", "Frees disk space once the update finishes installing", switch("upd-del", s.delete_installer_after_update, |s, v| s.delete_installer_after_update = v, cx), cx))
             .child(row("Releases", "Changelog and downloads on GitHub", pill("upd-page", Some("external-link"), "Open", cx).on_click(|_, _, _| {
                 let _ = open::that(crate::updater::RELEASES_PAGE);
-            }), cx)))
-
+            }), cx))
     }
 }
 

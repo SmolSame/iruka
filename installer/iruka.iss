@@ -1,23 +1,23 @@
-; Stream Tube installer (Inno Setup 6)
-; Build:  ISCC.exe /DAppVersion=1.2.0 installer\streamtube.iss
+; Iruka installer (Inno Setup 6)
+; Build:  ISCC.exe /DAppVersion=0.1.0 installer\iruka.iss
 ; Needs a release build in target\release and libmpv-2.dll in third_party\mpv.
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "0.1.0"
 #endif
-#define AppName "Stream Tube"
-#define AppExe "streamtube.exe"
+#define AppName "Iruka"
+#define AppExe "iruka.exe"
 #define Root ".."
 
 [Setup]
-AppId={{6F1D7C1E-5B7A-4C1D-9A55-2E7A0C3B9F41}
+AppId={{81815F46-FFB8-4B1C-AEB6-404501B94D04}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Avaneesh Inamdar
-AppPublisherURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop
-AppSupportURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues
-AppUpdatesURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases
+AppPublisher=SmolSame
+AppPublisherURL=https://github.com/SmolSame/iruka
+AppSupportURL=https://github.com/SmolSame/iruka/issues
+AppUpdatesURL=https://github.com/SmolSame/iruka/releases
 ; per-user install: no admin prompt, and the in-app updater can replace files
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#AppName}
@@ -25,8 +25,8 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir={#Root}\dist
-OutputBaseFilename=StreamTube-{#AppVersion}-setup
-SetupIconFile={#Root}\assets\streamtube.ico
+OutputBaseFilename=Iruka-{#AppVersion}-setup
+SetupIconFile={#Root}\assets\iruka.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 Uninstallable=not IsPortableUpdate
@@ -62,11 +62,11 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; Check: not IsP
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsPortableUpdate
 
 [Registry]
-; streamtube:// links (used by the browser userscript) open the app
-Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: ""; ValueData: "URL:Stream Tube"; Flags: uninsdeletekey; Check: not IsPortableUpdate
-Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: not IsPortableUpdate
-Root: HKCU; Subkey: "Software\Classes\streamtube\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Check: not IsPortableUpdate
-Root: HKCU; Subkey: "Software\Classes\streamtube\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Check: not IsPortableUpdate
+; iruka:// links (used by the browser userscript) open the app
+Root: HKCU; Subkey: "Software\Classes\iruka"; ValueType: string; ValueName: ""; ValueData: "URL:Iruka"; Flags: uninsdeletekey; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\iruka"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\iruka\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\iruka\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Check: not IsPortableUpdate
 
 [Run]
 ; also runs after a silent in-app update, so the app comes back by itself
@@ -93,6 +93,6 @@ begin
   if (ExpandConstant('{param:DIR|}') = '') or
      not FileExists(AppDir + '{#AppExe}') or
      not FileExists(AppDir + 'libmpv-2.dll') or
-     (not FileExists(AppDir + 'streamtube.portable') and not FileExists(AppDir + 'README.md')) then
-    Result := 'Select the folder containing your extracted Stream Tube portable copy.';
+     (not FileExists(AppDir + 'iruka.portable') and not FileExists(AppDir + 'README.md')) then
+    Result := 'Select the folder containing your extracted Iruka portable copy.';
 end;
