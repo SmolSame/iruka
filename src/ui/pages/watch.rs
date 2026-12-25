@@ -2346,7 +2346,7 @@ impl Render for WatchPage {
             .children(related);
         // ambient mode: the picture's light on the page around it, brighter by night
         let film_w = if theater { vp.width } else { primary_w };
-        let light = (settings.ambient_mode && !full_height).then(|| {
+        let light = (settings.ambient_mode && crate::ui::look::FILM_LIGHT && !full_height).then(|| {
             let (side, end) = (player_h * 0.95, player_h * 0.8);
             let dark = pal(cx).dark;
             let strength = settings.ambient_strength / 100. * if dark { 1.0 } else { 0.95 };

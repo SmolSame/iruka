@@ -3206,6 +3206,8 @@ fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) ->
 fn hwdec(on: bool, rotation: u16) -> &'static str {
     match (on, decoder_node().is_some(), rotation % 360) {
         (false, ..) => "no",
+        // before mpv 0.36 this is one name, and a list means none at all
+        (true, true, _) if !super::mpv::takes_lists() => "auto-copy",
         (true, false, _) => "auto-copy",
         (true, true, 0) => "vaapi,vaapi-copy,auto-copy",
         (true, true, _) => "vaapi-copy,auto-copy",

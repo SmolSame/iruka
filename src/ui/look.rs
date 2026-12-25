@@ -330,7 +330,7 @@ pub enum Kind {
 
 /// The settings for a kind of glass, or None when it is drawn as a plain surface.
 fn material(s: &Settings, kind: Kind, p: &Pal) -> Option<Glass> {
-    if !s.glass || !cfg!(any(target_os = "linux", target_os = "android")) {
+    if !s.glass || !gpui_kit::gpui::draws_glass() {
         return None;
     }
     let share = |v: f32| (v / 100.).clamp(0., 1.);
@@ -356,8 +356,11 @@ fn material(s: &Settings, kind: Kind, p: &Pal) -> Option<Glass> {
 
 /// Whether things are made of glass: chosen in the settings, and known to the renderer.
 pub fn liquid() -> bool {
-    store::settings_snapshot().glass && cfg!(any(target_os = "linux", target_os = "android"))
+    store::settings_snapshot().glass && gpui_kit::gpui::draws_glass()
 }
+
+/// Whether the renderer can shed the film's light on the page (ambient mode).
+pub const FILM_LIGHT: bool = cfg!(any(target_os = "linux", target_os = "android"));
 
 /// A drop of coloured glass, or None when glass is off.
 fn drop(colour: Hsla, p: &Pal) -> Option<Glass> {

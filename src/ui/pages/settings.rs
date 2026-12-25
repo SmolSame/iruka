@@ -695,8 +695,8 @@ impl SettingsPage {
             .child(row("Most replayed graph", "The seek bar is thicker where people watch most", switch("heat", s.show_heatmap, |s, v| s.show_heatmap = v, cx), cx))
             .child(row("Jump ahead", "Button to skip to the most replayed part", switch("jump", s.jump_ahead, |s, v| s.jump_ahead = v, cx), cx))
             .child(row("Enhanced bitrate", "Picks the highest-bitrate stream YouTube offers for the chosen quality", switch("ebr", s.enhanced_bitrate, |s, v| s.enhanced_bitrate = v, cx), cx))
-            .child(row("Ambient mode", "Soft glow of the video's colors around the player", switch("amb", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx))
-            .when(s.ambient_mode, |c| c.child(row("Ambient light brightness", "", self.slider("ambient", s.ambient_strength, 100., "%", |s, v| s.ambient_strength = v, cx), cx)))
+            .when(look::FILM_LIGHT, |c| c.child(row("Ambient mode", "Soft glow of the video's colors around the player", switch("amb", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx)))
+            .when(s.ambient_mode && look::FILM_LIGHT, |c| c.child(row("Ambient light brightness", "", self.slider("ambient", s.ambient_strength, 100., "%", |s, v| s.ambient_strength = v, cx), cx)))
             .child(row(
                 "Annotations",
                 "Notes and links on older videos, restored from the Annotations Restored archive",

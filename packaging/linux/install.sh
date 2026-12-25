@@ -9,7 +9,7 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
 
 if [ "$1" = "--uninstall" ]; then
-    rm -f "$bin/iruka" "$apps/iruka.desktop" "$icons/iruka.png"
+    rm -f "$bin/iruka" "$apps/iruka.desktop" "$apps/iruka-links.desktop" "$icons/iruka.png" "$icons/iruka-dolphin.png"
     echo "Iruka removed. Your data is still in ~/.local/share/Iruka"
     exit 0
 fi

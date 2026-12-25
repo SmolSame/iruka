@@ -46,3 +46,6 @@ pixels are in the atlas, and `RenderImage::husk` gives the same image without th
 memory. If the atlas doesn't have it after all, nothing is drawn, `husks_lost` turns true and
 the window is drawn again, so that whoever holds the image can load it again. Test:
 `a_husk_keeps_everything_but_the_pixels`.
+
+`draws_glass`/`set_no_glass` (`src/assets.rs`): glass needs a copy of what lies below it, which a
+renderer on OpenGL can't make, so the app draws plain surfaces there.

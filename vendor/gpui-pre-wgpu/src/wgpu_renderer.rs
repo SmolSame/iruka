@@ -482,6 +482,9 @@ impl WgpuRenderer {
             );
         }
 
+        if !surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            gpui::set_no_glass();
+        }
         let surface_config = wgpu::SurfaceConfiguration {
             // glass is drawn from a copy of what lies below it
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT

@@ -152,6 +152,10 @@ fn main() {
             return browser::open(&arg);
         }
     }
+    if arg == "--connect" && links::other_instance_running() {
+        eprintln!("iruka: quit the running Iruka first, or press the browser's button in its settings");
+        std::process::exit(1);
+    }
     if !display::relaunched() && links::forward_to_running(&arg) {
         return;
     }

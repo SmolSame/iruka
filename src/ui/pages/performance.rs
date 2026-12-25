@@ -143,9 +143,9 @@ impl SettingsPage {
             ))
             // these have a place of their own too, where the search finds them
             .when(!searching, |d| {
-                d.child(row("Liquid glass", "", switch("level-glass", s.glass, |s, v| s.glass = v, cx), cx))
+                d.when(gpui_kit::gpui::draws_glass(), |d| d.child(row("Liquid glass", "", switch("level-glass", s.glass, |s, v| s.glass = v, cx), cx)))
                     .child(row("Motion", "", segmented("level-motion", &[("full".to_string(), "Full"), ("calm".to_string(), "Calm"), ("off".to_string(), "Off")], s.motion.clone(), |s, v| s.motion = v, cx), cx))
-                    .child(row("Ambient mode", "", switch("level-ambient", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx))
+                    .when(crate::ui::look::FILM_LIGHT, |d| d.child(row("Ambient mode", "", switch("level-ambient", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx)))
                     .child(row("Water seek bar", "", switch("level-water", s.water_bar, |s, v| s.water_bar = v, cx), cx))
                     .child(row("Play videos on hover", "", switch("level-hover", s.hover_preview, |s, v| s.hover_preview = v, cx), cx))
             });

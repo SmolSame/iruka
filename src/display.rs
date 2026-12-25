@@ -97,6 +97,10 @@ pub unsafe fn leave_idle_nvidia_alone() {
         "__NV_PRIME_RENDER_OFFLOAD",
         "__EGL_VENDOR_LIBRARY_FILENAMES",
     ];
+    // under X11 the card without a screen can be the one that draws the desktop (PRIME)
+    if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty()) {
+        return;
+    }
     if TAKEN.iter().any(|v| std::env::var_os(v).is_some()) || !nvidia_is_idle(std::path::Path::new("/sys/class/drm")) {
         return;
     }

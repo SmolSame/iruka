@@ -33,7 +33,11 @@ pub fn open(url: &str) {
         return;
     }
     #[cfg(target_os = "linux")]
-    if desktop::taken() && desktop::launch(&desktop::browser(), url) {
+    if desktop::taken() {
+        // never through the system here: it would hand the link straight back, for ever
+        if !desktop::launch(&desktop::browser(), url) {
+            eprintln!("iruka: no browser could be started");
+        }
         return;
     }
     let _ = open::that_detached(url);

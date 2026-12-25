@@ -2521,7 +2521,7 @@ impl PlayerView {
             .px(px(if narrow { 6. } else { 10. }))
             .rounded(px(14.))
             // plain glass keeps the shade asked for; liquid glass has its own
-            .child(if store::settings_snapshot().glass { crate::ui::look::ground(crate::ui::look::Kind::Film, px(20.), cx) } else { div().absolute().inset_0().rounded(px(14.)).bg(hsla(0.62, 0.18, 0.085, shade)).into_any_element() })
+            .child(if crate::ui::look::liquid() { crate::ui::look::ground(crate::ui::look::Kind::Film, px(20.), cx) } else { div().absolute().inset_0().rounded(px(14.)).bg(hsla(0.62, 0.18, 0.085, shade)).into_any_element() })
             // presses and clicks here stay away from the click-to-pause layer below and its
             // press-and-hold 2x timer: the bar eats the release, so the layer would think
             // the button is still held
@@ -2762,11 +2762,11 @@ impl PlayerView {
                         d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() })))
                             .child(row("m-rotation".into(), Some("rotate-cw"), translate("Video rotation").into(), Some(format!("{}°", pl.rotation)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Rotation); cx.notify() })))
                     })
-                    .child({
+                    .when(crate::ui::look::FILM_LIGHT, |d| d.child({
                         let ambient = store::settings_snapshot().ambient_mode;
                         row("m-amb".into(), Some("sun"), translate("Ambient mode").into(), Some(translate(if ambient { "On" } else { "Off" }).into()), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Ambient); cx.notify() }))
-                    })
+                    }))
                     .when(!pl.annotations.is_empty(), |d| {
                         let on = store::settings_snapshot().annotations;
                         d.child(

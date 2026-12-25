@@ -586,6 +586,11 @@ unsafe fn gl_context(f: &Fns, h: *mut mpv_handle) -> Option<(Box<super::gpu::Gl>
     Some((gl, rctx))
 }
 
+/// Whether the `hwdec` option takes several decoders in order of preference (mpv 0.36).
+pub fn takes_lists() -> bool {
+    lib().is_ok_and(|(_, f)| unsafe { (f.client_api_version)() } as u64 >= (2 << 16 | 1))
+}
+
 /// The render thread when pictures stay on the GPU.
 #[cfg(target_os = "linux")]
 fn render_on_gpu(mut gl: Box<super::gpu::Gl>, rc: &RenderCtx, r: &RenderShared, f: &Fns, events: &dyn Fn(MpvEvent)) {
@@ -596,6 +601,7 @@ fn render_on_gpu(mut gl: Box<super::gpu::Gl>, rc: &RenderCtx, r: &RenderShared, 
     let mut last_render = std::time::Instant::now() - MIN_FRAME_INTERVAL;
     let mut sampled: Option<std::time::Instant> = None;
     let mut told = false;
+    let mut missed = 0u32;
     loop {
         {
             let mut w = r.wake.lock();
@@ -640,11 +646,17 @@ fn render_on_gpu(mut gl: Box<super::gpu::Gl>, rc: &RenderCtx, r: &RenderShared, 
         let Some(target) = target else {
             // Every buffer is still held (or none could be made). mpv must not wait for
             // this picture for ever: come back for it in a moment.
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            missed += 1;
+            if missed == 250 {
+                eprintln!("[player] GPU video gave no picture for long; the next start uses memory");
+                gpui::dmabuf::set_failed();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(if missed < 250 { 8 } else { 200 }));
             r.force.store(true, Ordering::Relaxed);
             *r.wake.lock() = true;
             continue;
         };
+        missed = 0;
         let mut fbo = super::gpu::Fbo { fbo: target.fbo as c_int, w: w as c_int, h: h as c_int, internal_format: 0 };
         let mut no_block: c_int = 0;
         let mut params = [

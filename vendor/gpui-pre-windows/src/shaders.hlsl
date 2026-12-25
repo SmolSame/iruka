@@ -436,6 +436,10 @@ float4 gradient_color(Background background,
             color.a *= saturate(should_be_colored);
             break;
         }
+        default:
+            // water, glass and the light of a film are only drawn by the WGPU renderer
+            color = float4(0.0, 0.0, 0.0, 0.0);
+            break;
     }
 
     return color;
