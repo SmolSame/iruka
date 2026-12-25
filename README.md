@@ -174,6 +174,8 @@ cd Android/StreamTube-Android
 ## Good to know
 
 - YouTube sometimes answers *"Sign in to confirm you're not a bot"*. Signing in helps, and so does a newer yt-dlp.
+- The Linux packages were tried on Debian 13, Fedora and Ubuntu 24.04. On Ubuntu 22.04 without a graphics card the
+  window stayed black; with one it hasn't been tried.
 - There is no macOS version.
 - Iruka is an independent project, not affiliated with or endorsed by YouTube or Google. Playing
   YouTube outside its own apps, without ads, or downloading from it can be against

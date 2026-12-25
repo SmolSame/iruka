@@ -96,6 +96,8 @@ Menu bản Android mới chỉ có tiếng Anh và tiếng Nga.
 ## Nên biết
 
 - YouTube đôi khi báo *"Đăng nhập để xác nhận bạn không phải là bot"*. Đăng nhập trong app hoặc cập nhật yt-dlp thường là hết.
+- Gói Linux đã thử trên Debian 13, Fedora và Ubuntu 24.04. Trên Ubuntu 22.04 không có card đồ hoạ thì cửa sổ bị đen;
+  máy 22.04 có card thì chưa thử.
 - Chưa có bản macOS.
 - Iruka không thu thập gì và không có máy chủ riêng. Đăng nhập nằm trong máy bạn, chỉ gửi tới YouTube và Google.
 - Iruka là dự án độc lập, không liên quan tới YouTube hay Google. Xem YouTube ngoài app chính thức, không quảng cáo, hoặc tải
