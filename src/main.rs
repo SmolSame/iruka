@@ -17,7 +17,8 @@ mod links;
 mod locale;
 #[cfg(windows)]
 mod media_controls;
-#[cfg(target_os = "linux")]
+// the system controls that use all of it are Linux only
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod media_session;
 #[cfg(target_os = "linux")]
 mod mpris;

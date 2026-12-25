@@ -1,5 +1,5 @@
-//! What the system media controls show and send, for Linux MPRIS (`mpris`):
-//! a snapshot of the active player, the commands sent back, and following the
+//! What the system media controls show and send, for Linux MPRIS (`mpris`) and for
+//! taking turns with Fuka (`fuka`): a snapshot of the active player, the commands sent back, and following the
 //! active player tab.
 use crate::player::controller::{Player, PlayerHandle, player};
 use gpui_kit::{App, Entity, Subscription};

@@ -87,6 +87,7 @@ impl Private {
     fn new() -> Result<Self> {
         let root = dirs::runtime_dir().filter(|d| d.is_dir()).unwrap_or_else(crate::store::data_dir);
         let dir = root.join(format!("iruka-{}-{:016x}", std::process::id(), rand::random::<u64>()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut make = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
