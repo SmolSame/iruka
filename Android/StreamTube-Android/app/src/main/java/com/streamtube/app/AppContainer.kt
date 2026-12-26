@@ -37,7 +37,7 @@ class AppContainer(val context: Context) {
     )
     val deArrow = DeArrow()
     val watchReporter = com.streamtube.app.data.account.WatchReporter(account, settings, scope)
-    val player by lazy { PlayerManager(context, scope, youtube, library, settings, sponsorBlock, watchReporter) }
+    val player by lazy { PlayerManager(context, scope, youtube, library, settings, sponsorBlock, watchReporter, account::related) }
     val downloads = DownloadRepository(context, db, settings)
     val engagement = com.streamtube.app.data.Engagement(this)
     val accountSync = com.streamtube.app.data.account.AccountSync(account, library)

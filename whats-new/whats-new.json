@@ -89,6 +89,21 @@
           ]
         },
         {
+          "icon": "house",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Home and Up next like on YouTube",
+            "With your browser's YouTube session, Home asked for the United States whatever your country, and the videos beside a film were everybody's. Both are now the ones youtube.com shows you."
+          ],
+          "vi": [
+            "Trang chủ và video gợi ý giống YouTube",
+            "Khi dùng phiên YouTube của trình duyệt, Trang chủ trước đây luôn hỏi theo nước Mỹ, còn cột video cạnh phim là loại ai cũng thấy như nhau. Giờ cả hai đều đúng những gì youtube.com chọn cho bạn."
+          ]
+        },
+        {
           "icon": "puzzle",
           "on": [
             "windows",

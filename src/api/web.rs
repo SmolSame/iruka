@@ -360,7 +360,9 @@ fn web_call_with_session(session: &Session, endpoint: &str, mut body: Value) -> 
     let auth = sapisid_auth(session).ok_or_else(|| anyhow!("browser sign-in not connected"))?;
     let st = crate::store::settings_snapshot();
     let cver = reporting::web_client_version();
-    body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": cver, "hl": st.language, "gl": st.region } });
+    // No country: YouTube then takes the one youtube.com itself is shown for. With the Region
+    // setting (US unless changed) half of the home feed was other videos than over there.
+    body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": cver, "hl": st.language } });
     let mut headers: Vec<(&str, &str)> = vec![
         ("Cookie", &cookie),
         ("Authorization", &auth),
@@ -540,6 +542,24 @@ pub fn chip_feed(name: &str) -> Result<crate::api::types::Page> {
 pub fn browse_continue(token: &str) -> Result<crate::api::types::Page> {
     let r = web_call("browse", json!({ "continuation": token }))?;
     Ok(long_videos(crate::api::innertube::collect_items(&r)))
+}
+
+/// What youtube.com puts beside a video for this account. None without a browser session,
+/// or when YouTube didn't know the account.
+pub fn related(video_id: &str, playlist_id: Option<&str>) -> Option<crate::api::types::Page> {
+    let mut body = json!({ "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true });
+    if let Some(p) = playlist_id {
+        body["playlistId"] = json!(p);
+    }
+    active_session()?;
+    let r = web_call("next", body).ok().filter(|r| !logged_out(r))?;
+    let page = crate::api::innertube::collect_items(r.pointer("/contents/twoColumnWatchNextResults/secondaryResults")?);
+    (!page.items.is_empty()).then_some(page)
+}
+
+/// Next page of [`related`].
+pub fn related_continue(token: &str) -> Result<crate::api::types::Page> {
+    Ok(crate::api::innertube::collect_items(&web_call("next", json!({ "continuation": token }))?))
 }
 
 // ───────────── sign-in through a browser ─────────────
@@ -1431,5 +1451,15 @@ mod home_tests {
             let page = long_videos(crate::api::innertube::collect_items(&ask(json!({ "continuation": c.token }))));
             println!("{}: {} items, more: {}", c.name, page.items.len(), page.continuation.is_some());
         }
+        // the column beside a video: the account's own, not everybody's
+        let column = |r: &Value| crate::api::innertube::collect_items(r.pointer("/contents/twoColumnWatchNextResults/secondaryResults").unwrap());
+        let ids = |p: &crate::api::types::Page| p.items.iter().filter_map(|i| i.as_video()).map(|v| v.id.clone()).collect::<std::collections::HashSet<_>>();
+        let ask = |body| web_call_with_session(&s, "next", body).unwrap();
+        let own = column(&ask(json!({ "videoId": "aqz-KE-bpKQ" })));
+        let everybody = crate::api::innertube::watch_next("aqz-KE-bpKQ", None).unwrap().related;
+        let everybody = ids(&crate::api::types::Page { items: everybody, continuation: None });
+        let more = crate::api::innertube::collect_items(&ask(json!({ "continuation": own.continuation.clone().unwrap() })));
+        println!("beside a video: {} items, {} of them shown to everybody, {} more", own.items.len(), ids(&own).intersection(&everybody).count(), more.items.len());
+        assert!(own.items.len() > 5 && !more.items.is_empty());
     }
 }

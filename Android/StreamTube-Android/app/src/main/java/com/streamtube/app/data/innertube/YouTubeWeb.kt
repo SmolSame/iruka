@@ -151,8 +151,10 @@ object YouTubeWeb {
     private fun short(id: String) = VideoItem(id = id, title = "", thumbnail = "https://i.ytimg.com/vi/$id/oar2.jpg", isShort = true)
 
     /** A watch page's related videos (its "Up next" column): far cheaper than a full video lookup. */
-    suspend fun related(videoId: String): List<ContentItem> {
-        val r = InnerTube.call("next") { put("videoId", videoId) }
+    suspend fun related(videoId: String): List<ContentItem> = column(InnerTube.call("next") { put("videoId", videoId) })
+
+    /** The "Up next" column in a watch page's answer. */
+    fun column(r: JsonObject): List<ContentItem> {
         val column = J.at(r, "/contents/twoColumnWatchNextResults/secondaryResults") ?: return emptyList()
         return Items.collect(column).items
     }

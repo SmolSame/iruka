@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.streamtube.app.data.LibraryRepository
 import com.streamtube.app.data.YouTubeRepository
 import com.streamtube.app.data.account.WatchReporter
+import com.streamtube.app.data.model.ContentItem
 import com.streamtube.app.data.model.VideoDetails
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.prefs.K
@@ -32,6 +33,7 @@ import com.streamtube.app.data.prefs.SettingsRepository
 import com.streamtube.app.data.services.Segment
 import com.streamtube.app.data.services.SponsorBlock
 import com.streamtube.app.ui.youTubeReason
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -122,6 +124,8 @@ class PlayerManager(
     private val settings: SettingsRepository,
     private val sponsorBlock: SponsorBlock,
     private val reporter: WatchReporter? = null,
+    /** The account's own suggestions beside a video; empty when there is no account. */
+    private val ownRelated: suspend (String) -> List<ContentItem> = { emptyList() },
 ) {
     val trackSelector = DefaultTrackSelector(context)
 
@@ -353,6 +357,8 @@ class PlayerManager(
         _progress.value = Progress(durationMs = video.durationSec * 1000)
         loadJob = scope.launch {
             try {
+                // Asked for at the same time, and never what the film waits for.
+                val own = async { runCatching { ownRelated(video.id) }.getOrDefault(emptyList()) }
                 val details = yt.video(video.id)
                 val sbJob = if (s.sbEnabled && !details.isLive) scope.launch { loadSegments(details.id) } else null
                 _state.update { it.copy(details = details, current = mergeItem(video, details)) }
@@ -362,6 +368,11 @@ class PlayerManager(
                     } ?: 0L else 0L
                 prepare(details, start)
                 applySpeed(details.channelUrl)
+                val related = own.await()
+                if (related.isNotEmpty()) _state.update { st ->
+                    val d = st.details?.takeIf { it.id == details.id } ?: return@update st
+                    st.copy(details = d.copy(related = related))
+                }
                 sbJob?.join()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -424,7 +435,8 @@ class PlayerManager(
                 try {
                     val fresh = yt.video(d.id, forceRefresh = true)
                     if (loadId != id) return@launch
-                    _state.update { it.copy(details = fresh) }
+                    // The new addresses, beside the suggestions that are already shown.
+                    _state.update { it.copy(details = fresh.copy(related = it.details?.related?.ifEmpty { null } ?: fresh.related)) }
                     prepare(fresh, pos)
                 } catch (e: Exception) {
                     if (loadId == id) _state.update { it.copy(error = friendlyError(e)) }

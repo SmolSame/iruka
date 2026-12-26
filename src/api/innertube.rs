@@ -1244,13 +1244,29 @@ fn description_links(attributed: &Value, text: &str) -> Vec<DescriptionLink> {
     links
 }
 
+/// Marks what asks for more of the account's own "Up next" column.
+const OWN: &str = "own:";
+
 /// The watch page's details, with an "Up next" column even when YouTube sends
 /// none: it does that for some videos, often past live streams with a chat
 /// replay (#350), and then the channel's latest uploads stand in, so autoplay
 /// still has a next video. (Recommendations use `watch_next`: they want only
 /// YouTube's own related videos.)
+///
+/// With a browser session the column is the account's own, as on youtube.com. It is asked
+/// for beside the details, which stay anonymous: comments go on with the tokens in there.
 pub fn watch_page(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo> {
+    let (tell, own) = std::sync::mpsc::channel();
+    let (id, list) = (video_id.to_string(), playlist_id.map(str::to_string));
+    std::thread::spawn(move || {
+        let _ = tell.send(crate::api::web::related(&id, list.as_deref()));
+    });
     let mut w = watch_next(video_id, playlist_id)?;
+    // a slow answer must not hold the page: then it is the column everybody gets
+    if let Ok(Some(own)) = own.recv_timeout(std::time::Duration::from_secs(2)) {
+        w.related = own.items;
+        w.related_continuation = own.continuation.map(|t| format!("{OWN}{t}"));
+    }
     if w.related.is_empty() && !w.channel.id.is_empty() {
         if let Ok(uploads) = channel(&w.channel.id, Some(crate::feed::VIDEOS_TAB)) {
             w.related = uploads
@@ -1486,6 +1502,12 @@ mod original_title_tests {
 }
 
 pub fn related_continue(token: &str) -> Result<Page> {
+    if let Some(token) = token.strip_prefix(OWN) {
+        return crate::api::web::related_continue(token).map(|mut p| {
+            p.continuation = p.continuation.map(|t| format!("{OWN}{t}"));
+            p
+        });
+    }
     let r = call("next", json!({ "continuation": token }))?;
     Ok(collect_items(&r))
 }

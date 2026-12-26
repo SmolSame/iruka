@@ -291,6 +291,16 @@ class AccountRepository(private val store: SecureStore) {
         return homePage(InnerTube.call("browse", InnerTube.Client.TV, tv) { homeRequest(continuation) })
     }
 
+    /**
+     * What youtube.com puts beside a video for this account. Empty without a browser session,
+     * or when YouTube no longer takes it.
+     */
+    suspend fun related(videoId: String): List<ContentItem> {
+        val web = webAuth() ?: return emptyList()
+        val r = InnerTube.call("next", InnerTube.Client.WEB, web) { put("videoId", videoId) }
+        return if (loggedOut(r)) emptyList() else com.streamtube.app.data.innertube.YouTubeWeb.column(r)
+    }
+
     private fun JsonObjectBuilder.homeRequest(continuation: String?) {
         if (continuation != null) put("continuation", continuation) else put("browseId", "FEwhat_to_watch")
     }

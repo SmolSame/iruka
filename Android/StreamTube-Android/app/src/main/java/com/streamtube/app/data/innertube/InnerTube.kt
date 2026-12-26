@@ -58,7 +58,9 @@ object InnerTube {
                     put("clientName", client.clientName)
                     put("clientVersion", client.version)
                     put("hl", language)
-                    put("gl", region)
+                    // As the browser session: no country, so YouTube takes the one youtube.com
+                    // is shown for. With another, half of the home feed is other videos.
+                    if (auth !is InnerTubeAuth.Cookies) put("gl", region)
                 }
             }
             body()
