@@ -47,7 +47,21 @@ pub(crate) fn remember_vod_playlist(url: &str, text: Arc<str>) {
         let Some((_, old)) = cache.pop_front() else { break };
         bytes -= old.len();
     }
+    if text.len() > 256 << 10 {
+        drop_later(url);
+    }
     cache.push_back((url.to_owned(), text));
+}
+
+/// Lets go of a large playlist once its video plays: a stream of a few hours has 3 MB of
+/// addresses for the picture and as much for the sound, and mpv asks for them only once.
+fn drop_later(url: &str) {
+    const AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+    let url = url.to_owned();
+    let _ = std::thread::Builder::new().name("playlist".into()).stack_size(64 * 1024).spawn(move || {
+        std::thread::sleep(AFTER);
+        PLAYLISTS.lock().retain(|(key, _)| *key != url);
+    });
 }
 
 const MAX_ENTRIES: usize = 60_000;
@@ -57,10 +71,51 @@ const MAX_ENTRIES: usize = 60_000;
 const KEEP_MEDIA_ENTRIES: usize = 40_000;
 const MAX_HLS_ENTRIES: usize = 1_024;
 
+/// An address cut into what the segments of one playlist share and what is this one's
+/// own. YouTube's segment addresses are about a thousand letters long and differ in a few
+/// of them, and a long stream has thousands: whole, five streams took 40 MB.
+struct Url {
+    head: Arc<str>,
+    own: Box<str>,
+    tail: Arc<str>,
+}
+
+impl Url {
+    fn is(&self, url: &str) -> bool {
+        url.len() == self.head.len() + self.own.len() + self.tail.len()
+            && url.starts_with(&*self.head)
+            && url.ends_with(&*self.tail)
+            && url[self.head.len()..].starts_with(&*self.own)
+    }
+}
+
+impl std::fmt::Display for Url {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.head)?;
+        f.write_str(&self.own)?;
+        f.write_str(&self.tail)
+    }
+}
+
+/// The start and the end two addresses share, up to a slash each.
+fn shared_ends(a: &str, b: &str) -> Option<(Arc<str>, Arc<str>)> {
+    if !a.is_ascii() || !b.is_ascii() {
+        return None;
+    }
+    let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let head = a[..same].rfind('/')? + 1;
+    let rest = (a.len() - head).min(b.len() - head);
+    let same = a.bytes().rev().zip(b.bytes().rev()).take(rest).take_while(|(x, y)| x == y).count();
+    let end = &a[a.len() - same..];
+    let tail = end.find('/').map_or("", |i| &end[i..]);
+    // not worth it for short ones
+    (head + tail.len() >= 128).then(|| (a[..head].into(), tail.into()))
+}
+
 struct Entry {
-    url: String,
+    url: Url,
     len: Option<u64>,
-    mime: String,
+    mime: Arc<str>,
     added: std::time::Instant,
     last_used: u64,
 }
@@ -68,8 +123,13 @@ struct Entry {
 #[derive(Default)]
 struct StreamTable {
     streams: HashMap<u64, Entry>,
-    /// Deduplication index: mime -> (url -> id), kept in sync with `streams`.
-    by_key: HashMap<String, HashMap<String, u64>>,
+    /// Deduplication index: hash of mime and url -> id, kept in sync with `streams`.
+    by_key: HashMap<u64, u64>,
+    /// The ends shared by the segments registered lately, newest last.
+    ends: VecDeque<(Arc<str>, Arc<str>)>,
+    /// The last address that fitted none of them.
+    odd: String,
+    mimes: Vec<Arc<str>>,
     next: u64,
     use_seq: u64,
 }
@@ -80,14 +140,41 @@ impl StreamTable {
         self.use_seq
     }
 
+    fn key(url: &str, mime: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (mime, url).hash(&mut h);
+        h.finish()
+    }
+
+    fn cut(&mut self, url: &str) -> Url {
+        /// Picture and sound of two videos (the playing one and the next).
+        const ENDS: usize = 4;
+        let fits = |(head, tail): &(Arc<str>, Arc<str>)| {
+            url.len() >= head.len() + tail.len() && url.starts_with(&**head) && url.ends_with(&**tail)
+        };
+        let found = self.ends.iter().rev().find(|e| fits(e)).cloned().or_else(|| {
+            let new = shared_ends(&self.odd, url);
+            self.odd.clear();
+            self.odd.push_str(url);
+            let new = new?;
+            if self.ends.len() == ENDS {
+                self.ends.pop_front();
+            }
+            self.ends.push_back(new.clone());
+            Some(new)
+        });
+        match found {
+            Some((head, tail)) => Url { own: url[head.len()..url.len() - tail.len()].into(), head, tail },
+            None => Url { head: Arc::default(), own: url.into(), tail: Arc::default() },
+        }
+    }
+
     fn register(&mut self, url: &str, len: Option<u64>, mime: &str) -> u64 {
         let used = self.touch();
-        if let Some(id) = self
-            .by_key
-            .get(mime)
-            .and_then(|urls| urls.get(url).copied())
-        {
-            if let Some(entry) = self.streams.get_mut(&id) {
+        let key = Self::key(url, mime);
+        if let Some(&id) = self.by_key.get(&key) {
+            if let Some(entry) = self.streams.get_mut(&id).filter(|e| &*e.mime == mime && e.url.is(url)) {
                 entry.last_used = used;
                 if entry.len.is_none() {
                     entry.len = len;
@@ -100,20 +187,16 @@ impl StreamTable {
         if self.streams.len() >= MAX_ENTRIES {
             self.evict();
         }
-        self.streams.insert(
-            id,
-            Entry {
-                url: url.to_string(),
-                len,
-                mime: mime.to_string(),
-                added: std::time::Instant::now(),
-                last_used: used,
-            },
-        );
-        self.by_key
-            .entry(mime.to_string())
-            .or_default()
-            .insert(url.to_string(), id);
+        let mime = match self.mimes.iter().find(|m| &***m == mime) {
+            Some(known) => known.clone(),
+            None => {
+                self.mimes.push(mime.into());
+                self.mimes[self.mimes.len() - 1].clone()
+            }
+        };
+        let url = self.cut(url);
+        self.streams.insert(id, Entry { url, len, mime, added: std::time::Instant::now(), last_used: used });
+        self.by_key.insert(key, id);
         id
     }
 
@@ -121,7 +204,7 @@ impl StreamTable {
         let used = self.touch();
         let entry = self.streams.get_mut(&id)?;
         entry.last_used = used;
-        Some(entry.url.clone())
+        Some(entry.url.to_string())
     }
 
     fn get_stream(&mut self, id: u64) -> Option<(String, Option<u64>, String, std::time::Instant)> {
@@ -129,9 +212,9 @@ impl StreamTable {
         let entry = self.streams.get_mut(&id)?;
         entry.last_used = used;
         Some((
-            entry.url.clone(),
+            entry.url.to_string(),
             entry.len,
-            entry.mime.clone(),
+            entry.mime.to_string(),
             entry.added,
         ))
     }
@@ -148,7 +231,7 @@ impl StreamTable {
         let mut media: Vec<(u64, u64)> = self
             .streams
             .iter()
-            .filter(|(_, e)| e.mime != HLS)
+            .filter(|(_, e)| &*e.mime != HLS)
             .map(|(&id, e)| (e.last_used, id))
             .collect();
         if media.len() > KEEP_MEDIA_ENTRIES {
@@ -161,7 +244,7 @@ impl StreamTable {
         let mut hls: Vec<(u64, u64)> = self
             .streams
             .iter()
-            .filter(|(_, e)| e.mime == HLS)
+            .filter(|(_, e)| &*e.mime == HLS)
             .map(|(&id, e)| (e.last_used, id))
             .collect();
         if hls.len() > MAX_HLS_ENTRIES {
@@ -175,13 +258,9 @@ impl StreamTable {
 
     fn remove(&mut self, id: u64) {
         if let Some(entry) = self.streams.remove(&id) {
-            if let Some(urls) = self.by_key.get_mut(&entry.mime) {
-                if urls.get(&entry.url).copied() == Some(id) {
-                    urls.remove(&entry.url);
-                }
-                if urls.is_empty() {
-                    self.by_key.remove(&entry.mime);
-                }
+            let key = Self::key(&entry.url.to_string(), &entry.mime);
+            if self.by_key.get(&key) == Some(&id) {
+                self.by_key.remove(&key);
             }
         }
     }
@@ -1405,7 +1484,7 @@ mod live_hls_table_tests {
         let mut table = p.table.lock();
         // 2 HLS playlists + 720 initial segments + 49 newly arrived segments = 771 entries.
         assert_eq!(table.streams.len(), 771);
-        let indexed: usize = table.by_key.values().map(HashMap::len).sum();
+        let indexed: usize = table.by_key.len();
         assert_eq!(
             indexed,
             table.streams.len(),
@@ -1463,7 +1542,7 @@ mod live_hls_table_tests {
             "table grew to {}",
             table.streams.len()
         );
-        let indexed: usize = table.by_key.values().map(HashMap::len).sum();
+        let indexed: usize = table.by_key.len();
         assert_eq!(
             indexed,
             table.streams.len(),
@@ -1499,10 +1578,10 @@ mod live_hls_table_tests {
         }
 
         let mut table = p.table.lock();
-        let hls_count = table.streams.values().filter(|e| e.mime == HLS).count();
+        let hls_count = table.streams.values().filter(|e| &*e.mime == HLS).count();
         assert_eq!(hls_count, MAX_HLS_ENTRIES);
         assert!(table.streams.len() <= MAX_ENTRIES);
-        let indexed: usize = table.by_key.values().map(HashMap::len).sum();
+        let indexed: usize = table.by_key.len();
         assert_eq!(
             indexed,
             table.streams.len(),
@@ -1513,6 +1592,41 @@ mod live_hls_table_tests {
             table.get_url(stale_ids[0]).is_none(),
             "oldest untouched HLS playlist should be evicted once cap is exceeded"
         );
+    }
+
+    #[test]
+    fn segments_of_one_playlist_keep_only_what_differs() {
+        let p = test_proxy();
+        let long = "x".repeat(900);
+        let url = |sq: usize| format!("https://rr1.googlevideo.com/videoplayback/id/{long}/sq/{sq}/dur/5.{sq}/sig/{long}/file/seg.ts");
+        let ids: Vec<u64> = (0..3000).map(|sq| register(&p, &url(sq), None, PASS)).collect();
+        let mut table = p.table.lock();
+        let own: usize = table.streams.values().map(|e| e.url.own.len()).sum();
+        assert!(own < 3000 * 40, "{own} bytes for 3000 segments");
+        for (sq, id) in ids.iter().enumerate() {
+            assert_eq!(table.get_url(*id), Some(url(sq)));
+            assert_eq!(table.register(&url(sq), None, PASS), *id);
+        }
+    }
+
+    #[test]
+    fn addresses_that_share_little_stay_whole() {
+        let p = test_proxy();
+        let long = "y".repeat(300);
+        // the shared start and end of the two overlap in the shorter one
+        let urls = [
+            format!("https://a.test/{long}/1/{long}"),
+            format!("https://a.test/{long}/{long}"),
+            "https://b.test/1.ts".to_string(),
+            "https://b.test/2.ts".to_string(),
+            format!("https://a.test/{long}/2/{long}"),
+            format!("https://a.test/{long}/é/{long}"),
+        ];
+        let ids: Vec<u64> = urls.iter().map(|u| register(&p, u, None, PASS)).collect();
+        for (u, id) in urls.iter().zip(&ids) {
+            assert_eq!(p.table.lock().get_url(*id).as_ref(), Some(u));
+            assert_eq!(register(&p, u, None, PASS), *id);
+        }
     }
 
     #[test]
@@ -1531,7 +1645,7 @@ mod live_hls_table_tests {
             table.get_stream(id_pass).map(|(_, l, _, _)| l),
             Some(Some(4096))
         );
-        let indexed: usize = table.by_key.values().map(HashMap::len).sum();
+        let indexed: usize = table.by_key.len();
         assert_eq!(indexed, table.streams.len());
     }
 }

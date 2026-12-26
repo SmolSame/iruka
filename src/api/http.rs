@@ -95,7 +95,13 @@ impl NetworkAgent {
         if let Some(current) = cached.iter().find(|c| c.family == family) {
             return current.agent.clone();
         }
-        let mut builder = configure(ureq::Agent::config_builder()).ip_family(family);
+        let mut builder = configure(ureq::Agent::config_builder())
+            // twice each for a TLS connection, and up to ten connections wait for more
+            // work: the usual 128 KB made that 5 MB an agent. A whole answer's headers
+            // must fit into the first.
+            .input_buffer_size(64 << 10)
+            .output_buffer_size(16 << 10)
+            .ip_family(family);
         if !settings.proxy.trim().is_empty() {
             if let Ok(proxy) = ureq::Proxy::new(&settings.proxy) {
                 builder = builder.proxy(Some(proxy));

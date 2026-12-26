@@ -297,12 +297,19 @@ fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>) -> String {
         .then(|| loudness_gain_db(loudness_db))
         .flatten()
         .map(|db| format!("volume={db:.2}dB"));
-    match (eq.is_empty(), volume) {
-        (true, None) => String::new(),
+    let chain = match (eq.is_empty(), volume) {
+        (true, None) => return String::new(),
         (false, None) => eq.to_string(),
         (true, Some(v)) => v,
         (false, Some(v)) => format!("{eq},{v}"),
-    }
+    };
+    one_graph(&chain)
+}
+
+/// The filters as one graph that works in one thread. Named one by one, each is a graph
+/// of its own, and each of those starts a thread for every core.
+fn one_graph(chain: &str) -> String {
+    format!("lavfi=graph=[{chain}]:o=[threads=1]")
 }
 
 #[cfg(test)]
@@ -323,15 +330,15 @@ mod sponsorblock_skip_tests {
 
 #[cfg(test)]
 mod audio_filter_tests {
-    use super::{audio_filter, eq_filter};
+    use super::{audio_filter, eq_filter, one_graph};
 
     #[test]
     fn builds_the_filter_chain_for_every_combination() {
         assert_eq!(audio_filter("flat", false, Some(7.5)), "");
-        assert_eq!(audio_filter("flat", true, Some(7.5)), "volume=-7.50dB");
-        assert_eq!(audio_filter("bass", false, Some(7.5)), eq_filter("bass"));
-        assert_eq!(audio_filter("bass", true, Some(7.5)), format!("{},volume=-7.50dB", eq_filter("bass")));
-        assert_eq!(audio_filter("unknown", true, Some(7.5)), "volume=-7.50dB");
+        assert_eq!(audio_filter("flat", true, Some(7.5)), one_graph("volume=-7.50dB"));
+        assert_eq!(audio_filter("bass", false, Some(7.5)), one_graph(eq_filter("bass")));
+        assert_eq!(audio_filter("bass", true, Some(7.5)), one_graph(&format!("{},volume=-7.50dB", eq_filter("bass"))));
+        assert_eq!(audio_filter("unknown", true, Some(7.5)), one_graph("volume=-7.50dB"));
     }
 
     #[test]
@@ -340,7 +347,7 @@ mod audio_filter_tests {
         assert_eq!(audio_filter("flat", true, Some(-3.0)), "");
         assert_eq!(audio_filter("flat", true, Some(0.0)), "");
         assert_eq!(audio_filter("flat", true, Some(f64::NAN)), "");
-        assert_eq!(audio_filter("flat", true, Some(40.0)), "volume=-24.00dB");
+        assert_eq!(audio_filter("flat", true, Some(40.0)), one_graph("volume=-24.00dB"));
     }
 
     #[test]

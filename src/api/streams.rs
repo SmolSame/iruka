@@ -241,6 +241,12 @@ fn cache_put(id: &str, info: &StreamInfo) {
     }
     let mut c = cache().lock();
     c.retain(|_, (_, t)| t.elapsed() < CACHE_TTL);
+    // previews and preloads land here too, so an evening of browsing is hundreds
+    const MOST: usize = 48;
+    while c.len() >= MOST {
+        let Some(oldest) = c.iter().min_by_key(|(_, (_, t))| *t).map(|(id, _)| id.clone()) else { break };
+        c.remove(&oldest);
+    }
     c.insert(id.to_string(), (info.clone(), std::time::Instant::now()));
 }
 
