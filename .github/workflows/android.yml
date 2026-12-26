@@ -10,9 +10,9 @@ on:
         default: false
   push:
     branches: ["main"]
-    paths: ["Android/**", "whats-new/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "whats-new/**", "topics/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["Android/**", "whats-new/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "whats-new/**", "topics/**", ".github/workflows/android.yml"]
 
 jobs:
   android:
