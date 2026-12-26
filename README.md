@@ -69,7 +69,7 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 - Search, Shorts, live streams with chat, playlists, comments, chapters, captions
 - Up to 4K, 0.25× to 4× speed, audio only, picture-in-picture, tabs
 - Watch together: open a room, give friends its six-digit code, and everyone sees the same second
-- A bell for new videos, for the channels you pick
+- A bell for new videos, with one list where you set for each channel whether you hear about all, some or nothing
 - Captions translated into your language when a video has none in it (by Google Translate)
 - A sleep timer that fades the sound out
 - Skips sponsor reads with [SponsorBlock](https://sponsor.ajay.app). [DeArrow](https://dearrow.ajay.app) titles and
@@ -91,7 +91,7 @@ pauses, seeks or picks another video does it for all, unless the host switches t
 a room holds 25. Watching together is new and hasn't been tried between two homes yet, so please report what goes wrong.
 There is no chat in a room, so keep your call open.
 
-Rooms, the bell, translated captions and the sleep timer are only on the computer for now.
+Phones and computers can share a room.
 
 On a computer, Iruka can use the YouTube sign-in you already have in Firefox, Floorp, Zen or LibreWolf. Home and
 Up next are then the same as on youtube.com. It doesn't touch the browser until you press the button for it.
@@ -125,7 +125,11 @@ what's behind it on Android 13 and newer. Older phones get a plain see-through v
 | `↑` `↓` | volume | `M` | mute |
 | `0`…`9` | jump to 0–90 % | `C` | captions |
 | `,` `.` | one frame, while paused | `<` `>` | speed |
-| hold `Space` | 2× speed | `Ctrl+T` / `Ctrl+W` | open, close a tab |
+| hold `Space` | 2× speed | `P` | picture-in-picture |
+| `S` | save a picture of the video | `Ctrl+V` | open the YouTube link you copied |
+| `Ctrl+T` / `Ctrl+W` | open, close a tab | `Ctrl+Shift+T` | bring back a closed tab |
+
+`?` shows the rest.
 
 ## Known problems
 
@@ -178,9 +182,11 @@ cargo build --release      # target/release/iruka
 It loads libmpv when it starts. On Linux install `libmpv2`, `mpv-libs` or `mpv`. On Windows put `libmpv-2.dll` from
 [these builds](https://github.com/shinchiro/mpv-winbuild-cmake/releases) beside `iruka.exe`.
 
-For Android you need JDK 21 and the Android SDK 36.
+For Android you need JDK 21 and the Android SDK 36. Watching together also needs the NDK and Rust's Android targets.
+Leave out the first line and you get an app without it.
 
 ```sh
+Android/room/build.sh arm64-v8a
 cd Android/StreamTube-Android
 ./gradlew assembleDebug
 ```

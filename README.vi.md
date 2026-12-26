@@ -68,7 +68,7 @@ Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo v
 - Tìm kiếm, Shorts, phát trực tiếp kèm chat, danh sách phát, bình luận, chương, phụ đề
 - Tới 4K, tốc độ 0,25× tới 4×, chỉ nghe tiếng, cửa sổ nổi, nhiều tab
 - Xem chung: tạo phòng, đưa bạn bè mã 6 số, ai cũng xem cùng một giây
-- Chuông báo video mới của những kênh bạn chọn
+- Chuông báo video mới, có một danh sách để chỉnh từng kênh: báo hết, báo một phần hoặc không báo
 - Dịch phụ đề khi video không có tiếng bạn cần (qua Google Dịch)
 - Hẹn giờ tắt, tiếng nhỏ dần rồi mới dừng
 - Tự bỏ qua đoạn tài trợ bằng [SponsorBlock](https://sponsor.ajay.app). Có sẵn [DeArrow](https://dearrow.ajay.app) và
@@ -90,7 +90,7 @@ Trong phòng, Iruka của mỗi người tự phát video, không ai phải chia
 này còn mới, chưa ai thử giữa hai nhà khác nhau, có gì trục trặc thì báo giúp nhé. Trong phòng chưa có chat, nên bạn cứ gọi điện
 kèm theo.
 
-Phòng xem chung, chuông, dịch phụ đề và hẹn giờ tắt hiện chỉ có trên máy tính.
+Điện thoại và máy tính vào chung một phòng được.
 
 Trên máy tính, Iruka dùng được luôn phiên đăng nhập YouTube có sẵn trong Firefox, Floorp, Zen hoặc LibreWolf. Khi đó trang chủ và
 cột gợi ý giống hệt trên youtube.com. Bạn chưa bấm nút thì nó không đụng gì tới trình duyệt.
@@ -132,7 +132,7 @@ Lúc bạn ở trong phòng xem chung, máy của mọi người nối thẳng v
 phát của nhau. Các máy tìm nhau qua máy chủ công cộng của [iroh](https://www.iroh.computer), nơi này cũng chuyển hộ dữ liệu (đã mã
 hoá) khi hai mạng không nối thẳng được. Chỉ đưa mã cho bạn bè thôi nhé. Không ở trong phòng thì mấy thứ này không chạy.
 
-Phím tắt, cách tự build và cách kiểm tra file tải về nằm trong [README tiếng Anh](README.md).
+Bấm `?` trong app để xem phím tắt. Cách tự build và cách kiểm tra file tải về nằm trong [README tiếng Anh](README.md).
 
 ## Nguồn và giấy phép
 

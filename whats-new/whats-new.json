@@ -1,6 +1,144 @@
 {
   "versions": [
     {
+      "version": "0.2.3",
+      "date": "2026-12-27",
+      "items": [
+        {
+          "icon": "bell",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Who may notify you",
+            "One list with every channel you subscribe to and its bell: all, some or nothing. It opens from the notifications and from Settings."
+          ],
+          "vi": [
+            "Ai được gửi thông báo",
+            "Một danh sách gồm mọi kênh bạn đăng ký kèm chuông của từng kênh: tất cả, một phần hoặc tắt. Mở từ bảng thông báo hoặc trong Cài đặt."
+          ]
+        },
+        {
+          "icon": "tv",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Picture-in-picture within reach",
+            "The player has a button for it now, and P does the same. On Hyprland and other tiling desktops the small window floats by itself instead of taking a tile."
+          ],
+          "vi": [
+            "Hình trong hình dễ bấm hơn",
+            "Trình phát có nút riêng, phím P cũng mở được. Trên Hyprland và các desktop xếp ô khác, cửa sổ nhỏ tự nổi lên chứ không chiếm một ô."
+          ]
+        },
+        {
+          "icon": "zap",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Small things for the keyboard",
+            "Ctrl+Shift+T brings back a tab you closed, Ctrl+V opens the YouTube link you copied, S takes a picture of the video. Press ? for the whole list."
+          ],
+          "vi": [
+            "Vài phím tắt tiện tay",
+            "Ctrl+Shift+T mở lại tab vừa đóng, Ctrl+V mở link YouTube vừa copy, S chụp khung hình. Bấm ? để xem hết các phím."
+          ]
+        },
+        {
+          "icon": "gauge",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Less memory after many videos",
+            "Iruka gives back more of what a video took once the next one opens."
+          ],
+          "vi": [
+            "Đỡ tốn RAM khi xem nhiều video",
+            "Mở video mới thì Iruka trả lại nhiều hơn phần RAM video trước đã dùng."
+          ]
+        },
+        {
+          "icon": "users",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Watch together",
+            "Open a room, give friends the six digits, and everybody sees the same second. Phones and computers can be in one room."
+          ],
+          "vi": [
+            "Xem chung",
+            "Tạo phòng, đưa bạn bè mã 6 số, mọi người cùng xem một giây. Điện thoại và máy tính vào chung một phòng được."
+          ]
+        },
+        {
+          "icon": "bell",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Notifications",
+            "A bell in the top bar lists what's new. The bell next to each channel sets how much you hear from it."
+          ],
+          "vi": [
+            "Thông báo",
+            "Chuông ở thanh trên cùng liệt kê những gì mới. Chuông cạnh mỗi kênh quyết định kênh đó được báo cho bạn đến mức nào."
+          ]
+        },
+        {
+          "icon": "languages",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Translated captions",
+            "Captions can be translated into your language while you watch."
+          ],
+          "vi": [
+            "Dịch phụ đề",
+            "Phụ đề được dịch sang ngôn ngữ của bạn ngay khi đang xem."
+          ]
+        },
+        {
+          "icon": "palette",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Emojis in live chat, colors from the video",
+            "The chat has the channel's own emojis. In Settings → Appearance you can let the accent color follow the video."
+          ],
+          "vi": [
+            "Emoji trong live chat, màu theo video",
+            "Khung chat có emoji riêng của kênh. Trong Cài đặt → Giao diện có thể cho màu nhấn đi theo video."
+          ]
+        },
+        {
+          "icon": "sparkles",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "Every change since your last version",
+            "If you skip a few versions, the update page and this one now list what all of them brought."
+          ],
+          "vi": [
+            "Gộp mọi thay đổi từ bản cũ của bạn",
+            "Nếu bạn bỏ qua vài bản, trang cập nhật và trang này giờ liệt kê thay đổi của tất cả các bản đó."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.2",
       "date": "2026-12-26",
       "items": [
