@@ -27,8 +27,11 @@ top bar can be dragged from its buttons and search field. It posts
 `SC_MOVE | HTCAPTION` and, when that move loop ends, reports the left-button
 release the loop consumed as a GPUI mouse up.
 
-`gradient_color` in `src/shaders.hlsl` draws nothing for backgrounds it doesn't know (glass and
-the light of a film exist only in the WGPU renderer) instead of an undefined colour.
+Water, the light of a film and glass are drawn as by the WGPU renderer: `src/shaders.hlsl` has the
+shaders of `gpui-pre-wgpu/src/shaders.wgsl` in HLSL (change both), `draw_glass` in
+`src/directx_renderer.rs` copies what lies below each piece first. A device that can't make the
+glass pipelines falls back to plain panes. Backgrounds the shader doesn't know draw nothing instead
+of an undefined colour.
 
 Every change is marked with "Stream Tube patch". Drop this folder and the
 `[patch.crates-io]` entry in `Cargo.toml` once upstream handles bidi text and touchscreen scrolling.

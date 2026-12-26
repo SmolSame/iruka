@@ -27,6 +27,8 @@ pub(crate) const DISABLE_DIRECT_COMPOSITION: &str = "GPUI_DISABLE_DIRECT_COMPOSI
 const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 // This configuration is used for MSAA rendering on paths only, and it's guaranteed to be supported by DirectX 11.
 const PATH_MULTISAMPLE_COUNT: u32 = 4;
+/// Stream Tube patch: up to this blur glass reads the whole copy, as `GLASS_SHARP` in the shader.
+const GLASS_SHARP: f32 = 3.0;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 pub(crate) struct FontInfo {
@@ -43,6 +45,8 @@ pub(crate) struct DirectXRenderer {
     resources: Option<DirectXResources>,
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
+    /// Stream Tube patch: `None` on a device that can't draw glass.
+    glass: Option<GlassPipelines>,
     direct_composition: Option<DirectComposition>,
     font_info: &'static FontInfo,
 
@@ -81,6 +85,9 @@ struct DirectXResources {
 
     // Cached viewport
     viewport: D3D11_VIEWPORT,
+
+    // Stream Tube patch: made when the first piece of glass is drawn
+    glass: Option<GlassTextures>,
 }
 
 struct DirectXRenderPipelines {
@@ -94,9 +101,32 @@ struct DirectXRenderPipelines {
     poly_sprites: PipelineState<PolychromeSprite>,
 }
 
+/// Stream Tube patch: room for what lies below pieces of glass.
+struct GlassTextures {
+    /// As large as the window.
+    whole: ID3D11Texture2D,
+    whole_view: Option<ID3D11ShaderResourceView>,
+    /// A quarter of that each way, for glass that blurs.
+    small_view: Option<ID3D11ShaderResourceView>,
+    small_target: Option<ID3D11RenderTargetView>,
+    small_viewport: D3D11_VIEWPORT,
+}
+
+/// Stream Tube patch: draws the scene's quads (from the quad pipeline's buffer) as glass.
+struct GlassPipelines {
+    vertex: ID3D11VertexShader,
+    fragment: ID3D11PixelShader,
+    blend: ID3D11BlendState,
+    shrink_vertex: ID3D11VertexShader,
+    shrink_fragment: ID3D11PixelShader,
+    /// Replaces what was there.
+    shrink_blend: ID3D11BlendState,
+}
+
 struct DirectXGlobalElements {
     global_params_buffer: Option<ID3D11Buffer>,
     batch_params_buffer: Option<ID3D11Buffer>,
+    film_light_buffer: Option<ID3D11Buffer>,
     sampler: Option<ID3D11SamplerState>,
 }
 
@@ -170,6 +200,7 @@ impl DirectXRenderer {
             .context("Creating DirectX global elements")?;
         let pipelines = DirectXRenderPipelines::new(&devices.device)
             .context("Creating DirectX render pipelines")?;
+        let glass = GlassPipelines::for_device(&devices.device);
 
         let direct_composition = if disable_direct_composition {
             None
@@ -189,6 +220,7 @@ impl DirectXRenderer {
             resources: Some(resources),
             globals,
             pipelines,
+            glass,
             direct_composition,
             font_info: Self::get_font_info(),
             width: 1,
@@ -220,6 +252,12 @@ impl DirectXRenderer {
                 _pad: [0; 3],
             }],
         )?;
+        // Stream Tube patch
+        update_buffer(
+            device_context,
+            self.globals.film_light_buffer.as_ref().unwrap(),
+            &[gpui::film_light::get()],
+        )?;
         unsafe {
             device_context.ClearRenderTargetView(
                 resources
@@ -237,6 +275,8 @@ impl DirectXRenderer {
                 .VSSetConstantBuffers(1, Some(slice::from_ref(&self.globals.batch_params_buffer)));
             device_context
                 .PSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
+            device_context
+                .PSSetConstantBuffers(2, Some(slice::from_ref(&self.globals.film_light_buffer)));
         }
         Ok(())
     }
@@ -300,6 +340,7 @@ impl DirectXRenderer {
             .context("Creating DirectXGlobalElements")?;
         let pipelines = DirectXRenderPipelines::new(&devices.device)
             .context("Creating DirectXRenderPipelines")?;
+        let glass = GlassPipelines::for_device(&devices.device);
 
         let direct_composition = if disable_direct_composition {
             None
@@ -322,6 +363,7 @@ impl DirectXRenderer {
         self.resources = Some(resources);
         self.globals = globals;
         self.pipelines = pipelines;
+        self.glass = glass;
         self.direct_composition = direct_composition;
         self.skip_draws = true;
         Ok(())
@@ -368,7 +410,7 @@ impl DirectXRenderer {
                 .map(|annotation| Annotation::new(annotation, HSTRING::from(batch.label())));
             match batch {
                 PrimitiveBatch::Shadows(range) => self.draw_shadows(range.start, range.len()),
-                PrimitiveBatch::Quads(range) => self.draw_quads(range.start, range.len()),
+                PrimitiveBatch::Quads(range) => self.draw_quads_and_glass(&scene.quads, range),
                 PrimitiveBatch::Paths(range) => {
                     let paths = &scene.paths[range];
                     self.draw_paths_to_intermediate(paths)?;
@@ -610,6 +652,107 @@ impl DirectXRenderer {
             start as u32,
             len as u32,
         )
+    }
+
+    /// Stream Tube patch: quads as they are, and those that are glass from a copy of what has
+    /// been drawn so far.
+    fn draw_quads_and_glass(&mut self, quads: &[Quad], range: std::ops::Range<usize>) -> Result<()> {
+        let is_glass = |quad: &Quad| quad.border_style == BorderStyle::Glass;
+        if self.glass.is_none() || !quads[range.clone()].iter().any(is_glass) {
+            return self.draw_quads(range.start, range.len());
+        }
+        let mut start = range.start;
+        while start < range.end {
+            // plain quads, or pieces of glass of one order: those don't overlap, so one copy
+            // serves them all
+            let first = &quads[start];
+            let glass = is_glass(first);
+            let end = quads[start..range.end]
+                .iter()
+                .position(|quad| is_glass(quad) != glass || glass && quad.order != first.order)
+                .map_or(range.end, |n| start + n);
+            if glass {
+                self.draw_glass(&quads[start..end], start)?;
+            } else {
+                self.draw_quads(start, end - start)?;
+            }
+            start = end;
+        }
+        Ok(())
+    }
+
+    fn draw_glass(&mut self, pieces: &[Quad], first: usize) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_mut().context("resources missing")?;
+        let pipelines = self.glass.as_ref().context("glass pipelines missing")?;
+        let context = &devices.device_context;
+        if resources.glass.is_none() {
+            resources.glass = Some(GlassTextures::new(&devices.device, self.width, self.height)?);
+        }
+        let textures = resources.glass.as_ref().context("glass textures missing")?;
+        let target = resources.render_target.as_ref().context("render target missing")?;
+        let batch = self.globals.batch_params_buffer.as_ref().context("batch params buffer missing")?;
+        let quads = &self.pipelines.quad_pipeline.view;
+
+        for quad in pieces {
+            // the whole piece, not only its visible part: the edge reads from further in
+            let within = |v: f32, most: u32| v.clamp(0., most as f32) as u32;
+            let area = D3D11_BOX {
+                left: within(quad.bounds.origin.x.0.floor(), self.width),
+                top: within(quad.bounds.origin.y.0.floor(), self.height),
+                front: 0,
+                right: within(quad.bounds.right().0.ceil(), self.width),
+                bottom: within(quad.bounds.bottom().0.ceil(), self.height),
+                back: 1,
+            };
+            if area.right > area.left && area.bottom > area.top {
+                unsafe {
+                    context.CopySubresourceRegion(&textures.whole, 0, area.left, area.top, 0, target, 0, Some(&area));
+                }
+            }
+        }
+
+        let blurs = |quad: &Quad| quad.background.glass_blur() > GLASS_SHARP;
+        unsafe {
+            context.PSSetSamplers(0, Some(slice::from_ref(&self.globals.sampler)));
+            if pieces.iter().any(blurs) {
+                // the small copy can't be read and drawn into at the same time
+                context.PSSetShaderResources(0, Some(&[None]));
+                context.VSSetShaderResources(0, Some(&[None]));
+                context.OMSetRenderTargets(Some(slice::from_ref(&textures.small_target)), None);
+                context.RSSetViewports(Some(slice::from_ref(&textures.small_viewport)));
+                set_pipeline_state(
+                    context,
+                    slice::from_ref(quads),
+                    D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+                    &pipelines.shrink_vertex,
+                    &pipelines.shrink_fragment,
+                    &pipelines.shrink_blend,
+                );
+                context.PSSetShaderResources(0, Some(slice::from_ref(&textures.whole_view)));
+                for (i, _) in pieces.iter().enumerate().filter(|(_, quad)| blurs(quad)) {
+                    update_batch_start(context, batch, (first + i) as u32)?;
+                    context.DrawInstanced(4, 1, 0, 0);
+                }
+                context.OMSetRenderTargets(Some(slice::from_ref(&resources.render_target_view)), None);
+                context.RSSetViewports(Some(slice::from_ref(&resources.viewport)));
+            }
+            set_pipeline_state(
+                context,
+                slice::from_ref(quads),
+                D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+                &pipelines.vertex,
+                &pipelines.fragment,
+                &pipelines.blend,
+            );
+            for (i, quad) in pieces.iter().enumerate() {
+                let below = if blurs(quad) { &textures.small_view } else { &textures.whole_view };
+                context.PSSetShaderResources(0, Some(slice::from_ref(below)));
+                update_batch_start(context, batch, (first + i) as u32)?;
+                context.DrawInstanced(4, 1, 0, 0);
+            }
+        }
+        Ok(())
     }
 
     fn draw_paths_to_intermediate(&mut self, paths: &[Path<ScaledPixels>]) -> Result<()> {
@@ -909,6 +1052,7 @@ impl DirectXResources {
             path_intermediate_msaa_view,
             path_intermediate_srv,
             viewport,
+            glass: None,
         })
     }
 
@@ -935,7 +1079,62 @@ impl DirectXResources {
         self.path_intermediate_msaa_view = path_intermediate_msaa_view;
         self.path_intermediate_srv = path_intermediate_srv;
         self.viewport = viewport;
+        self.glass = None;
         Ok(())
+    }
+}
+
+// Stream Tube patch
+impl GlassTextures {
+    fn new(device: &ID3D11Device, width: u32, height: u32) -> Result<Self> {
+        let (whole, whole_view) = create_path_intermediate_texture(device, width, height)?;
+        let (small_width, small_height) = (width.div_ceil(4), height.div_ceil(4));
+        let (small, small_view) = create_path_intermediate_texture(device, small_width, small_height)?;
+        let mut small_target = None;
+        unsafe { device.CreateRenderTargetView(&small, None, Some(&mut small_target))? };
+        Ok(Self {
+            whole,
+            whole_view,
+            small_view,
+            small_target,
+            small_viewport: D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: small_width as f32,
+                Height: small_height as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            },
+        })
+    }
+}
+
+// Stream Tube patch
+impl GlassPipelines {
+    /// `None`, with the app told to do without glass, when the device can't make them.
+    fn for_device(device: &ID3D11Device) -> Option<Self> {
+        let made = Self::new(device).context("Creating the glass pipelines").log_err();
+        if made.is_none() {
+            gpui::set_no_glass();
+        }
+        made
+    }
+
+    fn new(device: &ID3D11Device) -> Result<Self> {
+        let vertex = |module| create_vertex_shader(device, RawShaderBytes::new(module, ShaderTarget::Vertex)?.as_bytes());
+        let fragment = |module| create_fragment_shader(device, RawShaderBytes::new(module, ShaderTarget::Fragment)?.as_bytes());
+        let mut replace = D3D11_BLEND_DESC::default();
+        replace.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+        let mut shrink_blend = None;
+        unsafe { device.CreateBlendState(&replace, Some(&mut shrink_blend))? };
+        Ok(Self {
+            vertex: vertex(ShaderModule::Glass)?,
+            fragment: fragment(ShaderModule::Glass)?,
+            blend: create_blend_state(device)?,
+            shrink_vertex: vertex(ShaderModule::GlassShrink)?,
+            shrink_fragment: fragment(ShaderModule::GlassShrink)?,
+            shrink_blend: shrink_blend.context("no blend state")?,
+        })
     }
 }
 
@@ -1038,6 +1237,7 @@ impl DirectXGlobalElements {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         let global_params_buffer = create_constant_buffer::<GlobalParams>(device)?;
         let batch_params_buffer = create_constant_buffer::<BatchParams>(device)?;
+        let film_light_buffer = create_constant_buffer::<gpui::film_light::Grid>(device)?;
 
         let sampler = unsafe {
             let desc = D3D11_SAMPLER_DESC {
@@ -1060,6 +1260,7 @@ impl DirectXGlobalElements {
         Ok(Self {
             global_params_buffer,
             batch_params_buffer,
+            film_light_buffer,
             sampler,
         })
     }
@@ -1716,6 +1917,8 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        Glass,
+        GlassShrink,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1788,6 +1991,14 @@ pub(crate) mod shader_resources {
                 ShaderModule::PolychromeSprite => match target {
                     ShaderTarget::Vertex => POLYCHROME_SPRITE_VERTEX_BYTES,
                     ShaderTarget::Fragment => POLYCHROME_SPRITE_FRAGMENT_BYTES,
+                },
+                ShaderModule::Glass => match target {
+                    ShaderTarget::Vertex => GLASS_VERTEX_BYTES,
+                    ShaderTarget::Fragment => GLASS_FRAGMENT_BYTES,
+                },
+                ShaderModule::GlassShrink => match target {
+                    ShaderTarget::Vertex => GLASS_SHRINK_VERTEX_BYTES,
+                    ShaderTarget::Fragment => GLASS_SHRINK_FRAGMENT_BYTES,
                 },
             };
             Self { inner: bytes }
@@ -1869,6 +2080,8 @@ pub(crate) mod shader_resources {
                 ShaderModule::MonochromeSprite => "monochrome_sprite",
                 ShaderModule::SubpixelSprite => "subpixel_sprite",
                 ShaderModule::PolychromeSprite => "polychrome_sprite",
+                ShaderModule::Glass => "glass",
+                ShaderModule::GlassShrink => "glass_shrink",
             }
         }
     }
@@ -2054,5 +2267,120 @@ mod dxgi {
             (number >> 16) & 0xFFFF,
             number & 0xFFFF
         ))
+    }
+}
+
+// Stream Tube patch
+#[cfg(all(test, feature = "test-support"))]
+mod glass_tests {
+    use super::*;
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_POPUP},
+        core::w,
+    };
+
+    fn renderer(width: i32, height: i32) -> Result<DirectXRenderer> {
+        let hwnd = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("glass"), WS_POPUP, 0, 0, width, height, None, None, None, None)?
+        };
+        let mut renderer = DirectXRenderer::new(hwnd, &DirectXDevices::new()?, true)?;
+        renderer.resize(size(DevicePixels(width), DevicePixels(height)))?;
+        assert!(renderer.glass.is_some());
+        Ok(renderer)
+    }
+
+    fn quad(x: f32, y: f32, width: f32, height: f32, background: impl Into<Background>) -> Quad {
+        let bounds = Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(y)),
+            size: size(ScaledPixels(width), ScaledPixels(height)),
+        };
+        Quad {
+            order: 0,
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask: ContentMask { bounds },
+            background: background.into(),
+            border_color: transparent_black(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        }
+    }
+
+    fn glass(x: f32, y: f32, width: f32, height: f32, tint: Hsla, bend: f32, band: f32, blur: f32, rainbow: f32) -> Quad {
+        Quad { border_style: BorderStyle::Glass, ..quad(x, y, width, height, Background::glass(tint, bend, band, blur, rainbow, 1.)) }
+    }
+
+    /// As the test of the same name of the WGPU renderer.
+    // gpui has a `test` of its own
+    #[::core::prelude::v1::test]
+    fn glass_shows_what_lies_below() -> Result<()> {
+        let mut renderer = renderer(128, 64)?;
+        for blur in [0.0, 16.0] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(quad(0.0, 0.0, 64.0, 64.0, red()));
+            scene.insert_primitive(quad(64.0, 0.0, 64.0, 64.0, blue()));
+            scene.insert_primitive(glass(16.0, 8.0, 96.0, 48.0, transparent_black(), 0., 1., blur, 0.));
+            scene.finish();
+            let image = renderer.render_to_image(&scene, WindowBackgroundAppearance::Opaque)?;
+            let at = |x, y| image.get_pixel(x, y).0;
+            let like = |x, y, want: [u8; 4]| {
+                assert!(at(x, y).iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 2), "{x},{y} at blur {blur}: {:?}", at(x, y));
+            };
+            like(4, 32, [255, 0, 0, 255]);
+            like(124, 32, [0, 0, 255, 255]);
+            like(30, 32, [255, 0, 0, 255]);
+            like(98, 32, [0, 0, 255, 255]);
+            if blur == 0.0 {
+                like(63, 32, [255, 0, 0, 255]);
+            } else {
+                assert!(at(63, 32)[0] > 40 && at(63, 32)[2] > 40, "{:?}", at(63, 32));
+            }
+        }
+        Ok(())
+    }
+
+    /// Water, a film's light and three pieces of glass on one picture, written to
+    /// `GPUI_GLASS_PICTURE` to be looked at (or compared with the WGPU renderer's).
+    #[::core::prelude::v1::test]
+    fn a_whole_scene_is_drawn() -> Result<()> {
+        let mut renderer = renderer(640, 400)?;
+        let mut grid = gpui::film_light::DARK;
+        for (i, cell) in grid.iter_mut().enumerate() {
+            let x = (i % gpui::film_light::COLUMNS) as f32 / 11.;
+            *cell = [1. - x, 0.15, x, 0.];
+        }
+        gpui::film_light::set(&grid);
+        let image = renderer.render_to_image(&whole_scene(), WindowBackgroundAppearance::Opaque)?;
+        gpui::film_light::set(&gpui::film_light::DARK);
+        if let Ok(path) = std::env::var("GPUI_GLASS_PICTURE") {
+            image.save(path)?;
+        }
+        let at = |x, y| image.get_pixel(x, y).0;
+        // the film's light is red on the left and blue on the right
+        assert!(at(40, 280)[0] > at(40, 280)[2] && at(280, 280)[2] > at(280, 280)[0], "{:?} {:?}", at(40, 280), at(280, 280));
+        // the water is no plain colour
+        assert_ne!(at(400, 30), at(600, 380));
+        Ok(())
+    }
+
+    fn whole_scene() -> Scene {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(0., 0., 640., 400., hsla(0.63, 0.35, 0.1, 1.)));
+        scene.insert_primitive(quad(320., 0., 320., 400., Background::water(hsla(0.55, 0.8, 0.6, 1.), hsla(0.78, 0.7, 0.65, 1.), 0.6, 1.)));
+        scene.insert_primitive(quad(0., 180., 320., 220., Background::film_light(0.2, 0.2, 0.9, false)));
+        for n in 0..16 {
+            scene.insert_primitive(quad(n as f32 * 40., 40., 20., 100., hsla(n as f32 / 16., 0.8, 0.55, 1.)));
+        }
+        let mut order = 0;
+        for (x, blur, rainbow) in [(30., 0., 0.), (230., 2., 1.), (430., 14., 0.5)] {
+            let mut piece = glass(x, 60., 170., 60., hsla(0.62, 0.3, 0.9, 0.12), 24., 18., blur, rainbow);
+            piece.corner_radii = Corners::all(ScaledPixels(24.));
+            piece.border_color = hsla(0., 0., 1., 0.7);
+            order += 1;
+            piece.order = order;
+            scene.insert_primitive(piece);
+        }
+        scene.finish();
+        scene
     }
 }

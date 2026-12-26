@@ -3,7 +3,7 @@ name: Windows build
 on:
   push:
     branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "build.rs", "assets/**", "installer/**", ".github/workflows/windows.yml"]
+    paths: ["src/**", "vendor/**", "topics/**", "whats-new/**", "Cargo.toml", "Cargo.lock", "build.rs", "assets/**", "installer/**", ".github/workflows/windows.yml"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -47,6 +47,23 @@ jobs:
 
       - name: Test
         run: cargo test --release --locked
+
+      # draws glass, water and a film's light with Direct3D and checks the picture
+      - name: Test the drawing
+        shell: pwsh
+        env:
+          GPUI_GLASS_PICTURE: ${{ github.workspace }}\glass.png
+          CARGO_TARGET_DIR: ${{ github.workspace }}\target\drawing
+        run: |
+          Copy-Item Cargo.lock vendor/gpui-pre-windows/
+          cargo test --manifest-path vendor/gpui-pre-windows/Cargo.toml --config "patch.crates-io.gpui-pre.path='vendor/gpui-pre'" --features test-support glass_tests
+          if ($LASTEXITCODE -ne 0) { throw "drawing failed" }
+          Remove-Item vendor/gpui-pre-windows/Cargo.lock
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-drawing
+          path: glass.png
 
       - name: Get libmpv
         if: inputs.package

@@ -132,7 +132,7 @@ pub fn set_no_glass() {
 
 /// Whether [`crate::Glass`] is drawn as glass, not as a mere tint.
 pub fn draws_glass() -> bool {
-    cfg!(any(target_os = "linux", target_os = "android")) && !NO_GLASS.load(std::sync::atomic::Ordering::Relaxed)
+    cfg!(any(target_os = "linux", target_os = "android", target_os = "windows")) && !NO_GLASS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 static HUSKS_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

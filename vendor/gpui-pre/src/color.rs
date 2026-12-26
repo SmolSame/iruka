@@ -803,8 +803,8 @@ impl Background {
     }
 
     /// Light in water: two colours in soft pools and three swells across the whole quad, on
-    /// a clear ground. `strength` is the most it covers, `phase` moves the swells. Only the
-    /// WGPU renderer knows it.
+    /// a clear ground. `strength` is the most it covers, `phase` moves the swells. The Metal
+    /// renderer doesn't know it.
     pub fn water(colour: Hsla, second: Hsla, strength: f32, phase: f32) -> Self {
         Self {
             tag: BackgroundTag::Water,
@@ -820,7 +820,7 @@ impl Background {
     /// The light of the film in [`crate::film_light`] around the place it is shown in: `sides`
     /// and `ends` are how much of the quad's width and height lies beside and above (or below)
     /// the film. `strength` is how bright it gets; on a `pale` page it dyes instead of shining.
-    /// Follows the light without being painted again. Only the WGPU renderer knows it.
+    /// Follows the light without being painted again. The Metal renderer doesn't know it.
     pub fn film_light(sides: f32, ends: f32, strength: f32, pale: bool) -> Self {
         let mark = Hsla { h: 0., s: 0., l: 1., a: 1. };
         Self {

@@ -14,6 +14,11 @@ cbuffer BatchParams: register(b1) {
     uint3 batch_pad;
 };
 
+// Stream Tube patch: the colours a film sheds, 12 cells across and 8 down
+cbuffer FilmLight: register(b2) {
+    float4 film_cells[96];
+};
+
 Texture2D<float4> t_sprite: register(t0);
 SamplerState s_sprite: register(s0);
 
@@ -315,9 +320,13 @@ float quad_sdf(float2 pt, Bounds bounds, Corners corner_radii) {
 }
 
 GradientColor prepare_gradient_color(uint tag, uint color_space, Hsla solid, LinearColorStop colors[2]) {
-    GradientColor output;
+    GradientColor output = (GradientColor)0;
     if (tag == 0 || tag == 2 || tag == 3) {
         output.solid = hsla_to_rgba(solid);
+    } else if (tag == 5 || tag == 6) {
+        // Stream Tube patch: water and the light of a film
+        output.color0 = hsla_to_rgba(colors[0].color);
+        output.color1 = hsla_to_rgba(colors[1].color);
     } else if (tag == 1) {
         output.color0 = hsla_to_rgba(colors[0].color);
         output.color1 = hsla_to_rgba(colors[1].color);
@@ -338,6 +347,95 @@ float2x2 rotate2d(float angle) {
     float s = sin(angle);
     float c = cos(angle);
     return float2x2(c, -s, s, c);
+}
+
+// Stream Tube patch: water, the light of a film and (further down) glass are the shaders of
+// vendor/gpui-pre-wgpu/src/shaders.wgsl in HLSL. A change to one belongs in the other.
+
+float grain(float2 at) {
+    // finer than one step of the screen's colours, against banding
+    return (frac(52.9829189 * frac(dot(at, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+}
+
+float pool(float2 at, float2 center, float radius) {
+    float2 away = (at - center) / radius;
+    return exp(-dot(away, away));
+}
+
+// Light from above, pools of two colours, and three swells with a crisp crest: something for
+// the glass over it to bend.
+float4 water(float2 at, float2 size, float strength, float phase, float4 color0, float4 color1) {
+    float2 p = at / size.y;
+    float wide = size.x / size.y;
+    float first = 0.55 * (1.0 - smoothstep(0.0, 0.8, p.y)) + 0.5 * pool(p, float2(0.08 * wide, 0.85), 0.5);
+    float second = 0.75 * pool(p, float2(0.88 * wide, 0.16), 0.5) + 0.6 * pool(p, float2(0.52 * wide, 1.06), 0.45);
+    [unroll]
+    for (int i = 0; i < 3; i++) {
+        float n = float(i);
+        float crest = 0.42 + 0.2 * n + (0.034 - 0.006 * n) * sin(p.x * (3.4 + 1.1 * n) + n * 2.1 + phase * (0.6 + 0.5 * n));
+        float below = (p.y - crest) * size.y;
+        // a step that fades away downwards, and light on the crest
+        first += smoothstep(-0.7, 0.7, below) * exp(-max(below, 0.0) / (0.22 * size.y)) * 0.2;
+        first += exp(-abs(below) / 1.6) * 0.12;
+    }
+    float all_light = first + second;
+    return float4((color0.rgb * first + color1.rgb * second) / max(all_light, 0.001), saturate(strength * all_light + grain(at) * strength));
+}
+
+// The film's cells as one smooth surface (cubic B-spline), `at` from 0 to 1.
+float3 film_colour(float2 at) {
+    float2 p = at * float2(12.0, 8.0) - 0.5;
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    float2 g = 1.0 - f;
+    float4 wx = float4(g.x * g.x * g.x, 4.0 - 3.0 * f.x * f.x * (2.0 - f.x), 4.0 - 3.0 * g.x * g.x * (2.0 - g.x), f.x * f.x * f.x);
+    float4 wy = float4(g.y * g.y * g.y, 4.0 - 3.0 * f.y * f.y * (2.0 - f.y), 4.0 - 3.0 * g.y * g.y * (2.0 - g.y), f.y * f.y * f.y);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (int j = 0; j < 4; j++) {
+        int y = clamp(int(cell.y) + j - 1, 0, 7);
+        [unroll]
+        for (int i = 0; i < 4; i++) {
+            int x = clamp(int(cell.x) + i - 1, 0, 11);
+            sum += film_cells[y * 12 + x].rgb * (wx[i] * wy[j]);
+        }
+    }
+    return sum / 36.0;
+}
+
+// The light a film sheds around itself. Each place gets it from the part of the film next to
+// it, further away from deeper and deeper inside, so the colours run into each other.
+float4 film_light(float2 at, float2 size, float2 beside, float strength) {
+    float2 margin = beside * size;
+    float2 film = size - 2.0 * margin;
+    float2 p = at - margin;
+    float2 edge = clamp(p, float2(0.0, 0.0), film);
+    float2 away = p - edge;
+    float far_away = length(away) / film.y;
+    // the film itself covers this; its round corners don't
+    float inside = min(min(p.x, film.x - p.x), min(p.y, film.y - p.y));
+    if (inside > 40.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float3 close_by = film_colour(edge / film);
+    float3 deep = film_colour(clamp((edge - away * 0.8) / film, float2(0.0, 0.0), float2(1.0, 1.0)));
+    float3 colour = sqrt(max(lerp(close_by, deep, 0.75 * smoothstep(0.0, 0.45, far_away)), 0.0));
+    float grey = dot(colour, GRAYSCALE_FACTORS);
+    colour = max(lerp(float3(grey, grey, grey), colour, 1.3), float3(0.0, 0.0, 0.0));
+    // bright at the edge, a long tail, and nothing left where the quad ends
+    float2 rim = min(at, size - at) / max(margin, float2(1.0, 1.0));
+    float fall = (0.62 * exp(-far_away * 3.2) + 0.38 * exp(-far_away * 9.0)) * smoothstep(0.0, 0.75, min(rim.x, rim.y));
+    float most = max(max(colour.r, colour.g), max(colour.b, 0.001));
+    float least = min(colour.r, min(colour.g, colour.b));
+    if (strength > 0.0) {
+        // light: as much of it as the film is bright
+        return float4(min(colour / most, float3(1.0, 1.0, 1.0)), saturate(most * fall * strength + grain(at)));
+    }
+    // on a pale page light can't be seen, its hue can; a dark or grey scene leaves it clean
+    float3 hue = colour / most;
+    float deepness = (most - least) / most;
+    float much = fall * -strength * sqrt(most) * (0.25 + 0.75 * smoothstep(0.0, 0.5, deepness));
+    return float4(min(lerp(hue, colour, 0.25), float3(1.0, 1.0, 1.0)), saturate(much + grain(at)));
 }
 
 float4 gradient_color(Background background,
@@ -436,8 +534,17 @@ float4 gradient_color(Background background,
             color.a *= saturate(should_be_colored);
             break;
         }
+        case 5: // Stream Tube patch
+            color = water(position - bounds.origin, bounds.size,
+                background.colors[0].percentage, background.gradient_angle_or_pattern_height, color0, color1);
+            break;
+        case 6: // Stream Tube patch
+            color = film_light(position - bounds.origin, bounds.size,
+                float2(background.colors[0].percentage, background.colors[1].percentage),
+                background.gradient_angle_or_pattern_height);
+            color.a *= color0.a;
+            break;
         default:
-            // water, glass and the light of a film are only drawn by the WGPU renderer
             color = float4(0.0, 0.0, 0.0, 0.0);
             break;
     }
@@ -1269,4 +1376,172 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     }
     color.a *= sprite.opacity * saturate(0.5 - distance);
     return color;
+}
+
+/*
+**
+**              Glass (Stream Tube patch)
+**
+*/
+
+// A quad whose `border_style` is 2. What lies below it was copied to `t_sprite` (whole, or
+// at a quarter of its size when it is to be blurred), at the same place as in the target.
+//   background.solid           tint
+//   background.colors[0].color bend, band and blur in pixels, rainbow
+//   background.colors[0].percentage  opacity of the whole piece
+//   border_color               light on the edge
+
+static const float GLASS_SHARP = 3.0;
+
+struct GlassVertexOutput {
+    nointerpolation uint quad_id: TEXCOORD0;
+    float4 position: SV_Position;
+    nointerpolation float4 tint: COLOR0;
+    nointerpolation float4 rim: COLOR1;
+    float4 clip_distance: SV_ClipDistance;
+};
+
+struct GlassFragmentInput {
+    nointerpolation uint quad_id: TEXCOORD0;
+    float4 position: SV_Position;
+    nointerpolation float4 tint: COLOR0;
+    nointerpolation float4 rim: COLOR1;
+};
+
+struct GlassShrinkOutput {
+    nointerpolation uint quad_id: TEXCOORD0;
+    float4 position: SV_Position;
+};
+
+GlassVertexOutput glass_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    uint quad_id = batch_start_index + instance_id;
+    Quad quad = quads[quad_id];
+    GlassVertexOutput output;
+    output.position = to_device_position(unit_vertex, quad.bounds);
+    output.quad_id = quad_id;
+    output.clip_distance = distance_from_clip_rect(unit_vertex, quad.bounds, quad.content_mask);
+    output.tint = hsla_to_rgba(quad.background.solid);
+    output.rim = hsla_to_rgba(quad.border_color);
+    return output;
+}
+
+GlassShrinkOutput glass_shrink_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    GlassShrinkOutput output;
+    output.quad_id = batch_start_index + instance_id;
+    // the whole piece, not only its visible part: the edge reads from further in
+    output.position = to_device_position(unit_vertex, quads[output.quad_id].bounds);
+    return output;
+}
+
+// The copy at a quarter of its size: each pixel is the mean of the 16 it stands for.
+float4 glass_shrink_fragment(GlassShrinkOutput input): SV_Target {
+    Bounds bounds = quads[input.quad_id].bounds;
+    float2 low = bounds.origin + 0.5;
+    float2 high = bounds.origin + bounds.size - 0.5;
+    float2 at = input.position.xy * 4.0;
+    float4 sum = t_sprite.SampleLevel(s_sprite, clamp(at + float2(-1.0, -1.0), low, high) / global_viewport_size, 0.0);
+    sum += t_sprite.SampleLevel(s_sprite, clamp(at + float2(1.0, -1.0), low, high) / global_viewport_size, 0.0);
+    sum += t_sprite.SampleLevel(s_sprite, clamp(at + float2(-1.0, 1.0), low, high) / global_viewport_size, 0.0);
+    sum += t_sprite.SampleLevel(s_sprite, clamp(at + float2(1.0, 1.0), low, high) / global_viewport_size, 0.0);
+    return sum * 0.25;
+}
+
+float3 glass_below(float2 at, Bounds bounds, float blur) {
+    // a blurred copy has pixels four wide: stay clear of those half outside
+    float edge = blur > GLASS_SHARP ? 2.0 : 0.5;
+    float2 low = bounds.origin + edge;
+    float2 high = max(low, bounds.origin + bounds.size - edge);
+    float4 sum = t_sprite.SampleLevel(s_sprite, clamp(at, low, high) / global_viewport_size, 0.0);
+    [branch]
+    if (blur > 0.25) {
+        // points spread evenly over a disc, nearer ones counting for more
+        float weight = 1.0;
+        [loop]
+        for (int i = 1; i < 16; i++) {
+            float away = sqrt(float(i) / 15.0);
+            float turn = float(i) * 2.399963;
+            float w = 1.0 - 0.75 * away * away;
+            float2 spot = at + float2(cos(turn), sin(turn)) * away * blur;
+            sum += w * t_sprite.SampleLevel(s_sprite, clamp(spot, low, high) / global_viewport_size, 0.0);
+            weight += w;
+        }
+        sum /= weight;
+    }
+    // a see-through window: the colour itself, without its alpha
+    return sum.rgb / max(sum.a, 0.004);
+}
+
+float glass_brightness(float3 color) {
+    return dot(color, float3(0.30, 0.59, 0.11));
+}
+
+float4 glass_fragment(GlassFragmentInput input): SV_Target {
+    Quad quad = quads[input.quad_id];
+    float2 half_size = quad.bounds.size / 2.0;
+    float2 from_center = input.position.xy - quad.bounds.origin - half_size;
+    float radius = pick_corner_radius(from_center, quad.corner_radii);
+    float2 to_corner = abs(from_center) - half_size + radius;
+    float inside = -quad_sdf_impl(to_corner, radius);
+    float coverage = saturate(0.5 + inside) * quad.background.colors[0].percentage;
+    if (coverage <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    // which way the nearest edge faces
+    float2 side = float2(from_center.x >= 0.0 ? 1.0 : -1.0, from_center.y >= 0.0 ? 1.0 : -1.0);
+    float2 facing = float2(0.0, 0.0);
+    if (to_corner.x > 0.0 && to_corner.y > 0.0) {
+        facing = to_corner / max(length(to_corner), 0.0001) * side;
+    } else if (to_corner.x > to_corner.y) {
+        facing.x = side.x;
+    } else {
+        facing.y = side.y;
+    }
+
+    // The edge is a quarter of a circle in section: steep outside, flat where it meets the
+    // rest. Light going through leans inwards by as much as the glass is steep.
+    Hsla optics = quad.background.colors[0].color;
+    float band = max(optics.s, 1.0);
+    float rest = 1.0 - saturate(inside / band);
+    float steep = 1.0 - sqrt(max(0.0, 1.0 - rest * rest));
+    float blur = optics.l;
+    float3 color;
+    // and the whole piece enlarges a little, as a lens does
+    float2 lean = facing * steep * optics.h + clamp(from_center * 0.07, float2(-14.0, -14.0), float2(14.0, 14.0)) * min(1.0, optics.h / 24.0);
+    [branch]
+    if (optics.a > 0.0 && steep * optics.h > 0.5) {
+        float split = 0.22 * optics.a;
+        color.r = glass_below(input.position.xy - lean * (1.0 - split), quad.bounds, blur).r;
+        color.g = glass_below(input.position.xy - lean, quad.bounds, blur).g;
+        color.b = glass_below(input.position.xy - lean * (1.0 + split), quad.bounds, blur).b;
+    } else {
+        color = glass_below(input.position.xy - lean, quad.bounds, blur);
+    }
+    // glass deepens colours a little, which keeps a tinted piece from looking grey
+    float grey = glass_brightness(color);
+    color = saturate(lerp(float3(grey, grey, grey), color, 1.25));
+    // Words stay readable over any picture: pale glass lifts what is dark below it, dark
+    // glass holds back what is bright, both keeping the colour.
+    float brightness = glass_brightness(color);
+    bool pale = glass_brightness(input.tint.rgb) > 0.5;
+    float help = min(1.0, input.tint.a * 6.0);
+    if (pale) {
+        color = saturate(color + 0.46 * help * (1.0 - brightness));
+    } else {
+        color = color * (1.0 - 0.5 * help * brightness);
+    }
+    color = lerp(color, input.tint.rgb, input.tint.a);
+
+    // light from the upper left: a thin line where the edge faces it, a fainter one opposite,
+    // and a glow that fades inwards
+    float lit = dot(facing, float2(-0.55, -0.835));
+    float edge_line = 1.0 - smoothstep(0.7, 1.9, inside);
+    float glint = pow(abs(lit), 6.0) * (lit > 0.0 ? 0.6 : 0.35) * smoothstep(1.4, 2.6, inside) * (1.0 - smoothstep(2.6, 5.0, inside));
+    float light = edge_line * (0.28 + 0.72 * pow(abs(lit), 1.6) * (lit > 0.0 ? 1.0 : 0.7)) + 0.24 * rest * rest * max(lit, 0.0) + glint;
+    // the side away from the light lies in its own shade, and a fine line closes the shape
+    float shade = 0.2 * rest * rest * max(-lit, 0.0) + (pale ? 0.2 : 0.0) * (1.0 - smoothstep(0.3, 1.3, inside));
+    color = lerp(color * (1.0 - shade * input.rim.a), input.rim.rgb, saturate(light * input.rim.a));
+    return float4(color, coverage);
 }
