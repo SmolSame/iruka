@@ -88,28 +88,6 @@ fn now() -> Option<Now> {
     run(&["current"]).filter(|(code, _)| *code == 0).and_then(|(_, out)| parse(&out))
 }
 
-/// The last YouTube song Fuka played, as (video id, title): asked from it when it runs,
-/// else as it was last seen here.
-pub fn last_song() -> Option<(String, String)> {
-    if !available() || crate::incognito::active() {
-        return None;
-    }
-    if let Some(n) = now() {
-        remember(&n);
-    }
-    serde_json::from_str(&store::kv_get(LAST_SONG)?).ok()
-}
-
-const LAST_SONG: &str = "fuka_song";
-
-fn remember(n: &Now) {
-    static SAVED: parking_lot::Mutex<String> = parking_lot::Mutex::new(String::new());
-    if !n.youtube || crate::incognito::active() || std::mem::replace(&mut *SAVED.lock(), n.id.clone()) == n.id {
-        return;
-    }
-    store::kv_set(LAST_SONG, &serde_json::json!([n.id, n.title]).to_string());
-}
-
 /// A position as `fuka seek` takes it (a bare number would be a percentage).
 fn clock(t: f64) -> String {
     let s = t.max(0.0) as u64;
@@ -261,7 +239,6 @@ fn watch(tx: futures::channel::mpsc::UnboundedSender<String>) {
             let mut playing = !away;
             for line in out.into_iter().flat_map(|o| BufReader::new(o).lines()).map_while(Result::ok) {
                 let Some(now) = parse(&line) else { continue };
-                remember(&now);
                 if now.playing && !playing && tx.unbounded_send(now.title).is_err() {
                     return;
                 }

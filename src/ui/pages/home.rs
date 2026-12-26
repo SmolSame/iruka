@@ -209,7 +209,6 @@ pub struct HomePage {
     row_size: (Pixels, Pixels),
     serial: u64,
     feed_hidden: bool,
-    extras: Arc<Extras>,
     /// where the feed was when last drawn, and whether the tabs are out
     last_at: Pixels,
     chips_shown: bool,
@@ -219,38 +218,12 @@ pub struct HomePage {
 
 #[derive(PartialEq)]
 enum FeedRow {
-    /// the first video, large, with its story beside it
-    Lead { index: usize, gap: Pixels },
-    Title { text: &'static str, gap: Pixels },
-    /// videos that go with the last song in Fuka (indices into `Extras::fuka`)
-    Fuka { indices: Vec<usize>, gap: Pixels },
     Cards { indices: Vec<usize>, gap: Pixels },
     Shorts { indices: Vec<usize>, gap: Pixels },
     Loading { gap: Pixels },
 }
 
-/// What the home page shows beside the feed, each filled in when it arrives.
-#[derive(Default)]
-struct Extras {
-    /// the lead video's id and the start of its description
-    story: Option<(String, String)>,
-    song: String,
-    fuka: Vec<Item>,
-}
-
-/// The start of a description as a short paragraph: up to the first links and credits.
-fn story(description: &str) -> String {
-    let line = |l: &&str| !l.is_empty() && !l.contains("http") && !l.contains("www.") && !l.starts_with('#');
-    let text = description.lines().map(str::trim).skip_while(|l| !line(l)).take_while(line).collect::<Vec<_>>().join(" ");
-    text.chars().take(400).collect()
-}
-
-/// The widest the lead video's picture gets, or none where a plain grid fits better.
-fn lead_width(width: Pixels, window: &Window) -> Option<Pixels> {
-    (width >= px(820.)).then(|| (width * 0.58).min(window.viewport_size().height * (0.46 * 16. / 9.)))
-}
-
-fn feed_rows(items: &[Item], extras: Option<&Extras>, settings: &store::Settings, columns: usize, width: Pixels, rem: Pixels, cx: &App) -> Vec<FeedRow> {
+fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: Pixels, rem: Pixels, cx: &App) -> Vec<FeedRow> {
     let shorts_count = ((f32::from(width + rem) / f32::from(px(200.) + rem)).ceil() as usize).clamp(1, 8);
     let row_gap = grid_row_gap();
     let section_gap = rem * 2.0;
@@ -277,29 +250,6 @@ fn feed_rows(items: &[Item], extras: Option<&Extras>, settings: &store::Settings
 
     let mut rows = Vec::new();
     let columns = columns.max(1);
-    // the first video leads, one row of the feed follows, then what goes with the music
-    if let Some(extras) = extras
-        && let Some(at) = cards.iter().take(4).position(|&i| matches!(&items[i], Item::Video(v) if !v.is_upcoming))
-    {
-        rows.push(FeedRow::Lead { index: cards.remove(at), gap: section_gap });
-        if !cards.is_empty() {
-            rows.push(FeedRow::Title { text: "Suggested for you", gap: rem });
-        }
-        let shown: std::collections::HashSet<(u8, &str)> = items.iter().map(item_key).collect();
-        let songs: Vec<usize> = extras
-            .fuka
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| !shown.contains(&item_key(i)) && !matches!(i, Item::Video(v) if store::is_filtered(v, settings)))
-            .map(|(i, _)| i)
-            .take(columns)
-            .collect();
-        if songs.len() == columns && cards.len() > columns {
-            rows.push(FeedRow::Cards { indices: cards.drain(..columns).collect(), gap: section_gap });
-            rows.push(FeedRow::Fuka { indices: songs, gap: section_gap });
-        }
-    }
-
     // about 12 cards before the Shorts shelf, in whole rows: 12 leaves a ragged
     // third row at 5 or 7 columns (#480)
     let split = cards.len().min(12usize.div_ceil(columns) * columns);
@@ -324,36 +274,8 @@ fn feed_rows(items: &[Item], extras: Option<&Extras>, settings: &store::Settings
     rows
 }
 
-fn render_feed_row(row: &FeedRow, items: &[Item], extras: &Extras, card_width: Pixels, window: &Window, cx: &mut App) -> AnyElement {
+fn render_feed_row(row: &FeedRow, items: &[Item], card_width: Pixels, cx: &mut App) -> AnyElement {
     match row {
-        FeedRow::Lead { index, gap } => {
-            let Some(video) = items[*index].as_video() else { return div().into_any_element() };
-            let width = content_width(cx);
-            let picture = lead_width(width, window).unwrap_or(width * 0.58);
-            let story = extras.story.as_ref().filter(|(id, _)| *id == video.id).map_or("", |(_, text)| text);
-            div().pb(*gap).child(lead_card(video, width, picture, story, cx)).into_any_element()
-        }
-        FeedRow::Title { text, gap } => div().pb(*gap).child(row_title(t(text), cx)).into_any_element(),
-        FeedRow::Fuka { indices, gap } => {
-            let p = pal(cx);
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap_4()
-                .pb(*gap)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(row_title(t("Goes with what you just heard in Fuka"), cx))
-                        .child(icon("fuka").size_4().text_color(p.text2))
-                        .child(div().min_w_0().truncate().text_sm().text_color(p.text2).child(extras.song.clone())),
-                )
-                .child(grid(indices.iter().map(|&i| grid_item(&extras.fuka[i], card_width, true, cx)).collect(), card_width).flex_nowrap())
-                .into_any_element()
-        }
         FeedRow::Cards { indices, gap } => grid(
             indices.iter().map(|&index| grid_item(&items[index], card_width, true, cx)).collect(),
             card_width,
@@ -376,10 +298,6 @@ fn render_feed_row(row: &FeedRow, items: &[Item], extras: &Extras, card_width: P
     }
 }
 
-fn row_title(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().flex_none().text_size(px(17.)).font_weight(FontWeight::MEDIUM).text_color(pal(cx).text).child(text.into())
-}
-
 impl HomePage {
     pub fn new(tab: Tab, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut s = Self {
@@ -394,7 +312,6 @@ impl HomePage {
             serial: 0,
             feed_hidden: false,
             turn: Default::default(),
-            extras: Arc::default(),
             last_at: px(0.),
             chips_shown: true,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|this, cx| {
@@ -429,12 +346,6 @@ impl HomePage {
                 self.items = Load::Ready(Arc::new(unique(items, &[])));
                 from_cache = true;
             }
-        }
-        if all {
-            if from_cache {
-                self.load_story(cx);
-            }
-            self.load_fuka(cx);
         }
         let shown_at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
@@ -574,57 +485,11 @@ impl HomePage {
                     Err(_) if from_cache => {}
                     Err(e) => this.items = Load::Error(e.to_string()),
                 }
-                if all {
-                    this.load_story(cx);
-                }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
-    }
-
-    /// The text beside the lead video: a feed has no descriptions, so it is asked for.
-    fn load_story(&mut self, cx: &mut Context<Self>) {
-        let settings = store::settings_snapshot();
-        let Some(rows) = self.items.ready().map(|items| feed_rows(items, Some(&Extras::default()), &settings, 4, px(1200.), px(16.), cx)) else { return };
-        let Some(FeedRow::Lead { index, .. }) = rows.first() else { return };
-        let Some(id) = self.items.ready().and_then(|i| i[*index].as_video()).map(|v| v.id.clone()) else { return };
-        if self.extras.story.as_ref().is_some_and(|(of, _)| *of == id) {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let of = id.clone();
-            let Ok(info) = blocking(move || innertube::watch_next(&of, None)).await else { return };
-            let _ = this.update(cx, |this, cx| {
-                let old = &this.extras;
-                this.extras = Arc::new(Extras { story: Some((id, story(&info.description))), song: old.song.clone(), fuka: old.fuka.clone() });
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Videos YouTube puts beside the song Fuka played last.
-    fn load_fuka(&mut self, cx: &mut Context<Self>) {
-        if !crate::fuka::available() {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let found = blocking(|| {
-                let (id, title) = crate::fuka::last_song()?;
-                let related = innertube::watch_next(&id, None).ok()?.related;
-                let videos = related.into_iter().filter(|i| matches!(i, Item::Video(v) if !v.is_short && !v.is_live && !v.is_upcoming)).take(14).collect::<Vec<_>>();
-                Some((title, unique(videos, &[])))
-            })
-            .await;
-            let Some((song, fuka)) = found else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.extras = Arc::new(Extras { story: this.extras.story.clone(), song, fuka });
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -780,15 +645,13 @@ impl Render for HomePage {
             Load::Error(e) => message(error_state(e, cx).into_any_element()),
             Load::Ready(items) => {
                 let items = items.clone();
-                let extras = self.extras.clone();
-                let lead = (self.tab == Tab::All && lead_width(width, window).is_some()).then_some(&*extras);
-                let mut rows = feed_rows(&items, lead, &s, columns, width, rem, cx);
+                let mut rows = feed_rows(&items, &s, columns, width, rem, cx);
                 if rows.is_empty() && self.continuation.is_none() {
                     message(empty_state("tv", "Nothing here yet", "", cx).into_any_element())
                 } else {
                     if self.loading_more {
                         rows.push(FeedRow::Loading { gap: rem * 6.0 });
-                    } else if let Some(FeedRow::Cards { gap, .. } | FeedRow::Shorts { gap, .. } | FeedRow::Lead { gap, .. }) = rows.last_mut() {
+                    } else if let Some(FeedRow::Cards { gap, .. } | FeedRow::Shorts { gap, .. }) = rows.last_mut() {
                         // Include the bottom margin in the last item's measured height
                         // so jumping to the end also reveals the last card's metadata.
                         *gap += rem * 6.0;
@@ -800,7 +663,7 @@ impl Render for HomePage {
                         cx.notify();
                     }
                     let rows = self.rows.clone();
-                    list(self.scroll.clone(), move |index, window, cx| render_feed_row(&rows[index], &items, &extras, card_width, window, cx))
+                    list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &items, card_width, cx))
                         .absolute().inset_0().px_6().pt(top).into_any_element()
                 }
             }
@@ -841,7 +704,7 @@ impl Render for HomePage {
 
 #[cfg(test)]
 mod tests {
-    use super::{item_key, story, unique};
+    use super::{item_key, unique};
     use crate::api::types::{Item, VideoItem};
 
     fn video(id: &str) -> Item {
@@ -858,12 +721,6 @@ mod tests {
         assert_eq!(ids(&first), ["a", "b"]);
         let next = unique(vec![video("b"), video("c"), video("c")], &first);
         assert_eq!(ids(&next), ["c"]);
-    }
-
-    #[test]
-    fn a_story_stops_at_the_links() {
-        assert_eq!(story("\nhttps://a.b\nA film about\na sheep.\n\nMusic: x"), "A film about a sheep.");
-        assert_eq!(story("#shorts\nwww.a.b"), "");
     }
 
     #[test]
