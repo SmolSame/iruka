@@ -1,5 +1,6 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.i18n.tr
 import com.streamtube.app.AppContainer
 import com.streamtube.app.data.innertube.ChatMessage
 import com.streamtube.app.data.innertube.ChatTokens
@@ -82,7 +83,7 @@ class LiveChatController(
                     token = batch.next
                     delay(batch.timeoutMs)
                 }
-                _state.update { it.copy(loading = false, error = "The chat has ended") }
+                _state.update { it.copy(loading = false, error = tr("The chat has ended")) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

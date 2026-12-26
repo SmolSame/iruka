@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,16 +30,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,7 +89,7 @@ fun EndScreenOverlay(cards: List<EndScreenElement>, positionMs: Long, videoAspec
                 AsyncImage(card.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 if (card.target is EndScreenTarget.Playlist) {
                     Box(Modifier.align(Alignment.CenterEnd).fillMaxSize(0.38f).background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = Color.White)
+                        Icon(Lucide.ListVideo, null, tint = Color.White)
                     }
                 }
             }
@@ -107,7 +105,7 @@ fun UpNextOverlay(state: PlayerState, manager: PlayerManager, fullscreen: Boolea
         val v = next ?: return@AnimatedVisibility
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
-                Text("Up next in ${state.autoplayIn}", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+                Text(tr("Up next in {0}", state.autoplayIn), color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
                 Spacer(Modifier.height(if (fullscreen) 12.dp else 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { manager.playUpNext() }) {
                     AsyncImage(v.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.width(if (fullscreen) 200.dp else 120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
@@ -119,13 +117,13 @@ fun UpNextOverlay(state: PlayerState, manager: PlayerManager, fullscreen: Boolea
                 }
                 Spacer(Modifier.height(if (fullscreen) 16.dp else 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    TextButton(onClick = { manager.cancelAutoplay() }) { Text("Cancel", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                    TextButton(onClick = { manager.cancelAutoplay() }) { Text(tr("Cancel"), color = Color.White, fontWeight = FontWeight.SemiBold) }
                     Box(Modifier.size(52.dp).clip(CircleShape).clickable { manager.playUpNext() }, contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
                             progress = { 1f - (state.autoplayIn - 1) / 5f }, color = Color.White, trackColor = Color.White.copy(alpha = 0.25f),
                             strokeWidth = 3.dp, modifier = Modifier.size(52.dp),
                         )
-                        Icon(Icons.Filled.PlayArrow, "Play now", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Lucide.SolidPlay, tr("Play now"), tint = Color.White, modifier = Modifier.size(30.dp))
                     }
                 }
             }
@@ -145,8 +143,8 @@ fun MoreVideosShelf(related: List<VideoItem>, onPlay: (VideoItem) -> Unit, onClo
             .padding(top = 28.dp, bottom = 16.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("More videos", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
+            Text(tr("More videos"), color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Lucide.X, tr("Close"), tint = Color.White) }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(related, key = { it.id }) { v ->

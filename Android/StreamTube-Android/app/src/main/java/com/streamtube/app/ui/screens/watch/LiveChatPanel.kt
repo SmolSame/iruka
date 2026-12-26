@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,13 +23,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.streamtube.app.ui.components.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -74,7 +74,7 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(Color(0xFFFF0033), RoundedCornerShape(4.dp)))
                 Spacer(Modifier.width(8.dp))
-                Text("Live chat", style = MaterialTheme.typography.titleSmall)
+                Text(tr("Live chat"), style = MaterialTheme.typography.titleSmall)
             }
             Spacer(Modifier.height(8.dp))
             val last = st.messages.lastOrNull()
@@ -84,9 +84,9 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(line(last), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, inlineContent = emojiContent(last))
                 }
-                st.unavailable -> Text("Chat is turned off for this stream.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                st.unavailable -> Text(tr("Chat is turned off for this stream."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 st.error != null -> Text(st.error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> Text("Waiting for messages…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Text(tr("Waiting for messages…"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -96,7 +96,7 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
 fun LiveChatPanel(vm: WatchViewModel, onClose: () -> Unit) {
     val ctrl by vm.liveChat.collectAsState()
     val chat = ctrl ?: return
-    PanelScaffold("Live chat", onClose = onClose) { LiveChatContent(chat) }
+    PanelScaffold(tr("Live chat"), onClose = onClose) { LiveChatContent(chat) }
 }
 
 @Composable
@@ -114,12 +114,12 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
     LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
 
     Column(modifier.fillMaxSize()) {
-        ChipRow(listOf("Top chat", "Live chat"), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
+        ChipRow(listOf(tr("Top chat"), tr("Live chat")), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 st.messages.isEmpty() && st.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 st.messages.isEmpty() -> Text(
-                    when { st.unavailable -> "Chat is turned off for this stream."; st.error != null -> st.error!!; else -> "No messages yet" },
+                    when { st.unavailable -> tr("Chat is turned off for this stream."); st.error != null -> st.error!!; else -> tr("No messages yet") },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
@@ -136,7 +136,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (signedIn == null) {
-                OutlinedButton(onClick = { actions.openAccount() }, modifier = Modifier.fillMaxWidth()) { Text("Sign in to chat") }
+                OutlinedButton(onClick = { actions.openAccount() }, modifier = Modifier.fillMaxWidth()) { Text(tr("Sign in to chat")) }
             } else {
                 val send = {
                     val text = draft.trim()
@@ -144,21 +144,21 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
                         val err = chat.send(text)
                         when {
                             err == null -> draft = ""
-                            err.contains("Sign in with Google") -> actions.toast(err, "Sign in") { actions.openAccount() }
+                            err.contains("Sign in with Google") -> actions.toast(err, tr("Sign in")) { actions.openAccount() }
                             else -> actions.toast(err)
                         }
                     }
                 }
                 TextField(
                     value = draft, onValueChange = { if (it.length <= 200) draft = it },
-                    placeholder = { Text("Chat…") }, singleLine = true, shape = RoundedCornerShape(24.dp),
+                    placeholder = { Text(tr("Chat…")) }, singleLine = true, shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { send() }, enabled = draft.isNotBlank() && !st.sending) {
                     if (st.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.AutoMirrored.Filled.Send, "Send")
+                    else Icon(Lucide.SendHorizontal, tr("Send"))
                 }
             }
         }

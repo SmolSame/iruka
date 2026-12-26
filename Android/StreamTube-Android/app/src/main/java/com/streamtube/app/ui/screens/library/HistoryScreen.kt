@@ -1,5 +1,9 @@
 package com.streamtube.app.ui.screens.library
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.components.LocalBottomSpace
+import com.streamtube.app.ui.components.SearchField
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
@@ -21,25 +25,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.streamtube.app.ui.components.AlertDialog
+import com.streamtube.app.ui.components.DropdownMenu
+import com.streamtube.app.ui.components.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -76,8 +72,8 @@ internal fun dayLabel(epochMs: Long, today: LocalDate = LocalDate.now()): String
     val day = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate()
     val diff = ChronoUnit.DAYS.between(day, today)
     return when {
-        diff <= 0L -> "Today"
-        diff == 1L -> "Yesterday"
+        diff <= 0L -> tr("Today")
+        diff == 1L -> tr("Yesterday")
         diff < 7L -> day.format(DateTimeFormatter.ofPattern("EEEE"))
         day.year == today.year -> day.format(DateTimeFormatter.ofPattern("MMM d"))
         else -> day.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
@@ -99,19 +95,19 @@ fun HistoryScreen() {
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
-        BackTopBar("History") {
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search history") }
+        BackTopBar(tr("History")) {
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Lucide.X else Lucide.Search, tr("Search history")) }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.DeleteSweep, "History options") }
+                IconButton(onClick = { menu = true }) { Icon(Lucide.BrushCleaning, tr("History options")) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Clear all watch history") },
-                        leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                        text = { Text(tr("Clear all watch history")) },
+                        leadingIcon = { Icon(Lucide.Trash2, null) },
                         onClick = { menu = false; confirmClear = true },
                     )
                     DropdownMenuItem(
-                        text = { Text(if (settings.saveWatchHistory) "Pause watch history" else "Turn on watch history") },
-                        leadingIcon = { Icon(if (settings.saveWatchHistory) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null) },
+                        text = { Text(if (settings.saveWatchHistory) tr("Pause watch history") else tr("Turn on watch history")) },
+                        leadingIcon = { Icon(if (settings.saveWatchHistory) Lucide.Pause else Lucide.Play, null) },
                         onClick = {
                             menu = false
                             scope.launch { c.settings.set(K.saveWatchHistory, !settings.saveWatchHistory) }
@@ -121,25 +117,11 @@ fun HistoryScreen() {
             }
         }
         AnimatedVisibility(searching, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().background(StreamTubeTheme.extra.chip, RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search watch history", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    BasicTextField(
-                        query, { query = it }, singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            SearchField(query, tr("Search watch history")) { query = it }
         }
         if (!settings.saveWatchHistory) {
             Text(
-                "Watch history is paused. Videos you watch won't be added.",
+                tr("Watch history is paused. Videos you watch won't be added."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
@@ -153,14 +135,14 @@ fun HistoryScreen() {
             list == null -> Unit
             filtered.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 StateMessage(
-                    Icons.Outlined.History,
-                    if (query.isNotBlank()) "No matches" else "No watch history",
-                    if (query.isNotBlank()) "Nothing in your history matches \"$query\"." else "Videos you watch will show up here.",
+                    Lucide.History,
+                    if (query.isNotBlank()) tr("No matches") else tr("No watch history"),
+                    if (query.isNotBlank()) tr("Nothing in your history matches \"{0}\".", query) else tr("Videos you watch will show up here."),
                 )
             }
             else -> {
                 val groups = remember(filtered) { filtered.groupBy { dayLabel(it.watchedAt) } }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 24.dp)) {
                     groups.forEach { (label, entries) ->
                         item(key = "h-$label") {
                             Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp))
@@ -168,7 +150,7 @@ fun HistoryScreen() {
                         items(entries, key = { it.videoId }) { e ->
                             HistoryItem(e, progress[e.videoId] ?: 0f, Modifier.animateItem()) {
                                 scope.launch { c.library.removeFromHistory(e.videoId) }
-                                actions.toast("Removed from watch history", "Undo") {
+                                actions.toast(tr("Removed from watch history"), tr("Undo")) {
                                     scope.launch { c.db.history().upsert(e) }
                                 }
                             }
@@ -180,16 +162,16 @@ fun HistoryScreen() {
     }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
-        title = { Text("Clear watch history?") },
-        text = { Text("All videos you've watched and their resume positions will be removed. This can't be undone.") },
+        title = { Text(tr("Clear watch history?")) },
+        text = { Text(tr("All videos you've watched and their resume positions will be removed. This can't be undone.")) },
         confirmButton = {
             TextButton(onClick = {
                 confirmClear = false
                 scope.launch { c.library.clearHistory() }
-                actions.toast("Watch history cleared")
-            }) { Text("Clear") }
+                actions.toast(tr("Watch history cleared"))
+            }) { Text(tr("Clear")) }
         },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(tr("Cancel")) } },
     )
 }
 
@@ -208,7 +190,7 @@ private fun HistoryItem(e: HistoryEntry, progress: Float, modifier: Modifier, on
                 label = "swipeBg",
             )
             Box(Modifier.fillMaxSize().background(bg).padding(horizontal = 24.dp), contentAlignment = Alignment.CenterEnd) {
-                Icon(Icons.Outlined.Delete, "Remove", tint = MaterialTheme.colorScheme.onError)
+                Icon(Lucide.Trash2, tr("Remove"), tint = MaterialTheme.colorScheme.onError)
             }
         },
     ) {

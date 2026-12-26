@@ -1,5 +1,6 @@
 package com.streamtube.app.ui.screens.home
 
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.ui.res.stringResource
 import com.streamtube.app.R
 import androidx.compose.animation.AnimatedContent
@@ -23,8 +24,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -63,7 +62,6 @@ import com.streamtube.app.ui.components.ShortsShelfHeader
 import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.components.VideoCard
 import com.streamtube.app.ui.components.VideoCardSkeleton
-import com.streamtube.app.ui.components.ThickDivider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.lifecycle.repeatOnLifecycle
@@ -74,134 +72,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
-/** One Home chip and where its videos come from. */
-sealed class HomeTab(val label: Int) {
-    data object ForYou : HomeTab(R.string.home_all)
-    data object Recent : HomeTab(R.string.home_recent)
-    data class Topic(val kiosk: Kiosk, val fallbackQuery: String, val labelRes: Int) : HomeTab(labelRes)
-}
-
-class HomeViewModel(private val c: AppContainer) : ViewModel() {
-    val tabs: List<HomeTab> = listOf(
-        HomeTab.ForYou, HomeTab.Recent,
-        HomeTab.Topic(Kiosk.Gaming, "gaming", R.string.home_gaming),
-        HomeTab.Topic(Kiosk.Music, "music", R.string.home_music),
-        HomeTab.Topic(Kiosk.Podcasts, "podcast", R.string.home_podcasts),
-        HomeTab.Topic(Kiosk.Live, "live now", R.string.home_live),
-        HomeTab.Topic(Kiosk.Movies, "official trailer", R.string.home_movies),
-    )
-
-    private val pagers = HashMap<HomeTab, Pager<ContentItem>>()
-
-    /** Kept here so each chip keeps its scroll position while other tabs are open. */
-    val gridStates = HashMap<HomeTab, androidx.compose.foundation.lazy.grid.LazyGridState>()
-
-    val filter = combine(c.settings.settings, c.library.blocked, c.library.history) { s, blocked, history ->
-        ContentFilter(s, blocked.map { it.url }.toSet(), history.map { it.videoId }.toSet())
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val progress = c.library.progress.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-
-    fun pager(tab: HomeTab): Pager<ContentItem> = pagers.getOrPut(tab) {
-        when (tab) {
-            HomeTab.ForYou -> Pager(
-                viewModelScope,
-                first = { forYou().let { PagedResult(it, morePage()) } },
-                more = { personal.next().let { PagedResult(it, morePage()) } },
-                dedupeKey = { it.key },
-            )
-            HomeTab.Recent -> Pager(viewModelScope, first = { PagedResult(recent(), null) }, more = { PagedResult(emptyList(), null) }, dedupeKey = { it.key })
-            is HomeTab.Topic -> {
-                var usingSearch = false
-                Pager(
-                    viewModelScope,
-                    first = {
-                        val r = runCatching { c.youtube.kiosk(tab.kiosk) }.getOrNull()
-                        if (r != null && r.items.isNotEmpty()) r else {
-                            usingSearch = true
-                            c.youtube.search(tab.fallbackQuery, SearchFilter.Videos)
-                        }
-                    },
-                    more = { page ->
-                        if (usingSearch) c.youtube.searchMore(tab.fallbackQuery, SearchFilter.Videos, page)
-                        else c.youtube.kioskMore(tab.kiosk, page)
-                    },
-                    dedupeKey = { it.key },
-                )
-            }
-        }
-    }
-
-    private val personal = com.streamtube.app.data.PersonalFeed(
-        c.db, c.account,
-        search = { q -> c.youtube.search(q, SearchFilter.Videos).items },
-    )
-
-    /**
-     * Rebuilds "All" when something new was watched since it was built (like YouTube's Home after
-     * watching), unless the user is reading further down the feed.
-     */
-    fun refreshIfWatchedSince() {
-        val pager = pagers[HomeTab.ForYou] ?: return
-        val st = pager.state.value
-        if (!st.loaded || st.loading || st.refreshing) return
-        val g = gridStates[HomeTab.ForYou]
-        if (g != null && g.firstVisibleItemIndex > 2) return
-        viewModelScope.launch {
-            val latest = c.db.history().recent(1).firstOrNull()?.videoId
-            if (latest != null && latest != personal.builtFrom && c.settings.current.homeFeed != "subscriptions") pager.load(refresh = true)
-        }
-    }
-
-    private fun morePage(): org.schabi.newpipe.extractor.Page? =
-        if (personal.hasMore) org.schabi.newpipe.extractor.Page("streamtube:home") else null
-
-    private suspend fun forYou(): List<ContentItem> {
-        val s = c.settings.current
-        if (s.homeFeed == "subscriptions") {
-            val feed = c.db.feed().latest(200)
-            if (feed.isNotEmpty()) {
-                val avatars = c.db.subscriptions().list().associate { it.channelUrl to it.avatar }
-                return feed.map { it.toVideo(avatars[it.channelUrl]) }
-            }
-        }
-        // What the user watched and searched for leads, mixed with the account's recommendations.
-        val mine = personal.first()
-        if (mine.size >= 8) return mine
-        // New install or little history: YouTube's popular feeds, interleaved.
-        val mix = if (mine.isEmpty()) popularMix() else runCatching { popularMix() }.getOrDefault(emptyList())
-        val popular = mix.filter { p -> mine.none { it.key == p.key } }.shuffled()
-        personal.addShown(popular)
-        return mine + popular
-    }
-
-    private suspend fun popularMix(): List<ContentItem> = coroutineScope {
-        val lists = listOf(Kiosk.Gaming, Kiosk.Podcasts, Kiosk.Music, Kiosk.Live).map { k ->
-            async { runCatching { c.youtube.kiosk(k).items }.getOrDefault(emptyList()) }
-        }.awaitAll().map { it.toMutableList() }
-        if (lists.all { it.isEmpty() }) {
-            return@coroutineScope c.youtube.search("popular videos", SearchFilter.Videos).items
-        }
-        val out = mutableListOf<ContentItem>()
-        while (lists.any { it.isNotEmpty() }) lists.forEach { l -> if (l.isNotEmpty()) out += l.removeAt(0) }
-        out
-    }
-
-    private suspend fun recent(): List<ContentItem> {
-        val cutoff = System.currentTimeMillis() - 14L * 86_400_000
-        val avatars = c.db.subscriptions().list().associate { it.channelUrl to it.avatar }
-        val fromFeed = c.db.feed().latest(300).filter { it.uploadedAt >= cutoff }.map { it.toVideo(avatars[it.channelUrl]) }
-        val fromHome = pager(HomeTab.ForYou).state.value.items.filterIsInstance<VideoItem>().filter { (it.uploadedAt ?: 0) >= cutoff }
-        return (fromFeed + fromHome).distinctBy { it.id }.sortedByDescending { it.uploadedAt ?: 0 }
-    }
-}
-
 @Composable
 fun HomeScreen() {
     val c = LocalContainer.current
     val vm: HomeViewModel = viewModel { HomeViewModel(c) }
     val settings = LocalSettings.current
-    val tabs = if (settings.hideExplore) vm.tabs.take(2) else vm.tabs
+    val all by vm.tabs.collectAsState()
+    val tabs = if (settings.hideExplore) all.filter { it !is HomeTab.Topic } else all
     var selected by rememberSaveable { mutableIntStateOf(0) }
     if (selected > tabs.lastIndex) selected = 0
     val tab = tabs[selected]
@@ -209,10 +86,10 @@ fun HomeScreen() {
     // Back on Home (or back from the player) after watching something: follow it.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(lifecycle) {
-        lifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { vm.refreshIfWatchedSince() }
+        lifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { vm.refreshIfOld() }
     }
     val playing by c.player.state.collectAsState()
-    LaunchedEffect(playing.current?.id) { if (playing.current == null) vm.refreshIfWatchedSince() }
+    LaunchedEffect(playing.current?.id) { if (playing.current == null) vm.refreshIfOld() }
     com.streamtube.app.ui.OnTabReselect(com.streamtube.app.ui.HomeRoute) {
         val g = gridStates[tab]
         if (g == null || (g.firstVisibleItemIndex == 0 && g.firstVisibleItemScrollOffset == 0)) vm.pager(tab).load(refresh = true)
@@ -222,7 +99,7 @@ fun HomeScreen() {
     HideOnScrollScaffold(header = {
         Column {
             MainTopBar()
-            ChipRow(tabs.map { stringResource(it.label) }, selected, { selected = it }, Modifier.padding(bottom = 8.dp))
+            ChipRow(tabs.map { tabName(it) }, selected, { selected = it }, Modifier.padding(bottom = 8.dp))
         }
     }) { padding ->
         AnimatedContent(
@@ -250,6 +127,14 @@ fun HomeScreen() {
             )
         }
     }
+}
+
+@Composable
+private fun tabName(t: HomeTab): String = when (t) {
+    HomeTab.ForYou -> stringResource(R.string.home_all)
+    HomeTab.Recent -> stringResource(R.string.home_recent)
+    is HomeTab.Topic -> stringResource(t.label)
+    is HomeTab.Own -> t.name
 }
 
 /** The shared video grid of Home and its chips: pull to refresh, endless scroll, Shorts shelf. */
@@ -292,12 +177,12 @@ fun FeedGrid(
                 ErrorState(state.error, onRetry = onRefresh)
             }
             state.loaded && regular.isEmpty() && shorts.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                StateMessage(Icons.Outlined.Explore, emptyTitle, emptyMessage)
+                StateMessage(Lucide.Compass, emptyTitle, emptyMessage)
             }
             else -> LazyVerticalGrid(
                 columns = columns,
                 state = gridState,
-                contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 16.dp),
+                contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 val head = if (shelfShorts && shorts.isNotEmpty()) regular.take(2) else regular
@@ -327,13 +212,10 @@ private fun LazyGridScope.videoItems(items: List<ContentItem>, progress: Map<Str
 @Composable
 fun ShortsShelf(shorts: List<VideoItem>) {
     Column(Modifier.padding(bottom = 16.dp)) {
-        ThickDivider()
         ShortsShelfHeader()
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shorts, key = { it.id }) { ShortCard(it, shorts, Modifier.width(168.dp)) }
         }
-        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
-        ThickDivider()
     }
 }
 

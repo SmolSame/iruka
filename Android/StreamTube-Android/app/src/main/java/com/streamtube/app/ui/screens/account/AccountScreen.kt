@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.account
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -26,24 +28,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Tv
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.streamtube.app.ui.components.AlertDialog
+import com.streamtube.app.ui.components.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.streamtube.app.ui.components.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -98,7 +91,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        BackTopBar("Account")
+        BackTopBar(tr("Account"))
         AnimatedContent(
             targetState = when { code != null -> 2; web != null || tv != null -> 1; else -> 0 },
             transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "account",
@@ -108,15 +101,15 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                     2 -> code?.let { dc ->
                         CodeSignIn(dc, onCancel = { code = null }, onApproved = { a ->
                             code = null
-                            actions.toast("Signed in as ${a.name}")
+                            actions.toast(tr("Signed in as {0}", a.name))
                         }, onRestart = { code = null; startCode() })
                     }
                     1 -> SignedIn(
                         web, tv,
                         onWebSignIn = onWebSignIn, onCode = ::startCode, busy = busy,
-                        onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast("Not signed in") } },
-                        onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast("Google session removed") } },
-                        onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast("Signed out") } },
+                        onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast(tr("Not signed in")) } },
+                        onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast(tr("Google session removed")) } },
+                        onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast(tr("Signed out")) } },
                         onSignOutAll = { confirmSignOut = true },
                     )
                     else -> SignedOut(onWebSignIn, ::startCode, busy)
@@ -127,15 +120,15 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            title = { Text("Sign out?") },
-            text = { Text("Iruka forgets your account on this device and asks Google to revoke its access. Your local subscriptions, playlists and history stay.") },
+            title = { Text(tr("Sign out?")) },
+            text = { Text(tr("Iruka forgets your account on this device and asks Google to revoke its access. Your local subscriptions, playlists and history stay.")) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false
-                    scope.launch { c.account.disconnectWeb(); c.account.signOutTv(); actions.toast("Signed out") }
-                }) { Text("Sign out") }
+                    scope.launch { c.account.disconnectWeb(); c.account.signOutTv(); actions.toast(tr("Signed out")) }
+                }) { Text(tr("Sign out")) }
             },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -145,23 +138,23 @@ private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(24.dp))
         Box(Modifier.size(88.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.AccountCircle, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(Lucide.CircleUserRound, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.height(20.dp))
         AppLogo()
         Spacer(Modifier.height(8.dp))
         Text(
-            "Sign in to like and dislike, subscribe, comment and reply, and get your own recommendations.",
+            tr("Sign in to like and dislike, subscribe, comment and reply, and get your own recommendations."),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(28.dp))
-        Button(onClick = onWebSignIn, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Sign in with Google")
+        Button(onClick = onWebSignIn, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Icon(Lucide.Globe, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(tr("Sign in with Google"))
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = onCode, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Tv, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp)); Text("Sign in with a code")
+        OutlinedButton(onClick = onCode, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Lucide.MonitorSmartphone, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp)); Text(tr("Sign in with a code"))
         }
         Spacer(Modifier.height(28.dp))
         PrivacyNote()
@@ -174,7 +167,7 @@ private fun PrivacyNote() {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(StreamTubeTheme.extra.chip).padding(14.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(Icons.Outlined.Lock, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Lucide.Lock, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Text(
             "You type your password only on Google's own page; Iruka never sees it. What it keeps is encrypted with this device's hardware key store, " +
@@ -200,7 +193,7 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
             delay(interval)
             val elapsed = System.currentTimeMillis() - started
             left = (1f - elapsed / (dc.expiresInSec * 1000f)).coerceAtLeast(0f)
-            if (left <= 0f) { error = "The code expired."; break }
+            if (left <= 0f) { error = tr("The code expired."); break }
             try {
                 when (val r = c.account.pollTvSignIn(dc)) {
                     PollResult.Pending -> Unit
@@ -215,47 +208,47 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
     }
 
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Sign in with a code", style = MaterialTheme.typography.headlineSmall)
+        Text(tr("Sign in with a code"), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "On your phone or computer, go to youtube.com/activate, sign in, and enter this code:",
+            tr("On your phone or computer, go to youtube.com/activate, sign in, and enter this code:"),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
         Box(
             Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                .clickable { copy(context, dc.userCode); actions.toast("Code copied") }.padding(horizontal = 28.dp, vertical = 18.dp),
+                .clickable { copy(context, dc.userCode); actions.toast(tr("Code copied")) }.padding(horizontal = 28.dp, vertical = 18.dp),
         ) {
             Text(dc.userCode, fontFamily = FontFamily.Monospace, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
         }
         Spacer(Modifier.height(12.dp))
         LinearProgressIndicator(progress = { left }, modifier = Modifier.width(180.dp).clip(CircleShape))
         Spacer(Modifier.height(24.dp))
-        Button(onClick = { copy(context, dc.userCode); actions.openUrl(dc.activateUrl) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Open youtube.com/activate")
+        Button(onClick = { copy(context, dc.userCode); actions.openUrl(dc.activateUrl) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Icon(Lucide.ExternalLink, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(tr("Open youtube.com/activate"))
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast("Code copied") }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Copy code")
+        OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast(tr("Code copied")) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Icon(Lucide.Copy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(tr("Copy code"))
         }
         Spacer(Modifier.height(24.dp))
         if (error == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Waiting for you to approve…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Waiting for you to approve…"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onRestart) { Text("Get a new code") }
+            TextButton(onClick = onRestart) { Text(tr("Get a new code")) }
         }
-        TextButton(onClick = onCancel) { Text("Cancel") }
+        TextButton(onClick = onCancel) { Text(tr("Cancel")) }
     }
 }
 
 private fun copy(context: Context, text: String) {
     // The code alone is useless without the user's approval, so the clipboard is fine for it.
-    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Code", text))
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(tr("Code"), text))
 }
 
 @Composable
@@ -275,22 +268,22 @@ private fun SignedIn(
         }
         Spacer(Modifier.height(20.dp))
         SessionRow(
-            Icons.Outlined.Language, "Google session",
-            if (web != null) "Connected · comments, replies and comment likes" else "Needed to comment and reply",
-            action = if (web != null) "Remove" else "Sign in", onAction = if (web != null) onDisconnectWeb else onWebSignIn,
+            Lucide.Globe, tr("Google session"),
+            if (web != null) tr("Connected · comments, replies and comment likes") else tr("Needed to comment and reply"),
+            action = if (web != null) tr("Remove") else tr("Sign in"), onAction = if (web != null) onDisconnectWeb else onWebSignIn,
         )
         SessionRow(
-            Icons.Outlined.Tv, "TV sign-in",
-            if (tv != null) "Connected · likes, subscriptions and your home feed" else "Optional · used for your home feed and likes",
-            action = if (tv != null) "Sign out" else if (busy) "…" else "Add", onAction = if (tv != null) onSignOutTv else onCode,
+            Lucide.MonitorSmartphone, "TV sign-in",
+            if (tv != null) tr("Connected · likes, subscriptions and your home feed") else tr("Optional · used for your home feed and likes"),
+            action = if (tv != null) tr("Sign out") else if (busy) "…" else tr("Add"), onAction = if (tv != null) onSignOutTv else onCode,
         )
-        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history and searches", action = "Sync", onAction = onImport)
+        SessionRow(Lucide.RefreshCcwDot, tr("Sync account"), tr("Bring in subscriptions, watch history and searches"), action = tr("Sync"), onAction = onImport)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.padding(horizontal = 20.dp)) { PrivacyNote() }
         Spacer(Modifier.height(12.dp))
         TextButton(onClick = onSignOutAll, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.Logout, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.width(10.dp)); Text("Sign out", color = MaterialTheme.colorScheme.error)
+            Icon(Lucide.LogOut, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.width(10.dp)); Text(tr("Sign out"), color = MaterialTheme.colorScheme.error)
         }
     }
 }

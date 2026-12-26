@@ -1,5 +1,6 @@
 package com.streamtube.app.ui
 
+import com.streamtube.app.i18n.tr
 import androidx.compose.ui.res.stringResource
 import com.streamtube.app.R
 import android.Manifest
@@ -46,7 +47,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -83,7 +84,27 @@ import com.streamtube.app.player.PlayerEvent
 import com.streamtube.app.ui.components.DownloadDialog
 import com.streamtube.app.ui.components.SaveToPlaylistSheet
 import com.streamtube.app.ui.components.VideoMenuSheet
-import com.streamtube.app.ui.icons.AppIcons
+import com.streamtube.app.ui.icons.Lucide
+import com.streamtube.app.ui.components.LocalBottomSpace
+import com.streamtube.app.ui.components.pressable
+import com.streamtube.app.ui.look.Iruka
+import com.streamtube.app.ui.look.Kind
+import com.streamtube.app.ui.look.LocalBackdrop
+import com.streamtube.app.ui.look.LocalWater
+import com.streamtube.app.ui.look.LocalUnder
+import com.streamtube.app.data.update.UpdateWorker
+import com.streamtube.app.ui.components.WhatsNewSheet
+import com.streamtube.app.ui.look.LocalWindow
+import com.streamtube.app.ui.look.behindGlass
+import com.streamtube.app.ui.look.glass
+import com.streamtube.app.ui.look.glider
+import com.streamtube.app.ui.look.rememberBackdrop
+import com.streamtube.app.ui.look.rememberGlider
+import com.streamtube.app.ui.look.rememberWater
+import com.streamtube.app.ui.look.water
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.onSizeChanged
 import com.streamtube.app.ui.screens.channel.ChannelScreen
 import com.streamtube.app.ui.screens.downloads.DownloadsScreen
 import com.streamtube.app.ui.screens.home.HomeScreen
@@ -119,7 +140,7 @@ private data class MenuTarget(val video: VideoItem, val playlistId: Long?, val f
 
 data class ShortsSession(val list: List<VideoItem>, val start: Int)
 
-private data class Tab(val route: Any, val label: Int, val icon: ImageVector, val iconSelected: ImageVector)
+private data class Tab(val route: Any, val label: Int, val icon: ImageVector)
 
 @Composable
 fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<String>, openPlayer: Flow<Unit>, openDownloads: Flow<Unit>) {
@@ -147,7 +168,10 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             if (settings.checkUpdates) {
                 container.updater.checkForUpdate(manual = false)
             }
+            container.news.openAfterUpdate()
         }
+        val news by container.news.shown.collectAsState()
+        LaunchedEffect(settings.checkUpdates) { runCatching { UpdateWorker.follow(context, settings.checkUpdates) } }
 
         val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -181,7 +205,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) { menuFor = MenuTarget(video, playlistId, fromHistory) }
                 override fun share(title: String, url: String) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, title)
-                    context.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    context.startActivity(Intent.createChooser(send, tr("Share")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 override fun openUrl(url: String) {
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -219,7 +243,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         LaunchedEffect(Unit) {
             manager.events.collect { e ->
                 when (e) {
-                    is PlayerEvent.Skipped -> actions.toast("Skipped ${e.segment.category.label.lowercase()}", "Undo") { manager.undoSkip(e) }
+                    is PlayerEvent.Skipped -> actions.toast(tr("Skipped {0}", tr(e.segment.category.label).lowercase()), tr("Undo")) { manager.undoSkip(e) }
                     is PlayerEvent.Message -> actions.toast(e.text)
                 }
             }
@@ -261,23 +285,25 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val dest = backStack?.destination
             val showBottomBar = dest != null && !(dest.hasRoute<SearchRoute>() || dest.hasRoute<SettingsRoute>() || dest.hasRoute<ShortsViewerRoute>() || (settings.shortsFullscreen && dest.hasRoute<ShortsRoute>()) || dest.hasRoute<WebSignInRoute>() || dest.hasRoute<AccountRoute>())
             val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val barHeight = if (showBottomBar) 56.dp + navInset else navInset
+            // The bar floats: a gap below it, and one between it and what stops above it.
+            val barGap = if (navInset > 0.dp) 4.dp else 10.dp
+            val barHeight = if (showBottomBar) BAR_HEIGHT + barGap + 8.dp + navInset else navInset + barGap
             val p = if (hasPlayer) sheet.progress.value else 0f
             // Shorts is dark with its bottom bar in either theme, and the open player has black behind the status bar.
             val inShorts = dest != null && (dest.hasRoute<ShortsRoute>() || dest.hasRoute<ShortsViewerRoute>())
             val playerOpen by remember { androidx.compose.runtime.derivedStateOf { sheet.progress.value > 0.5f } }
-            StatusBarOverVideo(settings, overVideo = inShorts || (hasPlayer && playerOpen), navBarToo = inShorts && !(hasPlayer && playerOpen))
+            StatusBarOverVideo(settings, overVideo = (inShorts && !playerOpen) || (hasPlayer && sheet.fullscreen), navBarToo = inShorts && !(hasPlayer && playerOpen))
             // Shorts has no mini player over it, as on YouTube. It's back on the next page.
             val minimized by remember { androidx.compose.runtime.derivedStateOf { sheet.progress.targetValue < 0.5f && sheet.progress.value < 0.02f } }
             val showPlayer = hasPlayer && !(inShorts && minimized)
             // The floating mini player sits over the page, as on YouTube; the docked bar takes its own row.
-            val miniSpace = if (showPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
+            val miniSpace = if (showPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 72.dp else 0.dp
 
             val tabs = buildList {
-                add(Tab(HomeRoute, R.string.nav_home, AppIcons.HomeOutlined, AppIcons.Home))
-                if (!settings.hideShortsNavButton) add(Tab(ShortsRoute, R.string.nav_shorts, AppIcons.ShortsOutlined, AppIcons.Shorts))
-                add(Tab(SubscriptionsRoute, R.string.nav_subs, AppIcons.SubsOutlined, AppIcons.Subs))
-                add(Tab(LibraryRoute, R.string.nav_you, AppIcons.LibraryOutlined, AppIcons.Library))
+                add(Tab(HomeRoute, R.string.nav_home, Lucide.House))
+                if (!settings.hideShortsNavButton) add(Tab(ShortsRoute, R.string.nav_shorts, Lucide.Zap))
+                add(Tab(SubscriptionsRoute, R.string.nav_subs, Lucide.Tv))
+                add(Tab(LibraryRoute, R.string.nav_you, Lucide.CircleUser))
             }
             val start: Any = remember {
                 when (settings.startPage) {
@@ -295,11 +321,17 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
             val currentTab = activeTab ?: start::class.qualifiedName
 
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                NavHost(
+            val pal = Iruka.pal
+            val water = rememberWater(pal, Iruka.look)
+            val backdrop = rememberBackdrop()
+            var window by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+            CompositionLocalProvider(LocalWater provides water, LocalWindow provides window, LocalUnder provides backdrop) {
+            Box(Modifier.fillMaxSize().onSizeChanged { window = it }.water(water)) {
+                // Shorts fill the space over the bar; every other page passes below it.
+                CompositionLocalProvider(LocalBottomSpace provides if (inShorts) 0.dp else barHeight + miniSpace) { NavHost(
                     navController = nav,
                     startDestination = start,
-                    modifier = Modifier.fillMaxSize().padding(bottom = barHeight + miniSpace),
+                    modifier = Modifier.fillMaxSize().then(if (inShorts) Modifier.background(Color.Black).padding(bottom = barHeight) else Modifier).behindGlass(backdrop),
                     enterTransition = { pushEnter() },
                     exitTransition = { pushExit() },
                     popEnterTransition = { popEnter() },
@@ -325,20 +357,22 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                             message?.let { actions.toast(it) }
                         }
                     }
-                }
+                } }
 
                 // Bottom navigation slides away as the player opens.
                 if (showBottomBar && !sheet.fullscreen) OverVideoTheme(settings, active = inShorts) {
-                    Column(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth().offset(y = barHeight * p)
-                            .background(MaterialTheme.colorScheme.background)
-                    ) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(StreamTubeTheme.extra.divider))
-                        Row(Modifier.fillMaxWidth().height(56.dp)) {
+                    val glider = rememberGlider()
+                    CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).offset(y = barHeight * p)
+                                .padding(start = 14.dp, end = 14.dp, bottom = navInset + barGap).widthIn(max = 480.dp).fillMaxWidth().height(BAR_HEIGHT)
+                                .glass(if (inShorts) Kind.Film else Kind.Bar, BAR_HEIGHT / 2).padding(5.dp)
+                                .glider(glider, Iruka.pal.accent.copy(alpha = if (Iruka.pal.dark) 0.22f else 0.16f), BAR_HEIGHT / 2 - 5.dp),
+                        ) {
                             tabs.forEach { t ->
                                 val name = t.route::class.qualifiedName
                                 val selected = currentTab == name
-                                BottomItem(t, selected, settings.showNavLabels, Modifier.weight(1f)) {
+                                BottomItem(t, selected, settings.showNavLabels, with(glider) { Modifier.weight(1f).mark(selected) }) {
                                     val onRoot = dest?.hasRoute(t.route::class) == true
                                     when {
                                         // Already on the tab's main page: scroll it to the top (or refresh), like YouTube.
@@ -364,41 +398,47 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                                 }
                             }
                         }
-                        Spacer(Modifier.height(navInset))
                     }
                 }
 
                 if (showPlayer) {
-                    PlayerSheet(
+                    CompositionLocalProvider(LocalBackdrop provides backdrop) { PlayerSheet(
                         manager, sheet, bottomBarHeight = barHeight,
                         onDownload = { playerState.current?.let { downloadFor = it } },
                         onSave = { playerState.current?.let { saveFor = it } },
                         onClosed = { hooks.setPipSourceRect(null) },
                         onPipRectChanged = { rect -> hooks.setPipSourceRect(rect) },
-                    )
+                    ) }
                 }
 
                 SnackbarHost(
                     snackbar,
                     Modifier.align(Alignment.BottomCenter).padding(bottom = if (p > 0.5f) navInset + 8.dp else barHeight + miniSpace + 8.dp),
                 ) { data ->
-                    Snackbar(
-                        shape = RoundedCornerShape(10.dp),
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        action = data.visuals.actionLabel?.let { label -> { TextButton(onClick = { data.performAction() }) { Text(label, color = MaterialTheme.colorScheme.secondary) } } },
-                    ) { Text(data.visuals.message, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { p < 0.5f }) {
+                        Row(
+                            Modifier.padding(horizontal = 16.dp).glass(Kind.Panel, 22.dp).padding(start = 18.dp, end = 8.dp).heightIn(min = 44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = pal.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val label = data.visuals.actionLabel
+                            if (label != null) TextButton(onClick = { data.performAction() }) { Text(label, color = pal.accent) } else Spacer(Modifier.size(10.dp))
+                        }
+                    }
                 }
             }
+            }
 
+            // These lie over the open player as often as over a page: their glass blurs whichever it is.
+            CompositionLocalProvider(LocalWater provides water, LocalWindow provides window, LocalUnder provides (sheet.under.takeIf { p > 0.5f } ?: backdrop)) {
             menuFor?.let { (v, pid, fromHistory) ->
                 VideoMenuSheet(v, pid, fromHistory = fromHistory, onDismiss = { menuFor = null }, onSave = { saveFor = v }, onDownload = { downloadFor = v })
             }
             saveFor?.let { v -> SaveToPlaylistSheet(v) { saveFor = null } }
             downloadFor?.let { v -> DownloadDialog(v) { downloadFor = null } }
 
-            if (showUpdateDialog) {
+            if (news > 0) WhatsNewSheet(container.news.versions, news, onAll = { container.news.open(Int.MAX_VALUE) }, onDismiss = { container.news.close() })
+            else if (showUpdateDialog) {
                 AppUpdateDialog(
                     state = updateState,
                     deleteAfterInstall = settings.deleteApkAfterInstall,
@@ -409,6 +449,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     onInstall = { file -> container.updater.launchInstaller(file) },
                     onDismiss = { container.updater.dismissDialog() },
                 )
+            }
             }
         }
     }
@@ -424,19 +465,19 @@ private fun AppUpdateDialog(
     onDismiss: () -> Unit,
 ) {
     val (title, release) = when (state) {
-        is com.streamtube.app.data.update.UpdateState.Available -> "New update available" to state.release
-        is com.streamtube.app.data.update.UpdateState.Downloading -> "Downloading update" to state.release
-        is com.streamtube.app.data.update.UpdateState.ReadyToInstall -> "Ready to install" to state.release
-        is com.streamtube.app.data.update.UpdateState.Error -> "Update failed" to state.release
+        is com.streamtube.app.data.update.UpdateState.Available -> tr("New update available") to state.release
+        is com.streamtube.app.data.update.UpdateState.Downloading -> tr("Downloading update") to state.release
+        is com.streamtube.app.data.update.UpdateState.ReadyToInstall -> tr("Ready to install") to state.release
+        is com.streamtube.app.data.update.UpdateState.Error -> tr("Update failed") to state.release
         else -> return
     }
-    androidx.compose.material3.AlertDialog(
+    com.streamtube.app.ui.components.AlertDialog(
         onDismissRequest = { if (state !is com.streamtube.app.data.update.UpdateState.Downloading) onDismiss() },
         title = { Text(title) },
         text = {
             Column {
                 if (release != null) {
-                    Text("Iruka ${release.version} is available.", style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("Iruka {0} is available.", release.version), style = MaterialTheme.typography.bodyMedium)
                     if (release.notes.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -455,7 +496,7 @@ private fun AppUpdateDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Text(tr("{0}%", (state.progress * 100).toInt()), style = MaterialTheme.typography.labelSmall)
                 }
                 if (state is com.streamtube.app.data.update.UpdateState.Error) {
                     Spacer(Modifier.height(8.dp))
@@ -468,51 +509,53 @@ private fun AppUpdateDialog(
                 ) {
                     androidx.compose.material3.Checkbox(checked = deleteAfterInstall, onCheckedChange = onToggleDeleteAfterInstall)
                     Spacer(Modifier.size(6.dp))
-                    Text("Delete APK after installation", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("Delete APK after installation"), style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
         confirmButton = {
             when (state) {
                 is com.streamtube.app.data.update.UpdateState.Available ->
-                    TextButton(onClick = { onUpdate(state.release) }) { Text("Update") }
+                    TextButton(onClick = { onUpdate(state.release) }) { Text(tr("Update")) }
                 is com.streamtube.app.data.update.UpdateState.ReadyToInstall ->
-                    TextButton(onClick = { onInstall(state.file) }) { Text("Install") }
+                    TextButton(onClick = { onInstall(state.file) }) { Text(tr("Install")) }
                 is com.streamtube.app.data.update.UpdateState.Error ->
-                    state.release?.let { rel -> TextButton(onClick = { onUpdate(rel) }) { Text("Retry") } }
+                    state.release?.let { rel -> TextButton(onClick = { onUpdate(rel) }) { Text(tr("Retry")) } }
                 else -> {}
             }
         },
         dismissButton = {
             if (state !is com.streamtube.app.data.update.UpdateState.Downloading) {
-                TextButton(onClick = onDismiss) { Text("Update later") }
+                TextButton(onClick = onDismiss) { Text(tr("Update later")) }
             }
         },
     )
 }
 
+private val BAR_HEIGHT = 60.dp
+
 @Composable
 private fun BottomItem(tab: Tab, selected: Boolean, showLabel: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    // Becoming the selected tab gives the icon a small pop, as the filled icon comes in.
+    val pal = Iruka.pal
+    // Becoming the chosen tab gives the icon a small pop as the highlight arrives.
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
     var first by remember { mutableStateOf(true) }
+    val look = Iruka.look
     LaunchedEffect(selected) {
-        if (selected && !first) {
-            pop.snapTo(0.82f)
-            pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 500f))
+        if (selected && !first && look.moves) {
+            pop.snapTo(0.8f)
+            pop.animateTo(1f, look.spring(420f, 0.45f))
         }
         first = false
     }
+    val ink by androidx.compose.animation.animateColorAsState(if (selected) pal.accent else pal.text, label = "navInk")
     Column(
-        modifier.fillMaxSize().clickable(interactionSource = source, indication = androidx.compose.material3.ripple(bounded = false, radius = 32.dp), onClick = onClick),
+        modifier.fillMaxSize().pressable(onClick = onClick, sink = 0.9f, highlight = false, role = androidx.compose.ui.semantics.Role.Tab),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
-        androidx.compose.animation.Crossfade(selected, androidx.compose.ui.Modifier.pressScale(source, 0.86f).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, label = "navIcon") { sel ->
-            Icon(if (sel) tab.iconSelected else tab.icon, stringResource(tab.label), Modifier.size(if (showLabel) 24.dp else 26.dp))
-        }
-        if (showLabel) Text(stringResource(tab.label), fontSize = 10.sp, lineHeight = 14.sp, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Icon(tab.icon, stringResource(tab.label), Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }.size(if (showLabel) 21.dp else 24.dp), tint = ink)
+        if (showLabel) Text(stringResource(tab.label), Modifier.padding(top = 2.dp), color = if (selected) pal.accent else pal.text2, fontSize = 10.sp, lineHeight = 13.sp, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

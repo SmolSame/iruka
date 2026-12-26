@@ -49,98 +49,14 @@ import com.streamtube.app.data.model.Chapter
 import com.streamtube.app.data.model.StoryboardSet
 import com.streamtube.app.data.services.Segment
 import com.streamtube.app.util.Format
-
-internal val SeekbarHeight = 24.dp
-
-/**
- * The seek bar: played and buffered ranges, chapter gaps, SponsorBlock segments in their
- * category colors, and a thumb that grows while dragging.
- */
-@Composable
-fun Seekbar(
-    positionMs: Long,
-    bufferedMs: Long,
-    durationMs: Long,
-    segments: List<Segment>,
-    chapters: List<Chapter>,
-    showThumb: Boolean,
-    onScrub: (Long?) -> Unit,
-    onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-    scrubMs: Long? = null,
-    /** The controls are hidden: only a thin line on the bottom edge, which takes no touches. */
-    resting: Boolean = false,
-) {
-    val rest by animateFloatAsState(if (resting) 1f else 0f, label = "rest")
-    val accent = MaterialTheme.colorScheme.primary
-    val dur = durationMs.coerceAtLeast(1)
-    val scrub by rememberUpdatedState(scrubMs)
-    val latestDur by rememberUpdatedState(dur)
-    val thumbRadius by animateDpAsState(if (scrubMs != null) 8.dp else if (showThumb) 6.dp else 0.dp, label = "thumb")
-    val trackHeight by animateDpAsState(if (scrubMs != null) 5.dp else 3.dp, label = "track")
-
-    Canvas(
-        modifier
-            .fillMaxWidth()
-            .height(SeekbarHeight)
-            .pointerInput(resting) {
-                if (!resting) detectTapGestures { o -> onSeek((o.x / size.width * latestDur).toLong().coerceIn(0, latestDur)) }
-            }
-            .pointerInput(resting) {
-                if (!resting) detectHorizontalDragGestures(
-                    onDragStart = { o -> onScrub((o.x / size.width * latestDur).toLong().coerceIn(0, latestDur)) },
-                    onDragEnd = { scrub?.let(onSeek); onScrub(null) },
-                    onDragCancel = { onScrub(null) },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        onScrub((change.position.x / size.width * latestDur).toLong().coerceIn(0, latestDur))
-                    },
-                )
-            }
-    ) {
-        val h = trackHeight.toPx()
-        val y = (size.height / 2 - h / 2).let { it + (size.height - h - it) * rest }
-        val w = size.width
-        val shown = (scrubMs ?: positionMs).toFloat() / dur
-        val gap = 2.dp.toPx()
-        val chapterStarts = chapters.map { it.startSec * 1000f / dur }.filter { it > 0.002f && it < 0.998f }
-
-        fun bar(from: Float, to: Float, color: Color) {
-            var start = from * w
-            val end = to * w
-            if (end <= start) return
-            // Leave a small gap where a chapter starts, like YouTube.
-            val cuts = chapterStarts.map { it * w }.filter { it > start && it < end }
-            for (c in cuts) {
-                if (c - gap / 2 > start) drawRect(color, Offset(start, y), Size(c - gap / 2 - start, h))
-                start = c + gap / 2
-            }
-            if (end > start) drawRect(color, Offset(start, y), Size(end - start, h))
-        }
-
-        bar(0f, 1f, Color.White.copy(alpha = 0.28f))
-        bar(0f, (bufferedMs.toFloat() / dur).coerceIn(0f, 1f), Color.White.copy(alpha = 0.5f))
-        bar(0f, shown.coerceIn(0f, 1f), accent)
-        for (seg in segments) {
-            val c = Color(seg.category.color)
-            if (seg.isHighlight) {
-                val x = seg.startMs.toFloat() / dur * w
-                drawRoundRect(c, Offset(x - 2.dp.toPx(), y - 1.dp.toPx()), Size(4.dp.toPx(), h + 2.dp.toPx()), CornerRadius(2.dp.toPx()))
-            } else {
-                val x0 = seg.startMs.toFloat() / dur * w
-                val x1 = seg.endMs.toFloat() / dur * w
-                drawRect(c.copy(alpha = 0.9f), Offset(x0, y), Size((x1 - x0).coerceAtLeast(2f), h))
-            }
-        }
-        if (thumbRadius > 0.dp) drawCircle(accent, thumbRadius.toPx(), Offset(shown.coerceIn(0f, 1f) * w, size.height / 2))
-    }
-}
+import com.streamtube.app.ui.look.Kind
+import com.streamtube.app.ui.look.glass
+import androidx.compose.foundation.layout.Row
 
 /** The preview bubble above the seek bar while scrubbing: storyboard frame, time, chapter. */
 @Composable
 fun ScrubPreview(
     scrubMs: Long,
-    durationMs: Long,
     storyboards: List<StoryboardSet>,
     chapters: List<Chapter>,
     showThumbnail: Boolean,
@@ -150,16 +66,16 @@ fun ScrubPreview(
     val chapter = chapters.lastOrNull { it.startSec * 1000 <= scrubMs }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         if (showThumbnail && board != null) {
-            StoryboardFrame(board, scrubMs, Modifier.clip(RoundedCornerShape(8.dp)).border(1.5.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(8.dp)))
+            StoryboardFrame(board, scrubMs, Modifier.clip(RoundedCornerShape(12.dp)).border(1.5.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(12.dp)))
             Box(Modifier.height(6.dp))
         }
-        if (chapter != null) {
-            Text(
-                chapter.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp),
+        Row(Modifier.glass(Kind.Film, shadow = 0.dp).padding(horizontal = 12.dp, vertical = 5.dp)) {
+            Text(Format.position(scrubMs), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (chapter != null) Text(
+                chapter.title, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).widthIn(max = 130.dp),
             )
         }
-        Text(Format.position(scrubMs), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

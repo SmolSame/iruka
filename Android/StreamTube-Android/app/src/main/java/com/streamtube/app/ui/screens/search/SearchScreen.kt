@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.search
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.components.LocalBottomSpace
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Arrangement
+import com.streamtube.app.ui.components.BarButton
+import com.streamtube.app.ui.look.glass
+import com.streamtube.app.ui.components.pressable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,20 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.CallMade
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.AlertDialog
+import com.streamtube.app.ui.components.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.streamtube.app.data.innertube.SearchFilters
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -193,10 +193,10 @@ fun SearchScreen(initial: String?) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { actions.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.glass()) { BarButton(Lucide.ArrowLeft, tr("Back")) { actions.back() } }
             Row(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(StreamTubeTheme.extra.chip).padding(start = 16.dp, end = 4.dp),
+                Modifier.weight(1f).fillMaxHeight().glass().padding(start = 16.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
@@ -210,13 +210,13 @@ fun SearchScreen(initial: String?) {
                     modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { if (it.isFocused) editing = true },
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (field.text.isEmpty()) Text("Search or paste a YouTube link", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            if (field.text.isEmpty()) Text(tr("Search or paste a YouTube link"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                             inner()
                         }
                     },
                 )
                 if (field.text.isNotEmpty()) IconButton(onClick = { field = TextFieldValue(""); vm.input.value = ""; editing = true; focus.requestFocus() }) {
-                    Icon(Icons.Filled.Close, "Clear", Modifier.size(20.dp))
+                    Icon(Lucide.X, tr("Clear"), Modifier.size(20.dp))
                 }
             }
         }
@@ -233,9 +233,9 @@ fun SearchScreen(initial: String?) {
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text(q) },
-            text = { Text("Remove from search history?") },
-            confirmButton = { TextButton(onClick = { vm.deleteHistory(q); confirmDelete = null }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+            text = { Text(tr("Remove from search history?")) },
+            confirmButton = { TextButton(onClick = { vm.deleteHistory(q); confirmDelete = null }) { Text(tr("Remove")) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -247,8 +247,8 @@ private fun Suggestions(vm: SearchViewModel, text: String, onPick: (String) -> U
     val matchingHistory = history.map { it.query }.filter { text.isBlank() || it.contains(text.trim(), ignoreCase = true) }.take(if (text.isBlank()) 20 else 4)
     val rest = suggestions.filter { s -> matchingHistory.none { it.equals(s, true) } }
     LazyColumn(Modifier.fillMaxSize()) {
-        items(matchingHistory, key = { "h$it" }) { q -> SuggestionRow(Icons.Outlined.History, q, text, { onPick(q) }, { onFill(q) }, { onDelete(q) }) }
-        if (text.isNotBlank()) items(rest, key = { "s$it" }) { q -> SuggestionRow(Icons.Outlined.Search, q, text, { onPick(q) }, { onFill(q) }, null) }
+        items(matchingHistory, key = { "h$it" }) { q -> SuggestionRow(Lucide.History, q, text, { onPick(q) }, { onFill(q) }, { onDelete(q) }) }
+        if (text.isNotBlank()) items(rest, key = { "s$it" }) { q -> SuggestionRow(Lucide.Search, q, text, { onPick(q) }, { onFill(q) }, null) }
     }
 }
 
@@ -268,7 +268,7 @@ private fun SuggestionRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
             } else append(q)
         }
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 2)
-        IconButton(onClick = onFill) { Icon(Icons.AutoMirrored.Outlined.CallMade, "Use", Modifier.size(20.dp).then(Modifier), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        IconButton(onClick = onFill) { Icon(Lucide.ArrowUpLeft, tr("Use"), Modifier.size(20.dp).then(Modifier), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -287,13 +287,13 @@ private fun Results(vm: SearchViewModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterButton(filters.activeCount) { sheet = true }
-            ChipRow(SearchFilter.entries.map { it.label }, filter.ordinal, { vm.setFilter(SearchFilter.entries[it]) }, contentPadding = PaddingValues(start = 4.dp, end = 12.dp))
+            ChipRow(SearchFilter.entries.map { tr(it.label) }, filter.ordinal, { vm.setFilter(SearchFilter.entries[it]) }, contentPadding = PaddingValues(start = 4.dp, end = 12.dp))
         }
         when {
             state.loading && state.items.isEmpty() -> Column { repeat(4) { VideoCardSkeleton() } }
             state.error != null && state.items.isEmpty() -> ErrorState(state.error!!, onRetry = { vm.retry() })
-            state.loaded && items.isEmpty() -> StateMessage(Icons.Outlined.SearchOff, "No results", "Try different keywords or remove filters.")
-            else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
+            state.loaded && items.isEmpty() -> StateMessage(Lucide.SearchX, tr("No results"), tr("Try different keywords or remove filters."))
+            else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 16.dp)) {
                 items(items, key = { it.key }) { item ->
                     when (item) {
                         is VideoItem -> VideoCard(item, Modifier.animateItem(), progress = progress[item.id] ?: 0f, queue = null)
@@ -311,14 +311,13 @@ private fun Results(vm: SearchViewModel) {
 @Composable
 private fun FilterButton(active: Int, onClick: () -> Unit) {
     Box(
-        Modifier.padding(start = 12.dp, end = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (active > 0) MaterialTheme.colorScheme.onSurface else StreamTubeTheme.extra.chip)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp),
+        Modifier.padding(start = 12.dp, end = 4.dp).height(38.dp).glass()
+            .pressable(onClick = onClick, sink = 0.9f, corner = 19.dp).padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val tint = if (active > 0) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
-            Icon(Icons.Outlined.Tune, "Search filters", Modifier.size(18.dp), tint = tint)
+            val tint = if (active > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            Icon(Lucide.SlidersHorizontal, tr("Search filters"), Modifier.size(18.dp), tint = tint)
             if (active > 0) { Spacer(Modifier.width(4.dp)); Text("$active", style = MaterialTheme.typography.labelLarge, color = tint) }
         }
     }

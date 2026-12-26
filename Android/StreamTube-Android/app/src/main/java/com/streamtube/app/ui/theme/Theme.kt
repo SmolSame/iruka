@@ -20,7 +20,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -28,9 +27,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.streamtube.app.R
 import com.streamtube.app.data.prefs.AppSettings
+import com.streamtube.app.ui.look.DeepSea
+import com.streamtube.app.ui.look.LocalLook
+import com.streamtube.app.ui.look.LocalPalette
+import com.streamtube.app.ui.look.Look
+import com.streamtube.app.ui.look.Palette
+import com.streamtube.app.ui.look.PlainDark
+import com.streamtube.app.ui.look.PlainLight
+import com.streamtube.app.ui.look.Shallows
+import com.streamtube.app.ui.look.inkOn
+import com.streamtube.app.ui.look.mix
+import com.streamtube.app.ui.look.themeOf
+import androidx.annotation.RequiresApi
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 
-/** Colors outside Material's scheme that the YouTube-style UI needs. */
+/** Colours outside Material's scheme. */
 @Immutable
 data class ExtraColors(
     val isDark: Boolean,
@@ -54,107 +70,96 @@ object StreamTubeTheme {
     val extra: ExtraColors @Composable get() = LocalExtraColors.current
 }
 
-private fun onColorFor(c: Color) = if (c.luminance() > 0.55f) Color(0xFF0F0F0F) else Color.White
-
-private fun darkScheme(accent: Color, amoled: Boolean): ColorScheme {
-    val bg = if (amoled) Color.Black else Color(0xFF0F0F0F)
-    return darkColorScheme(
-        primary = accent,
-        onPrimary = onColorFor(accent),
-        primaryContainer = accent.copy(alpha = 0.22f).compositeOver(bg),
-        onPrimaryContainer = Color.White,
-        secondary = Color(0xFF3EA6FF),
-        onSecondary = Color.Black,
-        secondaryContainer = Color(0xFF272727),
-        onSecondaryContainer = Color(0xFFF1F1F1),
-        tertiary = accent,
-        background = bg,
-        onBackground = Color(0xFFF1F1F1),
-        surface = bg,
-        onSurface = Color(0xFFF1F1F1),
-        surfaceVariant = Color(0xFF272727),
-        onSurfaceVariant = Color(0xFFAAAAAA),
-        surfaceContainerLowest = bg,
-        surfaceContainerLow = if (amoled) Color(0xFF0A0A0A) else Color(0xFF181818),
-        surfaceContainer = if (amoled) Color(0xFF121212) else Color(0xFF212121),
-        surfaceContainerHigh = if (amoled) Color(0xFF1A1A1A) else Color(0xFF282828),
-        surfaceContainerHighest = if (amoled) Color(0xFF222222) else Color(0xFF303030),
-        inverseSurface = Color(0xFFF1F1F1),
-        inverseOnSurface = Color(0xFF0F0F0F),
-        outline = Color(0xFF4A4A4A),
-        outlineVariant = Color(0xFF303030),
-        error = Color(0xFFFF6B6B),
+/** Material's names for the colours of [p], for the parts of the interface that come from it. */
+private fun schemeOf(p: Palette): ColorScheme {
+    val base = if (p.dark) darkColorScheme() else lightColorScheme()
+    fun over(c: Color, a: Float) = mix(p.bg, c, a)
+    return base.copy(
+        primary = p.accent, onPrimary = p.onAccent,
+        primaryContainer = over(p.accent, if (p.dark) 0.26f else 0.18f), onPrimaryContainer = p.text,
+        secondary = p.accent, onSecondary = p.onAccent,
+        secondaryContainer = p.hover, onSecondaryContainer = p.text,
+        tertiary = p.accent, onTertiary = p.onAccent,
+        background = p.bg, onBackground = p.text,
+        surface = p.bg, onSurface = p.text,
+        surfaceVariant = p.surface, onSurfaceVariant = p.text2,
+        surfaceTint = Color.Transparent,
+        surfaceContainerLowest = p.bg, surfaceContainerLow = p.surface, surfaceContainer = p.surface,
+        surfaceContainerHigh = p.surface2, surfaceContainerHighest = p.hover,
+        inverseSurface = p.text, inverseOnSurface = p.bg, inversePrimary = p.accent,
+        outline = p.text3, outlineVariant = p.border,
+        error = if (p.dark) Color(0xFFFF7A7A) else Color(0xFFC62828), onError = if (p.dark) Color(0xFF101418) else Color.White,
         scrim = Color.Black,
     )
 }
 
-private fun lightScheme(accent: Color): ColorScheme = lightColorScheme(
-    primary = accent,
-    onPrimary = onColorFor(accent),
-    primaryContainer = accent.copy(alpha = 0.14f).compositeOver(Color.White),
-    onPrimaryContainer = Color(0xFF0F0F0F),
-    secondary = Color(0xFF065FD4),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF2F2F2),
-    onSecondaryContainer = Color(0xFF0F0F0F),
-    tertiary = accent,
-    background = Color.White,
-    onBackground = Color(0xFF0F0F0F),
-    surface = Color.White,
-    onSurface = Color(0xFF0F0F0F),
-    surfaceVariant = Color(0xFFF2F2F2),
-    onSurfaceVariant = Color(0xFF606060),
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF9F9F9),
-    surfaceContainer = Color(0xFFF2F2F2),
-    surfaceContainerHigh = Color(0xFFEBEBEB),
-    surfaceContainerHighest = Color(0xFFE5E5E5),
-    inverseSurface = Color(0xFF0F0F0F),
-    inverseOnSurface = Color.White,
-    outline = Color(0xFFCCCCCC),
-    outlineVariant = Color(0xFFE5E5E5),
-    error = Color(0xFFCC0000),
-)
-
-private fun Color.compositeOver(bg: Color): Color {
-    val a = alpha
-    return Color(red * a + bg.red * (1 - a), green * a + bg.green * (1 - a), blue * a + bg.blue * (1 - a), 1f)
+/** The colours of the wallpaper (Material You), as the theme the desktop app takes from Caelestia. */
+@RequiresApi(Build.VERSION_CODES.S)
+private fun wallpaperPalette(context: Context, dark: Boolean): Palette {
+    val c = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    return Palette(
+        dark, bg = c.surface, surface = c.surfaceContainer, surface2 = if (dark) c.surfaceContainerHigh else c.surfaceContainerLowest,
+        hover = c.surfaceContainerHighest, border = c.outlineVariant, text = c.onSurface, text2 = c.onSurfaceVariant,
+        text3 = c.outline, accent = c.primary, onAccent = c.onPrimary,
+    )
 }
 
-val AppTypography = Typography(
-    headlineLarge = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-    headlineMedium = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-    headlineSmall = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
-    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
-    titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-    labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
-)
+/** The colours the "theme" and "accent" settings stand for. */
+fun paletteOf(settings: AppSettings, systemDark: Boolean, context: Context): Palette {
+    val base = when (settings.theme) {
+        "dark" -> PlainDark.palette
+        "light" -> PlainLight.palette
+        "system" -> (if (systemDark) PlainDark else PlainLight).palette
+        "wallpaper" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wallpaperPalette(context, systemDark) else (if (systemDark) DeepSea else Shallows).palette
+        else -> (themeOf(settings.theme) ?: if (systemDark) DeepSea else Shallows).palette
+    }
+    return if (settings.accent == 0L) base else Color(settings.accent).let { base.copy(accent = it, onAccent = inkOn(it)) }
+}
 
-val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun inter(weight: FontWeight) = Font(R.font.inter, weight, variationSettings = FontVariation.Settings(weight, androidx.compose.ui.text.font.FontStyle.Normal))
+
+/** The typeface of the desktop app. */
+private val Inter = FontFamily(inter(FontWeight.Normal), inter(FontWeight.Medium), inter(FontWeight.SemiBold), inter(FontWeight.Bold))
+
+private fun typography(family: FontFamily): Typography {
+    fun style(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spacing: Float = 0f) =
+        TextStyle(fontFamily = family, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = spacing.sp)
+    return Typography(
+        displayLarge = style(52, 60), displayMedium = style(42, 50), displaySmall = style(34, 42),
+        headlineLarge = style(28, 34, FontWeight.SemiBold, -0.4f),
+        headlineMedium = style(24, 30, FontWeight.SemiBold, -0.3f),
+        headlineSmall = style(20, 26, FontWeight.SemiBold, -0.2f),
+        titleLarge = style(19, 25, FontWeight.SemiBold, -0.2f),
+        titleMedium = style(16, 22, FontWeight.Medium, -0.1f),
+        titleSmall = style(14, 20, FontWeight.Medium),
+        bodyLarge = style(15, 22), bodyMedium = style(14, 20), bodySmall = style(12, 17),
+        labelLarge = style(14, 20, FontWeight.Medium), labelMedium = style(12, 16, FontWeight.Medium), labelSmall = style(11, 14, FontWeight.Medium),
+    )
+}
+
+private val InterTypography = typography(Inter)
+private val SystemTypography = typography(FontFamily.Default)
+
+private fun shapes(look: Look) = Shapes(
+    extraSmall = RoundedCornerShape(look.corner(10f)),
+    small = RoundedCornerShape(look.corner(10f)),
+    medium = RoundedCornerShape(look.corner(14f)),
+    large = RoundedCornerShape(look.corner(18f)),
+    extraLarge = RoundedCornerShape(look.corner(26f)),
 )
 
 @Composable
 fun isAppDark(settings: AppSettings): Boolean = when (settings.theme) {
     "dark" -> true
     "light" -> false
-    else -> isSystemInDarkTheme()
+    else -> themeOf(settings.theme)?.dark ?: isSystemInDarkTheme()
 }
 
 // The platform's scrims behind the 3-button navigation bar. `enableEdgeToEdge()`
 // picks them from the system theme; the app theme can differ.
-private val NavBarLightScrim = 0xe6FFFFFF.toInt()
-private val NavBarDarkScrim = 0x801B1B1B.toInt()
+private val NavBarLightScrim = 0x66FFFFFF
+private val NavBarDarkScrim = 0x661B1B1B
 
 @Composable
 @Suppress("DEPRECATION")
@@ -208,42 +213,42 @@ fun StatusBarOverVideo(settings: AppSettings, overVideo: Boolean, navBarToo: Boo
 
 @Composable
 private fun AppColors(settings: AppSettings, dark: Boolean, content: @Composable () -> Unit) {
-    val accent = Color(settings.accent)
     val context = LocalContext.current
-    var scheme = if (dark) darkScheme(accent, settings.amoled) else lightScheme(accent)
-    if (settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        scheme = scheme.copy(
-            primary = dyn.primary, onPrimary = dyn.onPrimary,
-            primaryContainer = dyn.primaryContainer, onPrimaryContainer = dyn.onPrimaryContainer,
-            secondaryContainer = dyn.secondaryContainer, onSecondaryContainer = dyn.onSecondaryContainer,
-            tertiary = dyn.tertiary,
-        )
-        if (!settings.amoled) scheme = scheme.copy(
-            background = dyn.surface, surface = dyn.surface,
-            surfaceContainer = dyn.surfaceContainer, surfaceContainerHigh = dyn.surfaceContainerHigh,
-            surfaceContainerLow = dyn.surfaceContainerLow, surfaceContainerHighest = dyn.surfaceContainerHighest,
-            surfaceVariant = dyn.surfaceVariant,
+    val systemDark = isSystemInDarkTheme()
+    // Over a video the colours are dark whatever the theme is.
+    val palette = remember(settings.theme, settings.accent, systemDark, dark) {
+        val own = paletteOf(settings, systemDark, context)
+        if (own.dark == dark) own
+        else paletteOf(settings.copy(theme = if (settings.theme in listOf("wallpaper", "sea")) settings.theme else if (dark) "deep-sea" else "shallows"), dark, context)
+    }
+    val still = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val look = remember(settings, still) { Look.of(settings, still) }
+    val scheme = remember(palette) { schemeOf(palette) }
+    val extra = remember(palette, look) {
+        ExtraColors(
+            isDark = palette.dark,
+            textSecondary = palette.text2,
+            chip = look.sheet(palette),
+            chipSelected = palette.chosen,
+            onChipSelected = palette.onChosen,
+            divider = palette.text.copy(alpha = 0.09f),
+            skeleton = palette.text.copy(alpha = if (palette.dark) 0.08f else 0.07f),
+            badge = Color.Black.copy(alpha = 0.72f),
+            live = Color(0xFFCC0000),
+            subscribe = palette.chosen,
+            onSubscribe = palette.onChosen,
         )
     }
-    val extra = ExtraColors(
-        isDark = dark,
-        textSecondary = scheme.onSurfaceVariant,
-        chip = if (dark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f),
-        chipSelected = if (dark) Color(0xFFF1F1F1) else Color(0xFF0F0F0F),
-        onChipSelected = if (dark) Color(0xFF0F0F0F) else Color.White,
-        divider = if (dark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.1f),
-        skeleton = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f),
-        badge = Color.Black.copy(alpha = 0.8f),
-        live = Color(0xFFCC0000),
-        subscribe = if (dark) Color(0xFFF1F1F1) else Color(0xFF0F0F0F),
-        onSubscribe = if (dark) Color(0xFF0F0F0F) else Color.White,
-    )
-    CompositionLocalProvider(LocalExtraColors provides extra) {
-        MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes) {
+    val shapes = remember(look.corners) { shapes(look) }
+    CompositionLocalProvider(LocalExtraColors provides extra, LocalPalette provides palette, LocalLook provides look) {
+        MaterialTheme(colorScheme = scheme, typography = if (settings.font == "system") SystemTypography else InterTypography, shapes = shapes) {
             // Screens draw straight onto the window background, so give plain text the
             // theme's on-surface colour instead of Compose's black default.
-            CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
+            CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides scheme.onSurface,
+                androidx.compose.material3.LocalTextStyle provides MaterialTheme.typography.bodyLarge,
+                content = content,
+            )
         }
     }
 }

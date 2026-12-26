@@ -25,6 +25,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -249,12 +252,10 @@ class ScreensTest {
 
     @Test
     @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
-    fun generalThemePickerStoresTheStableValueInRussian() {
+    fun themePickerStoresTheStableValueInRussian() {
         runBlocking { c.settings.set(K.theme, "system") }
-        host { SettingsScreen("general") }
+        host { SettingsScreen("look") }
         compose.onNode(hasText("Оформление")).assertExists()
-        compose.onNode(hasText("Как в системе")).assertExists()
-        compose.onNode(hasText("Тема")).performClick()
         compose.onNode(hasText("Тёмная") and hasClickAction()).performClick()
         waitFor(10_000, "the theme setting") { c.settings.settings.value.theme == "dark" }
     }
@@ -269,6 +270,14 @@ class ScreensTest {
         compose.onNode(hasText("1 столбец") and hasClickAction()).assertExists()
         compose.onNode(hasText("3 столбца") and hasClickAction()).performClick()
         waitFor(10_000, "the grid columns setting") { c.settings.settings.value.gridColumns == 3 }
+    }
+
+    @Test fun whatsNewOpensFromTheSettingsAndCloses() {
+        host { SettingsScreen("about") }
+        compose.onNode(hasText("What's new")).performScrollTo().performClick()
+        assertEquals(1, c.news.shown.value)
+        c.news.close()
+        assertTrue(c.news.versions.isNotEmpty())
     }
 
     @Test fun settingsSponsorBlock() { host { SettingsScreen("sponsorblock") }; settle(3000); shot("settings_sponsorblock") }

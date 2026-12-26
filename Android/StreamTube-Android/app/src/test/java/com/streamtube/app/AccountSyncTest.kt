@@ -4,7 +4,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.streamtube.app.data.LibraryRepository
 import com.streamtube.app.data.PersonalFeed
 import com.streamtube.app.data.account.AccountRepository
-import com.streamtube.app.data.account.MemorySecureStore
+import com.streamtube.app.data.innertube.InnerTube
+import com.streamtube.app.data.innertube.ItemPage
+import com.streamtube.app.data.model.ChannelItem
+import com.streamtube.app.data.model.PlaylistItem
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.SearchQuery
 import com.streamtube.app.data.model.VideoItem
@@ -76,8 +79,7 @@ class AccountSyncTest {
             "o1" to listOf(v("deep3")),
         )
         val feed = PersonalFeed(
-            db, AccountRepository(MemorySecureStore()),
-            related = { related[it].orEmpty() }, search = { emptyList() }, random = Random(1),
+            db, related = { related[it].orEmpty() }, search = { emptyList() }, random = Random(1),
         )
         val first = feed.first().map { (it as VideoItem).id }
         assertEquals("r1", first.first())
@@ -87,5 +89,47 @@ class AccountSyncTest {
         assertTrue(feed.hasMore)
         val next = feed.next().map { (it as VideoItem).id }
         assertTrue(next.isNotEmpty() && next.none { it in first })
+    }
+
+    private fun channels(from: Int, count: Int) = (from until from + count).map { ChannelItem("https://www.youtube.com/channel/UC$it", "UC$it", "Channel $it", null) }
+
+    /** YouTube lists followed channels a hundred at a time. */
+    @Test fun everyFollowedChannelIsRead() = runBlocking {
+        val asked = ArrayList<String?>()
+        val all = AccountRepository.allChannels { token ->
+            asked += token
+            when (token) {
+                null -> ItemPage(channels(0, 100), "p2")
+                "p2" -> ItemPage(channels(100, 100), "p3")
+                "p3" -> ItemPage(channels(200, 100), "p4")
+                else -> ItemPage(channels(300, 14), null)
+            }
+        }
+        assertEquals(314, all.size)
+        assertEquals(listOf(null, "p2", "p3", "p4"), asked)
+        assertEquals("UC0", all.first().id)
+    }
+
+    @Test fun aListThatRepeatsItselfEnds() = runBlocking {
+        var asked = 0
+        val all = AccountRepository.allChannels { asked++; ItemPage(channels(0, 100), "p$asked") }
+        assertEquals(100, all.size)
+        assertEquals(2, asked)
+    }
+
+    @Test fun theAccountsHomeKeepsYouTubesOrderAndTabs() {
+        fun video(id: String, channel: String = "Ch") =
+            """{"richItemRenderer":{"content":{"videoRenderer":{"videoId":"$id","title":{"simpleText":"V $id"},"ownerText":{"runs":[{"text":"$channel"}]}}}}}"""
+        fun chip(name: String, token: String?, selected: Boolean = false) =
+            """{"chipCloudChipRenderer":{"text":{"simpleText":"$name"},"isSelected":$selected""" +
+                (token?.let { ""","navigationEndpoint":{"continuationCommand":{"token":"$it"}}""" } ?: "") + "}}"
+        val answer = """{"contents":{"richGridRenderer":{
+            "contents":[${video("b")},${video("a")},{"richItemRenderer":{"content":{"radioRenderer":{"playlistId":"RDa","title":{"simpleText":"Mix"}}}}},${video("nobody", "")},${video("c")},
+              {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}],
+            "header":{"feedFilterChipBarRenderer":{"contents":[${chip("All", "all", true)},${chip("Music", "m")},${chip("Broken", null)},${chip("Music", "m2")},${chip("New to you", "n")}]}}}}}"""
+        val home = AccountRepository.homePage(InnerTube.parse(answer))
+        assertEquals(listOf("b", "a", "RDa", "c"), home.items.map { if (it is VideoItem) it.id else (it as PlaylistItem).id })
+        assertEquals("next", home.continuation)
+        assertEquals(listOf("Music" to "m", "New to you" to "n"), home.tabs.map { it.name to it.token })
     }
 }

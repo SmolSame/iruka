@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.components
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -26,11 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,6 +56,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.streamtube.app.ui.theme.StreamTubeTheme
+import com.streamtube.app.ui.look.Iruka
+import com.streamtube.app.ui.look.glass
+import com.streamtube.app.ui.look.glider
+import com.streamtube.app.ui.look.rememberGlider
+import com.streamtube.app.ui.look.slab
+import com.streamtube.app.ui.look.tinted
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
@@ -88,6 +99,7 @@ fun Avatar(url: String?, size: Dp, modifier: Modifier = Modifier, onClick: (() -
     AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = m)
 }
 
+/** A row of tabs on one piece of glass; the highlight flows to the chosen one. */
 @Composable
 fun ChipRow(
     labels: List<String>,
@@ -96,34 +108,60 @@ fun ChipRow(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp),
 ) {
-    LazyRow(
-        modifier = modifier,
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(labels.size) { i -> Chip(labels[i], i == selected) { onSelect(i) } }
+    val p = Iruka.pal
+    val glider = rememberGlider()
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    var wide by remember { mutableIntStateOf(0) }
+    val places = remember(labels) { HashMap<Int, IntRange>() }
+    // The chosen one, and a bit of its neighbour, comes into sight.
+    LaunchedEffect(selected, labels, wide) {
+        val at = places[selected] ?: return@LaunchedEffect
+        val room = with(density) { 56.dp.roundToPx() }
+        if (at.first - room < scroll.value) scroll.animateScrollTo((at.first - room).coerceAtLeast(0))
+        else if (at.last + room > scroll.value + wide) scroll.animateScrollTo(at.last + room - wide)
+    }
+    Box(modifier.padding(contentPadding)) {
+        Row(
+            Modifier.glass().onSizeChanged { wide = it.width }.clip(CircleShape).horizontalScroll(scroll).padding(4.dp).glider(glider, p.chosen, 100.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            labels.forEachIndexed { i, label ->
+                val chosen = i == selected
+                val ink by androidx.compose.animation.animateColorAsState(if (chosen) p.onChosen else p.text, tween(200), label = "tabInk")
+                Box(
+                    with(glider) { Modifier.mark(chosen) }
+                        .onGloballyPositioned { places[i] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } }
+                        .pressable(onClick = { onSelect(i) }, sink = 0.94f, corner = 100.dp, highlight = !chosen, role = androidx.compose.ui.semantics.Role.Tab)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) { Text(label, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1) }
+            }
+        }
     }
 }
 
+/** One chip that stands by itself in a page. */
 @Composable
 fun Chip(label: String, selected: Boolean, leading: ImageVector? = null, onClick: () -> Unit) {
-    val extra = StreamTubeTheme.extra
-    val bg by androidx.compose.animation.animateColorAsState(if (selected) extra.chipSelected else extra.chip, tween(180), label = "chipBg")
-    val fg by androidx.compose.animation.animateColorAsState(if (selected) extra.onChipSelected else MaterialTheme.colorScheme.onSurface, tween(180), label = "chipFg")
-    Surface(shape = RoundedCornerShape(8.dp), color = bg, contentColor = fg, modifier = Modifier.pressable(onClick = onClick, sink = 0.93f, corner = 8.dp, highlight = false)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (leading != null) {
-                Icon(leading, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    val p = Iruka.pal
+    val ink = if (selected) p.onChosen else p.text
+    Row(
+        Modifier.pressable(onClick = onClick, sink = 0.93f, corner = 100.dp, highlight = false)
+            .then(if (selected) Modifier.tinted(p.chosen) else Modifier.slab(100.dp))
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            Icon(leading, null, Modifier.size(17.dp), tint = ink)
+            Spacer(Modifier.width(6.dp))
         }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)
     }
 }
 
 @Composable
 fun ErrorState(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
-    StateMessage(Icons.Outlined.CloudOff, "Something went wrong", message, modifier, if (onRetry != null) "Retry" else null, onRetry)
+    StateMessage(Lucide.CloudOff, tr("Something went wrong"), message, modifier, if (onRetry != null) tr("Retry") else null, onRetry)
 }
 
 @Composable
@@ -141,9 +179,9 @@ fun StateMessage(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            Modifier.size(88.dp).clip(CircleShape).background(StreamTubeTheme.extra.chip),
+            Modifier.size(84.dp).slab(100.dp),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        ) { Icon(icon, null, Modifier.size(34.dp), tint = Iruka.pal.accent) }
         Spacer(Modifier.height(20.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         if (!message.isNullOrBlank()) {
@@ -152,9 +190,12 @@ fun StateMessage(
         }
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
-            FilledTonalButton(onClick = onAction, shape = RoundedCornerShape(20.dp), colors = ButtonDefaults.filledTonalButtonColors()) {
-                if (actionLabel == "Retry") { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
-                Text(actionLabel)
+            Row(
+                Modifier.pressable(onClick = onAction, sink = 0.95f, corner = 100.dp, highlight = false).tinted(Iruka.pal.accent).padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (actionLabel == "Retry") { Icon(Lucide.RefreshCw, null, Modifier.size(17.dp), tint = Iruka.pal.onAccent); Spacer(Modifier.width(8.dp)) }
+                Text(actionLabel, style = MaterialTheme.typography.labelLarge, color = Iruka.pal.onAccent)
             }
         }
     }
@@ -173,9 +214,10 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? 
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
-            Surface(onClick = onAction, shape = RoundedCornerShape(18.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.dp, StreamTubeTheme.extra.divider)) {
-                Text(action, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
-            }
+            Text(
+                action, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.pressable(onClick = onAction, sink = 0.94f, corner = 100.dp, highlight = false).slab(100.dp).padding(horizontal = 14.dp, vertical = 7.dp),
+            )
         }
     }
 }

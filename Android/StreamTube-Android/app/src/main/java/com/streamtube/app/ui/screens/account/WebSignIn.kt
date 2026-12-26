@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.account
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -31,12 +33,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -134,18 +133,18 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
             scope.launch {
                 val result = runCatching { c.account.connectWeb(cookies, pageId) }
                 wipeWebViewData(view)
-                onDone(result.fold({ "Connected as ${it.name}" }, { it.message ?: "Couldn't connect" }))
+                onDone(result.fold({ tr("Connected as {0}", it.name) }, { it.message ?: tr("Couldn't connect") }))
             }
         }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onDone(null) }) { Icon(Icons.Filled.Close, "Cancel") }
+            IconButton(onClick = { onDone(null) }) { Icon(Lucide.X, tr("Cancel")) }
             Column(Modifier.weight(1f)) {
-                Text("Sign in to YouTube", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(tr("Sign in to YouTube"), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Filled.Lock, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Lucide.Lock, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -208,7 +207,7 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
-                        Text("Connecting your account…", style = MaterialTheme.typography.bodyLarge)
+                        Text(tr("Connecting your account…"), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

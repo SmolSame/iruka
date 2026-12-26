@@ -1,13 +1,13 @@
 package com.streamtube.app.ui.screens.library
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import com.streamtube.app.util.Format
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.AccountCircle
 import com.streamtube.app.ui.components.Avatar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,14 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Subscriptions
-import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.PlaylistSummary
+import com.streamtube.app.data.db.shownName
 import com.streamtube.app.data.db.SavedPlaylist
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
@@ -108,15 +101,15 @@ fun LibraryScreen() {
 
     HideOnScrollScaffold(header = { MainTopBar() }) { padding ->
       com.streamtube.app.ui.components.RefreshBox(refreshing || syncing, refresh, padding.calculateTopPadding(), Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item(key = "account") { AccountHeader(account) { actions.openAccount() } }
             item(key = "history") {
-                SectionHeader("History", action = "View all", onAction = { actions.openHistory() })
+                SectionHeader(tr("History"), action = tr("View all"), onAction = { actions.openHistory() })
                 val list = history.orEmpty().take(20)
                 when {
                     history == null -> Spacer(Modifier.height(120.dp))
                     list.isEmpty() -> Text(
-                        if (settings.saveWatchHistory) "Videos you watch will show up here." else "Watch history is paused.",
+                        if (settings.saveWatchHistory) tr("Videos you watch will show up here.") else tr("Watch history is paused."),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
@@ -135,7 +128,7 @@ fun LibraryScreen() {
                                         Text(v.channelName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Icon(
-                                        Icons.Filled.MoreVert, "More actions",
+                                        Lucide.EllipsisVertical, tr("More actions"),
                                         Modifier.padding(top = 4.dp).size(28.dp).clip(CircleShape).clickable { actions.showVideoMenu(v, fromHistory = true) }.padding(4.dp),
                                     )
                                 }
@@ -146,7 +139,7 @@ fun LibraryScreen() {
                 Spacer(Modifier.height(8.dp))
             }
             item(key = "playlists-header") {
-                SectionHeader("Playlists", action = "New", onAction = { creating = true })
+                SectionHeader(tr("Playlists"), action = tr("New"), onAction = { creating = true })
             }
             item(key = "playlists") {
                 LazyRow(state = playlistRow, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -158,22 +151,22 @@ fun LibraryScreen() {
             }
             item(key = "links") {
                 Column {
-                    LibraryLink(Icons.Outlined.History, "History", null) { actions.openHistory() }
-                    LibraryLink(Icons.Outlined.WatchLater, "Watch later", playlists.firstOrNull { it.id == AppDatabase.WATCH_LATER }?.count?.let { Format.videos(LocalResources.current, it.toLong()) }) { actions.openLocalPlaylist(AppDatabase.WATCH_LATER) }
-                    LibraryLink(Icons.Outlined.ThumbUp, "Liked videos", playlists.firstOrNull { it.id == AppDatabase.LIKED }?.count?.let { Format.videos(LocalResources.current, it.toLong()) }) { actions.openLocalPlaylist(AppDatabase.LIKED) }
-                    LibraryLink(Icons.Outlined.Download, "Downloads", downloads.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "file" else "files"}" }) { actions.openDownloads() }
-                    LibraryLink(Icons.Outlined.Subscriptions, "Subscriptions", subs.size.takeIf { it > 0 }?.let { "$it channels" }) { actions.openSubscriptionsManager() }
-                    LibraryLink(Icons.Outlined.Settings, "Settings", null) { actions.openSettings() }
+                    LibraryLink(Lucide.History, tr("History"), null) { actions.openHistory() }
+                    LibraryLink(Lucide.Clock, tr("Watch later"), playlists.firstOrNull { it.id == AppDatabase.WATCH_LATER }?.count?.let { Format.videos(LocalResources.current, it.toLong()) }) { actions.openLocalPlaylist(AppDatabase.WATCH_LATER) }
+                    LibraryLink(Lucide.ThumbsUp, tr("Liked videos"), playlists.firstOrNull { it.id == AppDatabase.LIKED }?.count?.let { Format.videos(LocalResources.current, it.toLong()) }) { actions.openLocalPlaylist(AppDatabase.LIKED) }
+                    LibraryLink(Lucide.Download, tr("Downloads"), downloads.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "file" else "files"}" }) { actions.openDownloads() }
+                    LibraryLink(Lucide.Tv, tr("Subscriptions"), subs.size.takeIf { it > 0 }?.let { tr("{0} channels", it) }) { actions.openSubscriptionsManager() }
+                    LibraryLink(Lucide.Settings, tr("Settings"), null) { actions.openSettings() }
                 }
             }
         }
       }
     }
-    if (creating) NameDialog("New playlist", "", "Create", onDismiss = { creating = false }) { name ->
+    if (creating) NameDialog(tr("New playlist"), "", tr("Create"), onDismiss = { creating = false }) { name ->
         creating = false
         scope.launch {
             val id = c.library.createPlaylist(name)
-            actions.toast("Created \"$name\"", "Open") { actions.openLocalPlaylist(id) }
+            actions.toast(tr("Created \"{0}\"", name), tr("Open")) { actions.openLocalPlaylist(id) }
         }
     }
 }
@@ -189,14 +182,14 @@ private fun AccountHeader(account: com.streamtube.app.data.account.AccountInfo?,
             Avatar(account.avatar, 64.dp)
         } else {
             Box(Modifier.size(64.dp).clip(CircleShape).background(StreamTubeTheme.extra.chip), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.AccountCircle, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Lucide.CircleUserRound, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(account?.name ?: "You're not signed in", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(account?.name ?: tr("You're not signed in"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                account?.let { listOfNotNull(it.handle, "Manage account").joinToString(" · ") } ?: "Sign in to like, subscribe and comment ›",
+                account?.let { listOfNotNull(it.handle, tr("Manage account")).joinToString(" · ") } ?: tr("Sign in to like, subscribe and comment ›"),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -208,8 +201,8 @@ private fun LocalPlaylistTile(p: PlaylistSummary, onClick: () -> Unit) {
     Column(Modifier.width(160.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
         PlaylistThumb(p.thumbnail, p.count.toLong(), Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
-        Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (p.system != 0) "Private • Auto" else "Private", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(p.shownName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (p.system != 0) tr("Private • Auto") else tr("Private"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -229,9 +222,9 @@ private fun NewPlaylistTile(onClick: () -> Unit) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(StreamTubeTheme.extra.chip),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Outlined.Add, null, Modifier.size(32.dp)) }
+        ) { Icon(Lucide.Plus, null, Modifier.size(32.dp)) }
         Spacer(Modifier.height(6.dp))
-        Text("New playlist", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(tr("New playlist"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
     }
 }
 

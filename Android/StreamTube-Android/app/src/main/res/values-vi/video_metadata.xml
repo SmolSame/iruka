@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="meta_views_compact">%1$s lượt xem</string>
+    <string name="meta_subscribers_compact">%1$s người đăng ký</string>
+    <plurals name="meta_views">
+        <item quantity="other">%1$s lượt xem</item>
+    </plurals>
+    <plurals name="meta_subscribers">
+        <item quantity="other">%1$s người đăng ký</item>
+    </plurals>
+    <plurals name="meta_videos">
+        <item quantity="other">%1$s video</item>
+    </plurals>
+    <plurals name="meta_second">
+        <item quantity="other">%1$s giây trước</item>
+    </plurals>
+    <plurals name="meta_minute">
+        <item quantity="other">%1$s phút trước</item>
+    </plurals>
+    <plurals name="meta_hour">
+        <item quantity="other">%1$s giờ trước</item>
+    </plurals>
+    <plurals name="meta_day">
+        <item quantity="other">%1$s ngày trước</item>
+    </plurals>
+    <plurals name="meta_week">
+        <item quantity="other">%1$s tuần trước</item>
+    </plurals>
+    <plurals name="meta_month">
+        <item quantity="other">%1$s tháng trước</item>
+    </plurals>
+    <plurals name="meta_year">
+        <item quantity="other">%1$s năm trước</item>
+    </plurals>
+    <string name="meta_watching">%1$s người đang xem</string>
+    <string name="meta_now">Vừa xong</string>
+    <string name="meta_upcoming">Sắp chiếu</string>
+    <string name="meta_live_badge">TRỰC TIẾP</string>
+    <string name="meta_upcoming_badge">SẮP CHIẾU</string>
+    <string name="meta_views_label">Lượt xem</string>
+    <string name="meta_watching_label">Đang xem</string>
+    <string name="meta_likes_label">Lượt thích</string>
+    <string name="meta_uploaded_label">Ngày đăng</string>
+</resources>

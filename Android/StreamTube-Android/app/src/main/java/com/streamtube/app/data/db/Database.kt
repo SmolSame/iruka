@@ -1,5 +1,6 @@
 package com.streamtube.app.data.db
 
+import com.streamtube.app.i18n.tr
 import android.content.Context
 import androidx.room.ColumnInfo
 import androidx.room.Dao
@@ -78,6 +79,10 @@ data class PlaylistSummary(
     val count: Int,
     val thumbnail: String?,
 )
+
+/** The two playlists the app makes itself are stored in English; the rest carry the name they were given. */
+val PlaylistSummary.shownName: String get() = if (system != 0) tr(name) else name
+val PlaylistEntity.shownName: String get() = if (system != 0) tr(name) else name
 
 @Entity(tableName = "saved_playlists")
 data class SavedPlaylist(

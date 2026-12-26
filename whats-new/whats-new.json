@@ -1,0 +1,209 @@
+{
+  "versions": [
+    {
+      "version": "0.2.0",
+      "date": "2026-12-26",
+      "items": [
+        {
+          "icon": "droplets",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "The look of the computer app",
+            "Liquid glass, moving water, the water seek bar and light around the film are on the phone now. Pick a theme, a colour and how clear the glass is in Settings > Appearance."
+          ],
+          "vi": [
+            "Giao diện y như trên máy tính",
+            "Kính lỏng, nền nước, thanh tua mặt nước và ánh sáng quanh video giờ có trên điện thoại. Chọn theme, màu và độ trong của kính ở Cài đặt > Giao diện."
+          ]
+        },
+        {
+          "icon": "users",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "All of your subscriptions",
+            "Signing in brought over 100 channels at most. Now every channel you follow comes along."
+          ],
+          "vi": [
+            "Đủ hết kênh đã đăng ký",
+            "Trước đây đăng nhập chỉ lấy được tối đa 100 kênh. Giờ bạn theo dõi bao nhiêu kênh là có bấy nhiêu."
+          ]
+        },
+        {
+          "icon": "house",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Better recommendations",
+            "Signed in, Home shows what YouTube picked for your account, with your own topics on top. Without an account it goes by what you watch in the app."
+          ],
+          "vi": [
+            "Đề xuất đúng gu hơn",
+            "Khi đăng nhập, Trang chủ là những gì YouTube chọn cho tài khoản của bạn, kèm các chủ đề riêng ở trên. Không đăng nhập thì dựa vào những gì bạn xem trong app."
+          ]
+        },
+        {
+          "icon": "gauge",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Three levels of performance",
+            "Everything, Balanced or Lightest, in Settings > Performance. How far a video loads ahead and how sharp thumbnails are can be set there too."
+          ],
+          "vi": [
+            "Ba mức hiệu năng",
+            "Đầy đủ, Cân bằng hoặc Nhẹ nhất, trong Cài đặt > Hiệu năng. Chỗ đó cũng chỉnh được video tải trước bao xa và ảnh thu nhỏ nét cỡ nào."
+          ]
+        },
+        {
+          "icon": "languages",
+          "on": [
+            "android"
+          ],
+          "en": [
+            "Vietnamese",
+            "The whole app can be used in Vietnamese."
+          ],
+          "vi": [
+            "Có tiếng Việt",
+            "Cả app dùng được bằng tiếng Việt."
+          ]
+        },
+        {
+          "icon": "droplets",
+          "on": [
+            "windows"
+          ],
+          "en": [
+            "Liquid glass on Windows",
+            "Glass that bends what is behind it, moving water and light around the film, as on Linux. How clear it is, and whether it is there at all, is set in Settings > Appearance."
+          ],
+          "vi": [
+            "Kính lỏng trên Windows",
+            "Kính bẻ cong những gì phía sau, nền nước và ánh sáng quanh video, y như trên Linux. Độ trong, hoặc tắt hẳn, chỉnh ở Cài đặt > Giao diện."
+          ]
+        },
+        {
+          "icon": "puzzle",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Links that open in Iruka, checked",
+            "Clicking YouTube links did nothing in Chrome and Edge until a hidden switch was on. Step 3 in Settings > General now shows whether it works, and where the switch is."
+          ],
+          "vi": [
+            "Bấm link mở Iruka: có chỗ kiểm tra",
+            "Trên Chrome và Edge, bấm link YouTube không ăn thua gì nếu chưa bật một công tắc khá khuất. Giờ bước 3 trong Cài đặt > Chung cho biết đã chạy chưa và phải bật ở đâu."
+          ]
+        },
+        {
+          "icon": "play",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Open at startup",
+            "Iruka can start together with your computer. On Windows it can wait in the tray. Settings > General."
+          ],
+          "vi": [
+            "Mở cùng máy",
+            "Bật máy lên là Iruka tự mở, trên Windows còn có thể nằm chờ dưới khay. Bật ở Cài đặt > Chung."
+          ]
+        },
+        {
+          "icon": "gauge",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "No more waiting on a broken network path",
+            "On networks where IPv6 leads nowhere, every video used to hang before it began. Iruka now notices and takes the other way."
+          ],
+          "vi": [
+            "Hết đứng chờ vì mạng lỗi IPv6",
+            "Mạng nào có IPv6 bị hỏng thì trước đây video nào cũng đứng một lúc mới chạy. Giờ Iruka tự nhận ra và đi đường khác."
+          ]
+        },
+        {
+          "icon": "sparkles",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "Block a subject, not just a word",
+            "A blocked keyword now hides what it stands for: block \"kpop\" and BLACKPINK goes too. Settings lists the names it found, and any of them can be taken out."
+          ],
+          "vi": [
+            "Chặn cả chủ đề, không chỉ từ khóa",
+            "Từ khóa bị chặn giờ ẩn luôn những gì nó nói đến: chặn \"kpop\" thì BLACKPINK cũng biến mất. Cài đặt liệt kê các tên tìm được, tên nào sai thì bỏ ra."
+          ]
+        },
+        {
+          "icon": "bell",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "Hear about new versions",
+            "Iruka tells you when a new version is out, also while it is in the background. You can turn this off in the settings."
+          ],
+          "vi": [
+            "Báo khi có bản mới",
+            "Iruka báo cho bạn khi có bản mới, kể cả lúc đang chạy nền. Không thích thì tắt trong cài đặt."
+          ]
+        },
+        {
+          "icon": "sparkles",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "What's new",
+            "After an update, this page tells you what changed. It is always in the settings too."
+          ],
+          "vi": [
+            "Có gì mới",
+            "Cập nhật xong, trang này kể cho bạn những gì vừa thay đổi. Muốn xem lại thì vào cài đặt."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "date": "2026-12-26",
+      "items": [
+        {
+          "icon": "play",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "The first Iruka",
+            "YouTube without ads or tracking, for Windows, Linux and Android."
+          ],
+          "vi": [
+            "Bản Iruka đầu tiên",
+            "Xem YouTube không quảng cáo, không theo dõi, trên Windows, Linux và Android."
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,17 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Comment
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.ThumbDown
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +30,10 @@ import androidx.compose.ui.unit.sp
 import com.streamtube.app.data.Rating
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.components.pressable
+import com.streamtube.app.ui.look.Kind
+import com.streamtube.app.ui.look.glass
+import com.streamtube.app.ui.look.tinted
 import com.streamtube.app.ui.LocalSettings
 import androidx.compose.ui.platform.LocalResources
 import com.streamtube.app.util.Format
@@ -59,30 +55,29 @@ fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> 
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val likes = (d?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }
-        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: "Like") { vm.toggleLike() }
-        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike") { vm.toggleDislike() }
+        FsButton(if (liked) Lucide.SolidThumbsUp else Lucide.ThumbsUp, likes?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: tr("Like")) { vm.toggleLike() }
+        FsButton(if (disliked) Lucide.SolidThumbsDown else Lucide.ThumbsDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: tr("Dislike")) { vm.toggleDislike() }
         if (!settings.hideComments) {
-            val label = if (live != null) "Live chat" else comments?.state?.collectAsState()?.value?.countText ?: "Comments"
-            FsButton(Icons.AutoMirrored.Outlined.Comment, label, selected = commentsOpen, onClick = onComments)
+            val label = if (live != null) tr("Live chat") else comments?.state?.collectAsState()?.value?.countText ?: tr("Comments")
+            FsButton(Lucide.MessageSquareText, label, selected = commentsOpen, onClick = onComments)
         }
-        FsButton(Icons.AutoMirrored.Outlined.PlaylistAdd, "Save", onClick = onSave)
-        state.current?.let { v -> FsButton(Icons.AutoMirrored.Outlined.Reply, "Share", mirrorIcon = true) { actions.share(v.title, v.url) } }
+        FsButton(Lucide.ListPlus, tr("Save"), onClick = onSave)
+        state.current?.let { v -> FsButton(Lucide.Share2, tr("Share")) { actions.share(v.title, v.url) } }
         if (state.details?.related?.any { it is com.streamtube.app.data.model.VideoItem } == true) {
-            FsButton(Icons.Filled.KeyboardArrowUp, "More videos", onClick = onMore)
+            FsButton(Lucide.ChevronUp, tr("More videos"), onClick = onMore)
         }
     }
 }
 
 @Composable
-private fun FsButton(icon: ImageVector, label: String, selected: Boolean = false, mirrorIcon: Boolean = false, onClick: () -> Unit) {
-    val bg by androidx.compose.animation.animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.14f), label = "fsBg")
+private fun FsButton(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
     val fg = if (selected) Color.Black else Color.White
     Row(
-        Modifier.clip(RoundedCornerShape(18.dp)).background(bg).clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+        Modifier.pressable(onClick = onClick, sink = 0.94f, corner = 100.dp).then(if (selected) Modifier.tinted(Color.White) else Modifier.glass(Kind.Film, shadow = 0.dp))
+            .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
+        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(label, color = fg, fontSize = 13.sp, maxLines = 1)
     }

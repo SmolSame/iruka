@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.playlist
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.components.LocalBottomSpace
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
@@ -19,17 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Shuffle
-import androidx.compose.material3.Button
+import com.streamtube.app.ui.components.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import com.streamtube.app.ui.components.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,10 +113,10 @@ fun PlaylistScreen(url: String) {
 
     Column(Modifier.fillMaxSize()) {
         BackTopBar(if (listState.firstVisibleItemIndex > 0) title else "") {
-            IconButton(onClick = { vm.toggleSave(); actions.toast(if (saved) "Removed from library" else "Saved to library") }, enabled = d != null) {
-                Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from library" else "Save to library")
+            IconButton(onClick = { vm.toggleSave(); actions.toast(if (saved) tr("Removed from library") else tr("Saved to library")) }, enabled = d != null) {
+                Icon(if (saved) Lucide.SolidBookmark else Lucide.Bookmark, if (saved) tr("Remove from library") else tr("Save to library"))
             }
-            IconButton(onClick = { actions.share(title, url) }) { Icon(Icons.Outlined.Share, "Share") }
+            IconButton(onClick = { actions.share(title, url) }) { Icon(Lucide.Share2, tr("Share")) }
         }
         when {
             state.loading -> Column {
@@ -135,7 +132,7 @@ fun PlaylistScreen(url: String) {
             state.error != null && state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ErrorState(state.error!!, onRetry = { vm.pager.load(refresh = true) })
             }
-            else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+            else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 24.dp)) {
                 item(key = "header") {
                     if (d != null) PlaylistHeader(d, state.items, shuffling,
                         onPlay = { state.items.firstOrNull()?.let { actions.playVideo(it, state.items, d.name) } },
@@ -183,7 +180,7 @@ private fun PlaylistHeader(d: PlaylistDetails, items: List<VideoItem>, shuffling
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            Format.meta("Playlist", if (d.count >= 0) Format.videos(LocalResources.current, d.count.toLong()) else null),
+            Format.meta(tr("Playlist"), if (d.count >= 0) Format.videos(LocalResources.current, d.count.toLong()) else null),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (d.description.isNotBlank()) {
@@ -196,13 +193,13 @@ private fun PlaylistHeader(d: PlaylistDetails, items: List<VideoItem>, shuffling
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onPlay, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play all")
+            Button(onClick = onPlay, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                Icon(Lucide.SolidPlay, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Play all"))
             }
-            FilledTonalButton(onClick = onShuffle, enabled = items.isNotEmpty() && !shuffling, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
+            FilledTonalButton(onClick = onShuffle, enabled = items.isNotEmpty() && !shuffling, modifier = Modifier.weight(1f)) {
                 if (shuffling) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Outlined.Shuffle, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp)); Text("Shuffle")
+                else Icon(Lucide.Shuffle, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp)); Text(tr("Shuffle"))
             }
         }
     }

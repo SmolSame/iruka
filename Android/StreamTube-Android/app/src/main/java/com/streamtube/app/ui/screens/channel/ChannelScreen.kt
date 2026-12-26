@@ -1,5 +1,10 @@
 package com.streamtube.app.ui.screens.channel
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.components.ChipRow
+import com.streamtube.app.ui.components.BackTopBar
+import com.streamtube.app.ui.components.LocalBottomSpace
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -33,23 +38,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.RssFeed
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.streamtube.app.ui.components.DropdownMenu
+import com.streamtube.app.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -215,29 +209,24 @@ fun ChannelScreen(url: String, name: String?) {
     val collapsed = headerHeight > 0 && offset <= -headerHeight * 0.7f
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { actions.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Box(Modifier.weight(1f).padding(start = 4.dp)) {
-                androidx.compose.animation.AnimatedVisibility(collapsed || details == null, enter = fadeIn(), exit = fadeOut()) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            IconButton(onClick = { actions.openSearch(title) }) { Icon(Icons.Outlined.Search, "Search") }
+        // The name moves up into the bar when the header with it has scrolled away.
+        BackTopBar(if (collapsed || details == null) title else "") {
+            IconButton(onClick = { actions.openSearch(title) }) { Icon(Lucide.Search, tr("Search")) }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+                IconButton(onClick = { menu = true }) { Icon(Lucide.EllipsisVertical, tr("More")) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Share") }, { menu = false; actions.share(title, details?.url ?: url) }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
-                    DropdownMenuItem({ Text("Open in browser") }, { menu = false; actions.openUrl(details?.url ?: url) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
-                    DropdownMenuItem({ Text("Copy RSS feed link") }, {
+                    DropdownMenuItem({ Text(tr("Share")) }, { menu = false; actions.share(title, details?.url ?: url) }, leadingIcon = { Icon(Lucide.Share2, null) })
+                    DropdownMenuItem({ Text(tr("Open in browser")) }, { menu = false; actions.openUrl(details?.url ?: url) }, leadingIcon = { Icon(Lucide.AppWindow, null) })
+                    DropdownMenuItem({ Text(tr("Copy RSS feed link")) }, {
                         menu = false
                         val id = details?.id ?: url.substringAfterLast('/')
                         actions.share("$title RSS", "https://www.youtube.com/feeds/videos.xml?channel_id=$id")
-                    }, leadingIcon = { Icon(Icons.Outlined.RssFeed, null) })
-                    DropdownMenuItem({ Text(if (isBlocked) "Unblock channel" else "Block channel") }, {
+                    }, leadingIcon = { Icon(Lucide.Rss, null) })
+                    DropdownMenuItem({ Text(if (isBlocked) tr("Unblock channel") else tr("Block channel")) }, {
                         menu = false
                         vm.toggleBlock(title)
-                        actions.toast(if (isBlocked) "$title unblocked" else "Videos from $title won't be shown")
-                    }, leadingIcon = { Icon(Icons.Outlined.Block, null) })
+                        actions.toast(if (isBlocked) tr("{0} unblocked", title) else tr("Videos from {0} won't be shown", title))
+                    }, leadingIcon = { Icon(Lucide.Ban, null) })
                 }
             }
         }
@@ -261,15 +250,10 @@ fun ChannelScreen(url: String, name: String?) {
                             scope.launch { pagerState.animateScrollToPage(tabs.lastIndex) }
                         })
                     }
-                    PrimaryScrollableTabRow(
-                        selectedTabIndex = pagerState.currentPage, edgePadding = 8.dp,
-                        containerColor = MaterialTheme.colorScheme.background,
-                        modifier = Modifier.onSizeChanged { tabsHeight = it.height },
-                    ) {
-                        tabs.forEachIndexed { i, t ->
-                            Tab(pagerState.currentPage == i, onClick = { scope.launch { pagerState.animateScrollToPage(i) } }, text = { Text(t.name) })
-                        }
-                    }
+                    ChipRow(
+                        tabs.map { tr(it.name) }, pagerState.currentPage, { scope.launch { pagerState.animateScrollToPage(it) } },
+                        Modifier.onSizeChanged { tabsHeight = it.height }.padding(vertical = 8.dp),
+                    )
                     HorizontalPager(pagerState, Modifier.height(full - with(density) { tabsHeight.toDp() }), beyondViewportPageCount = 0) { page ->
                         val tab = tabs[page]
                         when {
@@ -325,7 +309,7 @@ private fun ChannelHeader(d: ChannelDetails, subscribed: Boolean, blocked: Boole
             }
         }
         if (blocked) Text(
-            "You blocked this channel. Its videos are hidden from your feeds.",
+            tr("You blocked this channel. Its videos are hidden from your feeds."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
         )
@@ -340,7 +324,7 @@ private fun SubscribeButtonWide(subscribed: Boolean, onClick: () -> Unit) {
     androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = bg, contentColor = fg, modifier = Modifier.fillMaxWidth().height(40.dp)) {
         Box(contentAlignment = Alignment.Center) {
             androidx.compose.animation.AnimatedContent(subscribed, label = "sub") { s ->
-                Text(if (s) "Subscribed" else "Subscribe", style = MaterialTheme.typography.labelLarge)
+                Text(if (s) tr("Subscribed") else tr("Subscribe"), style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -365,7 +349,7 @@ private fun TabContent(vm: ChannelViewModel, tab: ChannelTab, d: ChannelDetails)
     when {
         state.loading && items.isEmpty() -> Column { repeat(4) { if (isShorts) VideoRowSkeleton() else VideoCardSkeleton() } }
         state.error != null && items.isEmpty() -> ErrorState(state.error!!, onRetry = { pager.load(refresh = true) })
-        state.loaded && items.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, "Nothing here", "This channel has no ${tab.name.lowercase()} yet.")
+        state.loaded && items.isEmpty() -> StateMessage(Lucide.SquarePlay, tr("Nothing here"), "This channel has no ${tab.name.lowercase()} yet.")
         else -> {
             val columns = when {
                 isShorts -> GridCells.Adaptive(120.dp)
@@ -375,7 +359,7 @@ private fun TabContent(vm: ChannelViewModel, tab: ChannelTab, d: ChannelDetails)
             val shorts = remember(items) { items.filterIsInstance<VideoItem>() }
             LazyVerticalGrid(
                 columns, state = gridState, modifier = Modifier.fillMaxSize(),
-                contentPadding = if (isShorts) PaddingValues(8.dp) else PaddingValues(top = 8.dp, bottom = 16.dp),
+                contentPadding = if (isShorts) PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = LocalBottomSpace.current + 8.dp) else PaddingValues(top = 8.dp, bottom = LocalBottomSpace.current + 16.dp),
                 horizontalArrangement = if (isShorts) Arrangement.spacedBy(4.dp) else Arrangement.Start,
                 verticalArrangement = if (isShorts) Arrangement.spacedBy(4.dp) else Arrangement.Top,
             ) {
@@ -400,11 +384,11 @@ private fun AboutTab(d: ChannelDetails) {
     val text = rememberRichText(d.description, isHtml = false) { link -> if (!actions.handleLink(link)) actions.openUrl(link) }
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp)) {
         item {
-            Text("Description", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("Description"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(if (d.description.isBlank()) AnnotatedPlaceholder else text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.animateContentSize())
             Spacer(Modifier.height(20.dp))
-            Text("More info", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("More info"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             if (d.subscribers >= 0) Text(Format.subscribers(LocalResources.current, d.subscribers), style = MaterialTheme.typography.bodyMedium)
             Text(d.url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { actions.share(d.name, d.url) }.padding(vertical = 4.dp))
@@ -412,7 +396,7 @@ private fun AboutTab(d: ChannelDetails) {
     }
 }
 
-private val AnnotatedPlaceholder = androidx.compose.ui.text.AnnotatedString("This channel has no description.")
+private val AnnotatedPlaceholder get() = androidx.compose.ui.text.AnnotatedString(tr("This channel has no description."))
 
 @Composable
 private fun ChannelHeaderSkeleton() {

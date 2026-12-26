@@ -1,5 +1,22 @@
 package com.streamtube.app.ui.screens.comments
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.streamtube.app.ui.look.Iruka
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -39,33 +56,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.ThumbDown
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
+import com.streamtube.app.ui.components.Chip
+import com.streamtube.app.ui.components.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.streamtube.app.ui.components.DropdownMenu
+import com.streamtube.app.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -144,7 +144,7 @@ fun CommentsSection(
     val openSignIn = onSignIn ?: { actions.openAccount() }
     fun startReply(c: WebComment) {
         if (!state.signedIn) { openSignIn(); return }
-        if (c.replyParams == null) { actions.toast("YouTube doesn't allow replies to this comment"); return }
+        if (c.replyParams == null) { actions.toast(tr("YouTube doesn't allow replies to this comment")); return }
         draft = Draft.Reply(c); text = if (c.author.startsWith("@")) c.author + " " else ""
     }
     fun startEdit(c: WebComment) { draft = Draft.Edit(c); text = c.text }
@@ -165,19 +165,19 @@ fun CommentsSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(CommentSort.entries.filter { it != CommentSort.Timed || progress != null }) { s ->
-                SortChip(s.label, state.sort == s) { ctrl.setSort(s) }
+                Chip(tr(s.label), state.sort == s) { ctrl.setSort(s) }
             }
         }
         Box(Modifier.weight(1f)) {
             when {
                 state.disabled -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Comments are turned off.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("Comments are turned off."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 state.loading && state.items.isEmpty() -> Column { repeat(6) { CommentSkeleton() } }
                 state.error != null && state.items.isEmpty() -> ErrorState(state.error!!, onRetry = { ctrl.load(refresh = true) })
                 state.sort == CommentSort.Timed && progress != null -> TimedList(state, progress, row, listState)
                 state.items.isEmpty() && state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No comments yet. Start the conversation.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("No comments yet. Start the conversation."), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(state.items, key = { it.id }) { c ->
@@ -204,9 +204,9 @@ fun CommentsSection(
                 scope.launch {
                     try {
                         when (val d = draft) {
-                            Draft.New -> { ctrl.post(body); listState.animateScrollToItem(0); actions.toast("Comment added") }
-                            is Draft.Reply -> { ctrl.reply(d.to, body); actions.toast("Reply added") }
-                            is Draft.Edit -> { ctrl.edit(d.comment, body); actions.toast("Comment edited") }
+                            Draft.New -> { ctrl.post(body); listState.animateScrollToItem(0); actions.toast(tr("Comment added")) }
+                            is Draft.Reply -> { ctrl.reply(d.to, body); actions.toast(tr("Reply added")) }
+                            is Draft.Edit -> { ctrl.edit(d.comment, body); actions.toast(tr("Comment edited")) }
                         }
                         text = ""; draft = Draft.New
                     } catch (e: Exception) {
@@ -223,17 +223,17 @@ fun CommentsSection(
     deleting?.let { c ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete comment?") },
-            text = { Text("Delete your comment permanently?") },
+            title = { Text(tr("Delete comment?")) },
+            text = { Text(tr("Delete your comment permanently?")) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     scope.launch {
-                        try { ctrl.delete(c); actions.toast("Comment deleted") } catch (e: Exception) { actions.toast(describe(e)) }
+                        try { ctrl.delete(c); actions.toast(tr("Comment deleted")) } catch (e: Exception) { actions.toast(describe(e)) }
                     }
-                }) { Text("Delete") }
+                }) { Text(tr("Delete")) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -249,22 +249,6 @@ private class CommentRowActions(
     val creatorAvatar: String? = null,
 )
 
-@Composable
-private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val extra = StreamTubeTheme.extra
-    Box(
-        Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (selected) MaterialTheme.colorScheme.onSurface else extra.chip)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label, style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
 /** Comments that mention a time appear as the video reaches it, the latest on top. */
 @Composable
 private fun TimedList(state: CommentsUi, progress: StateFlow<Progress>, row: CommentRowActions, listState: LazyListState) {
@@ -274,10 +258,10 @@ private fun TimedList(state: CommentsUi, progress: StateFlow<Progress>, row: Com
     LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
         item(key = "timed-head") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Lucide.CalendarClock, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (state.timedLoading) "Finding comments with timestamps…" else "${state.timed.size} comments mention a moment. They appear as the video reaches it.",
+                    if (state.timedLoading) tr("Finding comments with timestamps…") else tr("{0} comments mention a moment. They appear as the video reaches it.", state.timed.size),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                 )
                 if (state.timedLoading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -285,7 +269,7 @@ private fun TimedList(state: CommentsUi, progress: StateFlow<Progress>, row: Com
         }
         if (shown.isEmpty() && !state.timedLoading) item(key = "timed-empty") {
             Text(
-                if (state.timed.isEmpty()) "No comments mention a time in this video." else "Keep watching: the first one comes at ${Format.position(state.timed.first().first * 1000)}.",
+                if (state.timed.isEmpty()) tr("No comments mention a time in this video.") else tr("Keep watching: the first one comes at {0}.", Format.position(state.timed.first().first * 1000)),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp),
             )
         }
@@ -315,14 +299,14 @@ private fun RepliesBlock(c: WebComment, rs: RepliesUi?, ctrl: CommentsController
                         Modifier.clip(RoundedCornerShape(18.dp)).clickable { ctrl.loadReplies(c) }.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp))
-                        Text(if (n.isNotEmpty()) "$n ${if (n == "1") "reply" else "replies"}" else "Replies", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                        Icon(Lucide.ChevronDown, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp))
+                        Text(if (n.isNotEmpty()) if (n == "1") tr("1 reply") else tr("{0} replies", n) else tr("Replies"), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 else -> {
-                    if (rs.error != null) TextButton(onClick = { ctrl.loadReplies(c) }) { Text("Couldn't load replies. Retry") }
-                    if (rs.next != null) TextButton(onClick = { ctrl.loadReplies(c) }) { Text("Show more replies", fontWeight = FontWeight.SemiBold) }
-                    if (rs.items.isNotEmpty() && c.repliesToken != null) TextButton(onClick = { ctrl.collapseReplies(c) }) { Icon(Icons.Rounded.KeyboardArrowUp, null); Text("Hide replies") }
+                    if (rs.error != null) TextButton(onClick = { ctrl.loadReplies(c) }) { Text(tr("Couldn't load replies. Retry")) }
+                    if (rs.next != null) TextButton(onClick = { ctrl.loadReplies(c) }) { Text(tr("Show more replies"), fontWeight = FontWeight.SemiBold) }
+                    if (rs.items.isNotEmpty() && c.repliesToken != null) TextButton(onClick = { ctrl.collapseReplies(c) }) { Icon(Lucide.ChevronUp, null); Text(tr("Hide replies")) }
                 }
             }
         }
@@ -343,8 +327,8 @@ private fun CommentRow(c: WebComment, row: CommentRowActions, small: Boolean = f
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             if (c.pinned) Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.PushPin, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(" Pinned", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Lucide.SolidPin, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(" " + tr("Pinned"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val authorMod = if (c.isCreator) Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)).padding(horizontal = 6.dp) else Modifier
@@ -368,15 +352,15 @@ private fun CommentRow(c: WebComment, row: CommentRowActions, small: Boolean = f
                 Spacer(Modifier.height(6.dp))
                 // GIFs arrive as animated WebP; the app's image loader animates them.
                 AsyncImage(
-                    url, "Image in comment", contentScale = ContentScale.Crop,
+                    url, tr("Image in comment"), contentScale = ContentScale.Crop,
                     modifier = Modifier.widthIn(max = 220.dp).heightIn(max = 260.dp).aspectRatio(ratio).clip(RoundedCornerShape(10.dp)).background(StreamTubeTheme.extra.skeleton),
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                ReactButton(if (c.liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, "Like", c.liked) { row.onLike(c) }
+                ReactButton(if (c.liked) Lucide.SolidThumbsUp else Lucide.ThumbsUp, tr("Like"), c.liked, water = true) { row.onLike(c) }
                 if (c.likes.isNotBlank()) Text(c.likes, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(4.dp))
-                ReactButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, "Dislike", disliked) {
+                ReactButton(if (disliked) Lucide.SolidThumbsDown else Lucide.ThumbsDown, tr("Dislike"), disliked) {
                     // YouTube keeps comment dislikes private; like the official app, it only shows on your side.
                     if (c.liked && !disliked) row.onLike(c)
                     disliked = !disliked
@@ -386,34 +370,79 @@ private fun CommentRow(c: WebComment, row: CommentRowActions, small: Boolean = f
                     CreatorHeartBadge(row.creatorAvatar)
                 }
                 Spacer(Modifier.width(4.dp))
-                ReactButton(Icons.Outlined.ChatBubbleOutline, "Reply", false) { row.onReply(c) }
+                ReactButton(Lucide.MessageSquare, tr("Reply"), false) { row.onReply(c) }
             }
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Comment actions", Modifier.size(18.dp)) }
+            IconButton(onClick = { menu = true }) { Icon(Lucide.EllipsisVertical, tr("Comment actions"), Modifier.size(18.dp)) }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Reply") }, leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, onClick = { menu = false; row.onReply(c) })
-                if (mine && c.edit != null) DropdownMenuItem({ Text("Edit") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; row.onEdit(c) })
-                if (mine && c.deleteActions.isNotEmpty()) DropdownMenuItem({ Text("Delete") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { menu = false; row.onDelete(c) })
-                DropdownMenuItem({ Text("Copy text") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
+                DropdownMenuItem({ Text(tr("Reply")) }, leadingIcon = { Icon(Lucide.MessageSquare, null) }, onClick = { menu = false; row.onReply(c) })
+                if (mine && c.edit != null) DropdownMenuItem({ Text(tr("Edit")) }, leadingIcon = { Icon(Lucide.Pencil, null) }, onClick = { menu = false; row.onEdit(c) })
+                if (mine && c.deleteActions.isNotEmpty()) DropdownMenuItem({ Text(tr("Delete")) }, leadingIcon = { Icon(Lucide.Trash2, null) }, onClick = { menu = false; row.onDelete(c) })
+                DropdownMenuItem({ Text(tr("Copy text")) }, leadingIcon = { Icon(Lucide.Copy, null) }, onClick = {
                     menu = false
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Comment", c.text))
-                    actions.toast("Copied")
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(tr("Comment"), c.text))
+                    actions.toast(tr("Copied"))
                 })
-                if (channelUrl != null) DropdownMenuItem({ Text("Go to channel") }, leadingIcon = { Icon(Icons.Outlined.Person, null) }, onClick = { menu = false; actions.openChannel(channelUrl, c.author) })
+                if (channelUrl != null) DropdownMenuItem({ Text(tr("Go to channel")) }, leadingIcon = { Icon(Lucide.UserRound, null) }, onClick = { menu = false; actions.openChannel(channelUrl, c.author) })
                 if (mine && c.edit == null && c.deleteActions.isEmpty()) {
-                    DropdownMenuItem({ Text("Edit or delete after refreshing", color = MaterialTheme.colorScheme.onSurfaceVariant) }, enabled = false, onClick = {})
+                    DropdownMenuItem({ Text(tr("Edit or delete after refreshing"), color = MaterialTheme.colorScheme.onSurfaceVariant) }, enabled = false, onClick = {})
                 }
             }
         }
     }
 }
 
+/** A thumb under a comment. One just pressed leaps up; a like ([water]) also sends a ring and a few drops over the row. */
 @Composable
-private fun ReactButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
-    val scale by animateFloatAsState(if (active) 1.15f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "react")
-    Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(16.dp).scale(scale), tint = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+private fun ReactButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, water: Boolean = false, onClick: () -> Unit) {
+    val look = Iruka.look
+    val scale by animateFloatAsState(if (active) 1.15f else 1f, look.spring(Spring.StiffnessMedium, Spring.DampingRatioMediumBouncy), label = "react")
+    // only a change moves: a comment liked long ago lies still when it scrolls in
+    var was by remember { mutableStateOf(active) }
+    val leap = remember { Animatable(1f) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(active) {
+        if (active && !was) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (look.lively) { leap.snapTo(0f); leap.animateTo(1f, tween(640, easing = LinearEasing)) }
+        }
+        was = active
+        if (!active) leap.snapTo(1f)
+    }
+    val tint = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val drops = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.size(36.dp).drawBehind { if (water && leap.value < 1f) likeWater(leap.value, drops) }.clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon, label,
+            Modifier.size(16.dp).graphicsLayer {
+                val t = leap.value
+                val swing = if (t < 1f) 1f - 0.55f * exp(-4.2f * t) * cos(13f * t) * (1f - t) else 1f
+                val up = if (t < 0.5f) sin(PI.toFloat() * t / 0.5f) else 0f
+                scaleX = scale * swing; scaleY = scale * swing
+                rotationZ = if (t < 0.55f) -26f * sin(PI.toFloat() * t / 0.55f) else 0f
+                translationY = -4.5f * up * density
+            },
+            tint = tint,
+        )
+    }
+}
+
+/** The ring and the seven drops of a like, [t] of the way through; the same as on the computer. */
+private fun DrawScope.likeWater(t: Float, colour: Color) {
+    val rest = 1f - t
+    val out = 1f - rest * rest * rest
+    val r = (5f + 15f * out).dp.toPx()
+    if (2.6f * rest > 0.1f) drawCircle(colour.copy(alpha = 0.75f * rest), r, style = Stroke((2.6f * rest).dp.toPx()))
+    for (n in 0 until 7) {
+        val way = 2f * PI.toFloat() * n / 7f - PI.toFloat() / 2f + 0.25f * sin(n * 2.4f)
+        val far = 7f + (13f + 3f * sin(n * 1.7f)) * out
+        val size = (1.7f + 0.4f * cos(n * 3.1f)) * (1f - t * t)
+        val at = center + Offset((cos(way) * far).dp.toPx(), (sin(way) * far + 7f * t * t).dp.toPx())
+        drawCircle(colour.copy(alpha = (rest * 2.2f).coerceAtMost(1f)), size.dp.toPx(), at)
     }
 }
 
@@ -430,14 +459,14 @@ private fun Composer(
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when (draft) {
-                        is Draft.Reply -> "Replying to ${draft.to.author}"
-                        is Draft.Edit -> "Editing your comment"
+                        is Draft.Reply -> tr("Replying to {0}", draft.to.author)
+                        is Draft.Edit -> tr("Editing your comment")
                         Draft.New -> ""
                     },
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, "Cancel", Modifier.size(18.dp)) }
+                IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) { Icon(Lucide.X, tr("Cancel"), Modifier.size(18.dp)) }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -445,7 +474,7 @@ private fun Composer(
             Spacer(Modifier.width(10.dp))
             if (!signedIn || !canComment) {
                 Text(
-                    if (!signedIn) "Sign in to add a comment" else "Connect your Google session in Account to comment",
+                    if (!signedIn) tr("Sign in to add a comment") else tr("Connect your Google session in Account to comment"),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable(onClick = onSignIn).padding(vertical = 10.dp, horizontal = 4.dp),
                 )
@@ -453,7 +482,7 @@ private fun Composer(
                 Box(
                     Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(StreamTubeTheme.extra.chip).padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    if (text.isEmpty()) Text(if (draft is Draft.Reply) "Add a reply…" else "Add a comment…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    if (text.isEmpty()) Text(if (draft is Draft.Reply) tr("Add a reply…") else tr("Add a comment…"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     BasicTextField(
                         text, { if (it.length <= 10_000) onText(it) },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -464,7 +493,7 @@ private fun Composer(
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = { keyboard?.hide(); onSend() }, enabled = text.isNotBlank() && !sending) {
                     if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (text.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    else Icon(Lucide.SendHorizontal, tr("Send"), tint = if (text.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -474,7 +503,7 @@ private fun Composer(
 @Composable
 private fun CreatorHeartBadge(avatarUrl: String?) {
     if (avatarUrl.isNullOrBlank()) {
-        Icon(Icons.Filled.Favorite, "Hearted by creator", Modifier.size(16.dp), tint = Color(0xFFFF3B5C))
+        Icon(Lucide.SolidHeart, tr("Hearted by creator"), Modifier.size(16.dp), tint = Color(0xFFFF3B5C))
         return
     }
     Box(Modifier.size(width = 22.dp, height = 20.dp)) {
@@ -488,7 +517,7 @@ private fun CreatorHeartBadge(avatarUrl: String?) {
                 .padding(1.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Favorite, "Hearted by creator", Modifier.size(9.dp), tint = Color(0xFFFF0033))
+            Icon(Lucide.SolidHeart, tr("Hearted by creator"), Modifier.size(9.dp), tint = Color(0xFFFF0033))
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.streamtube.app.ui.screens.comments
 
+import com.streamtube.app.i18n.tr
 import androidx.compose.runtime.Immutable
 import com.streamtube.app.AppContainer
 import com.streamtube.app.data.innertube.InnerTube
@@ -227,17 +228,17 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
 
     // ─────────────── writing ───────────────
 
-    private suspend fun writer(): InnerTubeAuth = listAuth ?: c.account.commentAuth() ?: throw java.io.IOException("Sign in to comment")
+    private suspend fun writer(): InnerTubeAuth = listAuth ?: c.account.commentAuth() ?: throw java.io.IOException(tr("Sign in to comment"))
 
     /** Posts a top-level comment and shows it first. */
     suspend fun post(text: String) {
-        val params = createParams ?: throw java.io.IOException("YouTube doesn't allow comments here with this sign-in")
+        val params = createParams ?: throw java.io.IOException(tr("YouTube doesn't allow comments here with this sign-in"))
         val made = YouTubeWeb.postComment(writer(), params, text) ?: placeholder(text)
         _state.update { it.copy(items = listOf(made) + it.items, mine = it.mine + made.id) }
     }
 
     suspend fun reply(parent: WebComment, text: String) {
-        val params = parent.replyParams ?: throw java.io.IOException("You can't reply to this comment")
+        val params = parent.replyParams ?: throw java.io.IOException(tr("You can't reply to this comment"))
         val made = YouTubeWeb.postReply(writer(), params, text) ?: placeholder(text)
         _replies.update { m ->
             val cur = m[parent.id] ?: RepliesUi()
@@ -247,7 +248,7 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
     }
 
     suspend fun edit(comment: WebComment, text: String) {
-        val edit = comment.edit ?: throw java.io.IOException("This comment can't be edited")
+        val edit = comment.edit ?: throw java.io.IOException(tr("This comment can't be edited"))
         YouTubeWeb.editComment(writer(), edit, text)
         replace(comment.id) { it.copy(text = text.trim(), published = it.published.removeSuffix(" (edited)") + " (edited)") }
     }
@@ -262,7 +263,7 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
     fun toggleLike(comment: WebComment, onError: (String) -> Unit) {
         val liking = !comment.liked
         val actions = if (liking) comment.likeActions else comment.unlikeActions
-        if (actions.isEmpty()) { onError("Sign in to like comments"); return }
+        if (actions.isEmpty()) { onError(tr("Sign in to like comments")); return }
         replace(comment.id) { it.copy(liked = liking, likes = bump(it.likes, if (liking) 1 else -1)) }
         scope.launch {
             try {
@@ -284,8 +285,8 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
     private suspend fun placeholder(text: String): WebComment {
         val me = c.account.web.value ?: c.account.tv.value
         return WebComment(
-            id = "local-" + System.nanoTime(), author = me?.handle ?: me?.name ?: "You", authorChannelId = null, authorAvatar = me?.avatar,
-            text = text.trim(), published = "Just now", likes = "", replyCount = "", repliesToken = null, isCreator = false,
+            id = "local-" + System.nanoTime(), author = me?.handle ?: me?.name ?: tr("You"), authorChannelId = null, authorAvatar = me?.avatar,
+            text = text.trim(), published = tr("Just now"), likes = "", replyCount = "", repliesToken = null, isCreator = false,
             verified = false, pinned = false, hearted = false, image = null, liked = false, likeActions = emptyList(),
             unlikeActions = emptyList(), replyParams = null,
         )

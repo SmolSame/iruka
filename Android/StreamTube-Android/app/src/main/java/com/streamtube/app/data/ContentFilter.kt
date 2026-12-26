@@ -14,6 +14,7 @@ class ContentFilter(
     private val watched: Set<String>,
 ) {
     private val keywords = settings.blockedKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    private val topics = if (settings.blockTopics && keywords.isNotEmpty()) Topics.parse(settings.keywordTopics) else emptyMap()
 
     fun allows(item: ContentItem, allowShorts: Boolean = false): Boolean = when (item) {
         is VideoItem -> allowsVideo(item, allowShorts)
@@ -29,9 +30,8 @@ class ContentFilter(
         if (settings.hideUpcoming && v.isUpcoming) return false
         if (settings.hideWatched && v.id in watched) return false
         if (keywords.isNotEmpty()) {
-            val t = v.title.lowercase()
-            val c = v.channelName.lowercase()
-            if (keywords.any { t.contains(it) || c.contains(it) }) return false
+            val seen = Topics.Seen(v)
+            if (keywords.any { k -> seen.says(k) || topics[Topics.key(k)]?.let { seen.isAbout(k, it) } == true }) return false
         }
         return true
     }

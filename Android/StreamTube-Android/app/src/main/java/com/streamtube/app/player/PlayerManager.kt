@@ -1,5 +1,6 @@
 package com.streamtube.app.player
 
+import com.streamtube.app.i18n.tr
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -17,7 +18,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -127,11 +127,7 @@ class PlayerManager(
 
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setTrackSelector(trackSelector)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
-                .build()
-        )
+        .setLoadControl(FilmBuffer { settings.current.buffer })
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -436,20 +432,20 @@ class PlayerManager(
             }
             return
         }
-        _state.update { it.copy(error = error.localizedMessage ?: "Playback failed (${error.errorCodeName})", loading = false) }
+        _state.update { it.copy(error = error.localizedMessage ?: tr("Playback failed ({0})", error.errorCodeName), loading = false) }
     }
 
     private fun friendlyError(e: Throwable): String {
         val name = e::class.java.simpleName
         val msg = e.message.orEmpty()
         return when {
-            name.contains("AgeRestricted") -> "This video is age-restricted. The Android app can't play age-restricted videos yet, even when you're signed in."
-            name.contains("Private") -> "This video is private."
-            name.contains("Geographic") -> "This video isn't available in your country."
-            name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."
-            name.contains("ContentNotAvailable") -> youTubeReason(msg).ifBlank { "This video is unavailable." }
-            e is java.io.IOException -> "Couldn't reach YouTube. Check your connection."
-            else -> msg.ifBlank { "Something went wrong loading this video." }
+            name.contains("AgeRestricted") -> tr("This video is age-restricted. The Android app can't play age-restricted videos yet, even when you're signed in.")
+            name.contains("Private") -> tr("This video is private.")
+            name.contains("Geographic") -> tr("This video isn't available in your country.")
+            name.contains("ReCaptcha") || msg.contains("bot", true) -> tr("YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks.")
+            name.contains("ContentNotAvailable") -> youTubeReason(msg).ifBlank { tr("This video is unavailable.") }
+            e is java.io.IOException -> tr("Couldn't reach YouTube. Check your connection.")
+            else -> msg.ifBlank { tr("Something went wrong loading this video.") }
         }
     }
 
@@ -637,7 +633,7 @@ class PlayerManager(
                     }
                     C.TRACK_TYPE_TEXT -> {
                         val id = g.mediaTrackGroup.id
-                        text += TrackOption(id, f.label ?: f.language ?: "Captions", f.language)
+                        text += TrackOption(id, f.label ?: f.language ?: tr("Captions"), f.language)
                         if (g.isTrackSelected(i)) selectedText = id
                     }
                 }
@@ -659,7 +655,7 @@ class PlayerManager(
     }
 
     private fun audioLabel(f: Format): String {
-        val name = f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayName } ?: "Default"
+        val name = f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayName } ?: tr("Default")
         return when {
             f.roleFlags and C.ROLE_FLAG_MAIN != 0 -> "$name (original)"
             f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO != 0 -> "$name (descriptive)"
@@ -776,7 +772,7 @@ class PlayerManager(
                 if (st.sleepAt in 1..System.currentTimeMillis()) {
                     player.pause()
                     _state.update { it.copy(sleepAt = 0) }
-                    _events.tryEmit(PlayerEvent.Message("Sleep timer: playback paused"))
+                    _events.tryEmit(PlayerEvent.Message(tr("Sleep timer: playback paused")))
                 }
                 if (!player.isPlaying && st.sleepAt == 0L) break
                 delay(200)

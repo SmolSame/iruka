@@ -1,6 +1,5 @@
 package com.streamtube.app.data
 
-import com.streamtube.app.data.account.AccountRepository
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.innertube.YouTubeWeb
 import com.streamtube.app.data.model.ContentItem
@@ -11,16 +10,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlin.random.Random
 
 /**
- * Home's "All" feed, built like YouTube's: videos related to what was watched most recently
- * (in this app or, once synced, on the account), to recent searches and new uploads from
- * subscriptions, mixed with the account's own recommendations when signed in.
+ * Home's "All" feed for people who aren't signed in, built on the device: videos related to what
+ * was watched most recently, to recent searches, and new uploads from subscriptions. With an
+ * account, Home is the account's own feed instead ([com.streamtube.app.data.account.AccountRepository.homeFeed]).
  *
  * Each [first] call starts over with a fresh pick, so pulling to refresh shows new videos;
  * [next] keeps going for as long as there is something related to show.
  */
 class PersonalFeed(
     private val db: AppDatabase,
-    private val account: AccountRepository,
     private val related: suspend (String) -> List<ContentItem> = { YouTubeWeb.related(it) },
     private val search: suspend (String) -> List<ContentItem>,
     private val random: Random = Random.Default,
@@ -30,15 +28,13 @@ class PersonalFeed(
     private val shown = HashSet<String>()
     private val explored = HashSet<String>()
     private var watched: Set<String> = emptySet()
-    private var accountToken: String? = null
-    private var accountDone = true
     private var personalPool = ArrayList<String>()
 
     /** The latest watched video when the feed was built: once it changes, the feed is out of date. */
     var builtFrom: String? = null
         private set
 
-    val hasMore: Boolean get() = seeds.isNotEmpty() || searches.isNotEmpty() || !accountDone || personalPool.any { it !in explored }
+    val hasMore: Boolean get() = seeds.isNotEmpty() || searches.isNotEmpty() || personalPool.any { it !in explored }
 
     /** Starts over: the latest watches lead, then a varied pick of older ones. */
     suspend fun first(): List<ContentItem> {
@@ -53,8 +49,6 @@ class PersonalFeed(
         seeds += latest
         seeds += older
         searches += db.misc().recentSearches(8).map { it.query }.let { q -> q.take(2) + q.drop(2).shuffled(random) }
-        accountToken = null
-        accountDone = !account.signedIn
         return page(first = true)
     }
 
@@ -74,14 +68,6 @@ class PersonalFeed(
         explored += seedIds
         val queries = List(minOf(if (first) 2 else 1, searches.size)) { searches.removeFirst() }
 
-        val accountJob = async {
-            if (accountDone) emptyList()
-            else runCatching { account.homeFeed(accountToken) }.getOrNull().let { p ->
-                accountToken = p?.continuation
-                if (p == null || p.continuation == null) accountDone = true
-                p?.items.orEmpty()
-            }
-        }
         val relatedJobs = seedIds.map { id -> async { runCatching { related(id) }.getOrDefault(emptyList()) } }
         val searchJobs = queries.map { q -> async { runCatching { search(q) }.getOrDefault(emptyList()) } }
         val fresh = if (first) {
@@ -100,17 +86,8 @@ class PersonalFeed(
         val personal = roundRobin(pools)
         personal.filter { !it.isShort }.forEach { personalPool += it.id }
 
-        val fromAccount = accountJob.await().filterIsInstance<VideoItem>().filter { usable(it) }
-        val merged = LinkedHashMap<String, VideoItem>()
-        val a = fromAccount.iterator()
-        val p = personal.iterator()
-        // Two of the user's own picks, then one recommendation from the account, and so on.
-        while (a.hasNext() || p.hasNext()) {
-            repeat(2) { if (p.hasNext()) p.next().let { merged.putIfAbsent(it.id, it) } }
-            if (a.hasNext()) a.next().let { merged.putIfAbsent(it.id, it) }
-        }
-        shown += merged.keys
-        merged.values.toList()
+        shown += personal.map { it.id }
+        personal
     }
 
     private fun usable(v: VideoItem) = v.id !in watched && v.id !in shown && !v.isUpcoming

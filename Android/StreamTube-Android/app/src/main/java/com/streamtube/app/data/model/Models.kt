@@ -24,6 +24,8 @@ data class VideoItem(
     val isUpcoming: Boolean = false,
     val isShort: Boolean = false,
     val verified: Boolean = false,
+    /** The line of description a search shows; only searches have it. */
+    val snippet: String? = null,
 ) : ContentItem {
     override val key: String get() = "v:$id"
     val url: String get() = "https://www.youtube.com/watch?v=$id"
@@ -47,6 +49,21 @@ data class ChannelItem(
     val handle: String? = null,
 ) : ContentItem {
     override val key: String get() = "c:$id"
+}
+
+private val PLAIN_THUMBNAIL = Regex("""https://(?:i\d*|img)\.(?:ytimg|youtube)\.com/vi(?:_webp)?/([\w-]{11})/(?:hq720|(?:hq|mq|sd|maxres)?default)\.(?:jpg|webp)(?:\?.*)?""")
+
+/**
+ * The thumbnail at [url] in the [size] picked in the settings. Pictures that only come as given (live, a creator's test
+ * pictures, DeArrow's, files on the phone) are left alone.
+ */
+fun thumbnailOf(url: String?, size: String): String? {
+    val id = url?.let { PLAIN_THUMBNAIL.matchEntire(it) }?.groupValues?.get(1) ?: return url
+    return when (size) {
+        "small" -> "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+        "sharp" -> VideoItem.maxThumbnailFor(id)
+        else -> url
+    }
 }
 
 @Immutable

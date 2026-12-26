@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.shorts
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,7 +14,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.imePadding
@@ -35,22 +36,11 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Comment
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.ThumbDown
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.streamtube.app.ui.components.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -150,7 +140,7 @@ class ShortsViewModel(private val c: AppContainer, session: ShortsSession?) : Vi
                     // The sequence is empty only when YouTube is having trouble; fall back to a search.
                     val searched = c.youtube.search("#shorts", SearchFilter.Videos).items.filterIsInstance<VideoItem>().filter { it.isShort }
                     _items.value = searched
-                    if (searched.isEmpty()) _error.value = "Couldn't load Shorts right now."
+                    if (searched.isEmpty()) _error.value = tr("Couldn't load Shorts right now.")
                 } else {
                     _items.value = list
                 }
@@ -271,7 +261,7 @@ private class ShortsPlayer(private val c: AppContainer) {
             // Stream addresses expire, and YouTube sometimes rejects one: fetch new ones once and go on.
             override fun onPlayerError(error: PlaybackException) {
                 val id = currentId ?: return
-                if (retried) { _error.value = "This Short couldn't be played."; return }
+                if (retried) { _error.value = tr("This Short couldn't be played."); return }
                 retried = true
                 val at = player.currentPosition
                 c.scope.launch {
@@ -362,7 +352,7 @@ fun ShortsScreen(session: ShortsSession?) {
         when {
             loading && items.isEmpty() -> ShortSkeleton(showComments = !settings.hideComments)
             error != null && items.isEmpty() -> Box(Modifier.align(Alignment.Center)) { ErrorState(error!!, onRetry = { vm.loadInitial() }) }
-            items.isEmpty() -> StateMessage(Icons.Outlined.VideocamOff, "No Shorts", modifier = Modifier.align(Alignment.Center))
+            items.isEmpty() -> StateMessage(Lucide.VideoOff, tr("No Shorts"), modifier = Modifier.align(Alignment.Center))
             else -> {
                 val pager = rememberPagerState(initialPage = vm.startIndex.coerceIn(0, items.lastIndex)) { items.size }
                 val scope = rememberCoroutineScope()
@@ -393,10 +383,10 @@ fun ShortsScreen(session: ShortsSession?) {
             }
         }
         Row(Modifier.statusBarsPadding().fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (session != null) IconButton(onClick = { actions.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-            else Text("Shorts", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
+            if (session != null) IconButton(onClick = { actions.back() }) { Icon(Lucide.ArrowLeft, tr("Back"), tint = Color.White) }
+            else Text(tr("Shorts"), color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { actions.openSearch() }) { Icon(Icons.Outlined.Search, "Search", tint = Color.White) }
+            IconButton(onClick = { actions.openSearch() }) { Icon(Lucide.Search, tr("Search"), tint = Color.White) }
         }
         ShortsSheet(commentsFor, onDismiss = { commentsFor = null }) { v -> ShortsComments(c, v) { commentsFor = null } }
         ShortsSheet(descriptionFor, onDismiss = { descriptionFor = null }) { v -> ShortsDescription(c, v) { descriptionFor = null } }
@@ -511,8 +501,8 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
                         burst = second.position; burstKey++
                         waitForUpOrCancellation()
                     } else if (latestFailed.value != null) { attempt++ }
-                    else if (shorts.player.isPlaying) { shorts.player.pause(); tapIcon = Icons.Filled.Pause }
-                    else { shorts.player.play(); tapIcon = Icons.Filled.PlayArrow }
+                    else if (shorts.player.isPlaying) { shorts.player.pause(); tapIcon = Lucide.SolidPause }
+                    else { shorts.player.play(); tapIcon = Lucide.SolidPlay }
                 } else if (settings.holdForSpeed &&
                     android.os.SystemClock.uptimeMillis() - startTime >= viewConfiguration.longPressTimeoutMillis - 20L &&
                     currentEvent.changes.any { it.id == down.id && it.pressed && !it.isConsumed }
@@ -543,17 +533,17 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(Format.speed(settings.holdSpeed), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Icon(Icons.Filled.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Lucide.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
         burst?.let { at -> LikeBurst(at, burstKey) { if (burst == at) burst = null } }
         AnimatedVisibility(tapIcon != null, Modifier.align(Alignment.Center), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
             Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
-                Icon(tapIcon ?: Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(44.dp))
+                Icon(tapIcon ?: Lucide.SolidPlay, null, tint = Color.White, modifier = Modifier.size(44.dp))
             }
         }
         if (failed != null) Text(
-            "$failed\nTap to try again", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            tr("{0}\nTap to try again", failed), color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier.align(Alignment.Center).padding(32.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(16.dp),
         )
         Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
@@ -562,15 +552,15 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShortRailGap)) {
             val liked = rating == com.streamtube.app.data.Rating.Liked
             val disliked = rating == com.streamtube.app.data.Rating.Disliked
-            RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: "Like", active = liked) {
+            RailButton(Lucide.SolidThumbsUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: tr("Like"), active = liked) {
                 rate(if (liked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Liked)
             }
-            RailButton(Icons.Filled.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike", active = disliked) {
+            RailButton(Lucide.SolidThumbsDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: tr("Dislike"), active = disliked) {
                 rate(if (disliked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Disliked)
             }
-            if (!settings.hideComments) RailButton(Icons.AutoMirrored.Filled.Comment, "Comments") { onComments(video) }
-            RailButton(Icons.Filled.Share, "Share") { actions.share(video.title, "https://youtube.com/shorts/${video.id}") }
-            RailButton(Icons.Filled.MoreVert, "") { actions.showVideoMenu(details?.toVideoItem()?.copy(isShort = true) ?: video) }
+            if (!settings.hideComments) RailButton(Lucide.MessageSquareText, tr("Comments")) { onComments(video) }
+            RailButton(Lucide.Share2, tr("Share")) { actions.share(video.title, "https://youtube.com/shorts/${video.id}") }
+            RailButton(Lucide.EllipsisVertical, "") { actions.showVideoMenu(details?.toVideoItem()?.copy(isShort = true) ?: video) }
         }
 
         // Channel and title.
@@ -704,7 +694,7 @@ private fun ShortsComments(c: AppContainer, video: VideoItem, onDismiss: () -> U
     val actions = LocalActions.current
     val onLink: (String) -> Unit = { if (!actions.handleLink(it)) actions.openUrl(it) }
     androidx.activity.compose.BackHandler(onBack = onDismiss)
-    com.streamtube.app.ui.screens.watch.PanelScaffold("Comments", subtitle = state.countText, onClose = onDismiss) {
+    com.streamtube.app.ui.screens.watch.PanelScaffold(tr("Comments"), subtitle = state.countText, onClose = onDismiss) {
         com.streamtube.app.ui.screens.comments.CommentsSection(
             ctrl = ctrl,
             onLink = onLink,
@@ -724,7 +714,7 @@ private fun ShortsDescription(c: AppContainer, video: VideoItem, onDismiss: () -
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     val d = details
     if (d == null) {
-        com.streamtube.app.ui.screens.watch.PanelScaffold("Description", onClose = onDismiss) {
+        com.streamtube.app.ui.screens.watch.PanelScaffold(tr("Description"), onClose = onDismiss) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
         }
     } else {
@@ -758,7 +748,7 @@ private fun LikeBurst(at: androidx.compose.ui.geometry.Offset, key: Int, onDone:
             .size(size),
     ) {
         // a soft shadow keeps the white thumb visible on a bright video
-        Icon(Icons.Filled.ThumbUp, null, tint = Color.Black.copy(alpha = 0.28f), modifier = Modifier.fillMaxSize().graphicsLayer { translationY = 3.dp.toPx(); scaleX = 1.04f; scaleY = 1.04f })
-        Icon(Icons.Filled.ThumbUp, null, tint = Color.White, modifier = Modifier.fillMaxSize())
+        Icon(Lucide.SolidThumbsUp, null, tint = Color.Black.copy(alpha = 0.28f), modifier = Modifier.fillMaxSize().graphicsLayer { translationY = 3.dp.toPx(); scaleX = 1.04f; scaleY = 1.04f })
+        Icon(Lucide.SolidThumbsUp, null, tint = Color.White, modifier = Modifier.fillMaxSize())
     }
 }

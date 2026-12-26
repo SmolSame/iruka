@@ -1,5 +1,6 @@
 package com.streamtube.app.ui
 
+import com.streamtube.app.i18n.tr
 import androidx.compose.runtime.Immutable
 import com.streamtube.app.data.model.PagedResult
 import kotlinx.coroutines.CoroutineScope
@@ -93,11 +94,11 @@ fun youTubeReason(message: String): String =
 fun describe(e: Throwable): String {
     val name = e::class.java.simpleName
     return when {
-        e is java.net.UnknownHostException || e is java.net.ConnectException -> "You're offline. Check your connection and try again."
-        e is java.net.SocketTimeoutException -> "YouTube took too long to answer. Try again."
-        name.contains("ReCaptcha") -> "YouTube is asking to confirm you're not a bot. Try again later or on another network."
-        name.contains("ContentNotAvailable") || name.contains("NotAvailable") -> youTubeReason(e.message.orEmpty()).ifBlank { "This content isn't available." }
-        e is java.io.IOException -> "Couldn't reach YouTube. Check your connection."
-        else -> e.message?.takeIf { it.length < 160 } ?: "Something went wrong."
+        e is java.net.UnknownHostException || e is java.net.ConnectException -> tr("You're offline. Check your connection and try again.")
+        e is java.net.SocketTimeoutException -> tr("YouTube took too long to answer. Try again.")
+        name.contains("ReCaptcha") -> tr("YouTube is asking to confirm you're not a bot. Try again later or on another network.")
+        name.contains("ContentNotAvailable") || name.contains("NotAvailable") -> youTubeReason(e.message.orEmpty()).ifBlank { tr("This content isn't available.") }
+        e is java.io.IOException -> tr("Couldn't reach YouTube. Check your connection.")
+        else -> e.message?.takeIf { it.length < 160 } ?: tr("Something went wrong.")
     }
 }

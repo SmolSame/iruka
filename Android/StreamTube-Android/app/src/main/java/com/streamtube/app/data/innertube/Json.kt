@@ -154,6 +154,9 @@ internal object J {
         for ((prefix, mult) in COUNT_WORDS) if (word.startsWith(prefix)) return mult
         return when (word) {
             "k" -> 1e3
+            // Vietnamese: "295 N lượt xem" is nghìn, "1,2 T lượt xem" is tỷ
+            "n" -> 1e3
+            "t" -> if ("lượt" in rest || "người" in rest) 1e9 else null
             "m" -> if ("ditonton" in rest) 1e9 else 1e6
             "b" -> if ("görüntüleme" in rest || "izlenme" in rest || "gösterim" in rest) 1e3 else 1e9
             else -> null

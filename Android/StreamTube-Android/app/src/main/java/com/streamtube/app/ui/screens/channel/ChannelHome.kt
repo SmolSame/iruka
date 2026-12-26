@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.channel
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.components.LocalBottomSpace
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,12 +24,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ViewList
-import androidx.compose.material.icons.outlined.ViewCarousel
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,8 +73,8 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
     when {
         home == null && state.error != null -> ErrorState(state.error!!, onRetry = { vm.loadHome(d.id, force = true) })
         home == null -> Column { repeat(3) { VideoCardSkeleton() }; ShelfSkeleton() }
-        home.featured == null && home.shelves.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, "No Home page", "This channel hasn't arranged a Home page. Its videos are in the Videos tab.")
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        home.featured == null && home.shelves.isEmpty() -> StateMessage(Lucide.SquarePlay, tr("No Home page"), tr("This channel hasn't arranged a Home page. Its videos are in the Videos tab."))
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBottomSpace.current + 24.dp)) {
             home.featured?.let { f ->
                 item(key = "featured") {
                     val v = f.copy(channelAvatar = f.channelAvatar ?: d.avatar, channelName = f.channelName.ifBlank { d.name }, channelUrl = f.channelUrl.ifBlank { d.url })
@@ -84,9 +83,9 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
             }
             item(key = "layout") {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${home.shelves.size} sections", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(tr("{0} sections", home.shelves.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                     IconButton(onClick = { asList = !asList }) {
-                        Icon(if (asList) Icons.Outlined.ViewCarousel else Icons.AutoMirrored.Outlined.ViewList, if (asList) "Show as carousels" else "Show as a list")
+                        Icon(if (asList) Lucide.GalleryHorizontal else Lucide.List, if (asList) tr("Show as carousels") else tr("Show as a list"))
                     }
                 }
             }
@@ -95,7 +94,7 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
                 if (items.isEmpty()) return@forEachIndexed
                 item(key = "s$i-title") {
                     Text(
-                        shelf.title.ifBlank { if (shelf.shorts) "Shorts" else "Videos" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        shelf.title.ifBlank { if (shelf.shorts) tr("Shorts") else tr("Videos") }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
                     )
                 }

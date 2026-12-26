@@ -1,5 +1,6 @@
 package com.streamtube.app.data.account
 
+import com.streamtube.app.i18n.tr
 import com.streamtube.app.data.innertube.InnerTube
 import com.streamtube.app.data.innertube.InnerTubeAuth
 import com.streamtube.app.data.innertube.ItemPage
@@ -7,6 +8,8 @@ import com.streamtube.app.data.innertube.Items
 import com.streamtube.app.data.innertube.J
 import com.streamtube.app.data.innertube.J.get
 import com.streamtube.app.data.model.ChannelItem
+import com.streamtube.app.data.model.ContentItem
+import com.streamtube.app.data.model.PlaylistItem
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.net.Http
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +20,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -29,6 +34,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.security.SecureRandom
+
+/** One of the tabs youtube.com puts over the account's home feed: its name and what asks for its videos. */
+data class HomeFeedTab(val name: String, val token: String)
+
+/** A page of the account's home feed; [tabs] come with the first one. */
+class HomePage(val items: List<ContentItem>, val continuation: String?, val tabs: List<HomeFeedTab>)
 
 @Serializable
 data class AccountInfo(val name: String, val handle: String? = null, val avatar: String? = null)
@@ -122,7 +133,7 @@ class AccountRepository(private val store: SecureStore) {
             return when (err) {
                 "authorization_pending" -> PollResult.Pending
                 "slow_down" -> PollResult.SlowDown
-                "expired_token" -> throw IOException("The code expired. Try again.")
+                "expired_token" -> throw IOException(tr("The code expired. Try again."))
                 "access_denied" -> throw IOException("Sign-in was cancelled.")
                 else -> throw IOException("Sign-in failed ($err)")
             }
@@ -130,7 +141,7 @@ class AccountRepository(private val store: SecureStore) {
         val access = J.str(v["access_token"]) ?: throw IOException("Sign-in failed: no access token")
         val refresh = J.str(v["refresh_token"])?.takeIf { it.isNotEmpty() } ?: throw IOException("Sign-in failed: no refresh token")
         val expiresAt = now() + ((J.long(v["expires_in"]) ?: 3600) - 60) * 1000
-        val account = runCatching { fetchTvAccount(access) }.getOrDefault(AccountInfo("YouTube account"))
+        val account = runCatching { fetchTvAccount(access) }.getOrDefault(AccountInfo(tr("YouTube account")))
         lock.withLock { save(stored.copy(tv = TvSession(access, refresh, expiresAt, account))) }
         return PollResult.Approved(account)
     }
@@ -170,7 +181,7 @@ class AccountRepository(private val store: SecureStore) {
         }
         val item = J.find(r, "accountItem") ?: J.find(r, "accountItemRenderer") ?: r
         return AccountInfo(
-            name = J.optText(item["accountName"]) ?: "YouTube account",
+            name = J.optText(item["accountName"]) ?: tr("YouTube account"),
             handle = J.optText(item["channelHandle"]),
             avatar = J.bestThumb(item["accountPhoto"]),
         )
@@ -187,7 +198,7 @@ class AccountRepository(private val store: SecureStore) {
         val r = InnerTube.call("account/account_menu", InnerTube.Client.WEB, auth) {}
         val header = J.find(r, "activeAccountHeaderRenderer") ?: throw IOException("YouTube didn't accept the session")
         val account = AccountInfo(
-            name = J.optText(header["accountName"]) ?: J.optText(header["channelHandle"]) ?: throw IOException("Not signed in"),
+            name = J.optText(header["accountName"]) ?: J.optText(header["channelHandle"]) ?: throw IOException(tr("Not signed in")),
             handle = J.optText(header["channelHandle"]),
             avatar = J.bestThumb(header["accountPhoto"]),
         )
@@ -205,12 +216,12 @@ class AccountRepository(private val store: SecureStore) {
 
     /** kind: "like", "dislike" or "removelike". */
     suspend fun rate(videoId: String, kind: String) {
-        val (client, auth) = reader() ?: throw IOException("Not signed in")
+        val (client, auth) = reader() ?: throw IOException(tr("Not signed in"))
         InnerTube.call("like/$kind", client, auth) { putJsonObject("target") { put("videoId", videoId) } }
     }
 
     suspend fun setSubscribed(channelId: String, on: Boolean) {
-        val (client, auth) = reader() ?: throw IOException("Not signed in")
+        val (client, auth) = reader() ?: throw IOException(tr("Not signed in"))
         InnerTube.call(if (on) "subscription/subscribe" else "subscription/unsubscribe", client, auth) {
             putJsonArray("channelIds") { add(channelId) }
         }
@@ -233,7 +244,7 @@ class AccountRepository(private val store: SecureStore) {
             }
             tvAuth()?.let { t -> add(Triple(InnerTube.Client.TV, t, built)) }
         }.distinct()
-        if (attempts.isEmpty()) throw IOException("Sign in to chat")
+        if (attempts.isEmpty()) throw IOException(tr("Sign in to chat"))
         var last: Exception? = null
         for ((client, auth, p) in attempts) {
             val r = try {
@@ -264,36 +275,60 @@ class AccountRepository(private val store: SecureStore) {
     }
 
     /**
-     * The account's own home feed (YouTube's recommendations for it): the browser session's,
-     * which carries channel avatars, else the TV sign-in's.
+     * The account's own home feed, the same one youtube.com shows and in the same order: the
+     * browser session's, which carries the account's own tabs too, else the TV sign-in's.
+     * Null when there is no sign-in YouTube still takes.
      */
-    suspend fun homeFeed(continuation: String? = null): ItemPage? {
-        val (client, auth) = historyReader() ?: return null
-        val r = InnerTube.call("browse", client, auth) { if (continuation != null) put("continuation", continuation) else put("browseId", "FEwhat_to_watch") }
-        val page = Items.collect(r)
-        return ItemPage(page.items.filter { it is VideoItem && !it.isShort && it.channelName.isNotEmpty() }, page.continuation)
+    suspend fun homeFeed(continuation: String? = null): HomePage? {
+        val web = webAuth()
+        if (web != null) {
+            val r = InnerTube.call("browse", InnerTube.Client.WEB, web) { homeRequest(continuation) }
+            // An expired session is answered with everybody's feed, not the account's.
+            if (!loggedOut(r)) return homePage(r)
+            if (continuation != null) return null
+        }
+        val tv = tvAuth() ?: return null
+        return homePage(InnerTube.call("browse", InnerTube.Client.TV, tv) { homeRequest(continuation) })
+    }
+
+    private fun JsonObjectBuilder.homeRequest(continuation: String?) {
+        if (continuation != null) put("continuation", continuation) else put("browseId", "FEwhat_to_watch")
     }
 
     /** History is read from the browser session when there is one (what youtube.com shows), else the TV sign-in. */
     private suspend fun historyReader(): Pair<InnerTube.Client, InnerTubeAuth>? =
         webAuth()?.let { InnerTube.Client.WEB to it } ?: tvAuth()?.let { InnerTube.Client.TV to it }
 
-    /** The channels the account follows (the per-channel tabs of the TV subscriptions page). */
+    /**
+     * Every channel the account follows. The browser session's list comes a hundred at a time;
+     * without a session it is the per-channel tabs of the TV sign-in's subscriptions page.
+     */
     suspend fun subscribedChannels(): List<ChannelItem> {
-        val auth = tvAuth()
-        if (auth != null) {
-            val r = InnerTube.call("browse", InnerTube.Client.TV, auth) { put("browseId", "FEsubscriptions") }
-            val out = LinkedHashMap<String, ChannelItem>()
-            for (t in J.findAll(r, "tabRenderer")) {
-                val ep = J.at(t, "/endpoint/browseEndpoint") ?: J.find(t, "browseEndpoint") ?: continue
-                val id = J.str(ep["browseId"])?.takeIf { it.startsWith("UC") } ?: J.str(ep["params"])?.let(::channelIdFromParams) ?: continue
-                out.getOrPut(id) { ChannelItem(Items.channelUrl(id), id, J.text(t["title"]), J.bestThumb(t["thumbnail"])) }
+        val web = webAuth()
+        var failure: Exception? = null
+        if (web != null) {
+            try {
+                val all = allChannels { token ->
+                    val r = InnerTube.call("browse", InnerTube.Client.WEB, web) {
+                        if (token != null) put("continuation", token) else put("browseId", "FEchannels")
+                    }
+                    if (token == null && loggedOut(r)) throw IOException("YouTube refused the Google session. Sign in again.")
+                    Items.collect(r)
+                }
+                if (all.isNotEmpty()) return all
+            } catch (e: IOException) {
+                failure = e
             }
-            return out.values.toList()
         }
-        val web = webAuth() ?: return emptyList()
-        val r = InnerTube.call("browse", InnerTube.Client.WEB, web) { put("browseId", "FEchannels") }
-        return Items.collect(r).items.filterIsInstance<ChannelItem>()
+        val tv = tvAuth() ?: failure?.let { throw it } ?: return emptyList()
+        val r = InnerTube.call("browse", InnerTube.Client.TV, tv) { put("browseId", "FEsubscriptions") }
+        val out = LinkedHashMap<String, ChannelItem>()
+        for (t in J.findAll(r, "tabRenderer")) {
+            val ep = J.at(t, "/endpoint/browseEndpoint") ?: J.find(t, "browseEndpoint") ?: continue
+            val id = J.str(ep["browseId"])?.takeIf { it.startsWith("UC") } ?: J.str(ep["params"])?.let(::channelIdFromParams) ?: continue
+            out.getOrPut(id) { ChannelItem(Items.channelUrl(id), id, J.text(t["title"]), J.bestThumb(t["thumbnail"])) }
+        }
+        return out.values.toList()
     }
 
     /** The account's YouTube watch history, most recent first. */
@@ -306,7 +341,7 @@ class AccountRepository(private val store: SecureStore) {
             val r = InnerTube.call("browse", client, auth) {
                 if (token != null) put("continuation", token) else put("browseId", "FEhistory")
             }
-            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
+            if (pageIdx == 0 && client == InnerTube.Client.WEB && loggedOut(r)) {
                 throw IOException("YouTube refused the Google session. Sign in again.")
             }
             val page = Items.collect(r)
@@ -374,6 +409,46 @@ class AccountRepository(private val store: SecureStore) {
         private const val CLIENT_ID = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
         private const val CLIENT_SECRET = "SboVhoG9s0rNafixCSGGKXAT"
         private const val SCOPE = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
+
+        private fun loggedOut(r: JsonObject) = J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true
+
+        /** Channels of every page of a list, until the last one or one that brings nothing new. */
+        internal suspend fun allChannels(page: suspend (String?) -> ItemPage): List<ChannelItem> {
+            val out = LinkedHashMap<String, ChannelItem>()
+            var token: String? = null
+            // YouTube lets an account follow 5,000 channels: a hundred a page, and some to spare.
+            repeat(60) {
+                val p = page(token)
+                val before = out.size
+                for (c in p.items) if (c is ChannelItem) out.putIfAbsent(c.id, c)
+                val next = p.continuation
+                if (next == null || next == token || out.size == before) return out.values.toList()
+                token = next
+            }
+            return out.values.toList()
+        }
+
+        /** What a home feed's answer holds: long videos and mixes in YouTube's order, and the account's tabs. */
+        internal fun homePage(r: JsonElement): HomePage {
+            val page = Items.collect(r)
+            val items = page.items.filter {
+                when (it) {
+                    // The Shorts shelf's items carry no channel or length.
+                    is VideoItem -> !it.isShort && it.channelName.isNotEmpty()
+                    is PlaylistItem -> it.name.isNotEmpty()
+                    is ChannelItem -> false
+                }
+            }
+            val tabs = LinkedHashMap<String, HomeFeedTab>()
+            for (c in J.findAll(r, "chipCloudChipRenderer")) {
+                // The selected one is the feed itself ("All").
+                if (J.bool(c["isSelected"]) == true) continue
+                val name = J.text(c["text"]).trim()
+                val token = J.str(J.find(c, "continuationCommand")["token"])
+                if (name.isNotEmpty() && token != null) tabs.putIfAbsent(name, HomeFeedTab(name, token))
+            }
+            return HomePage(items, page.continuation, tabs.values.toList())
+        }
 
         fun hasLogin(c: Map<String, String>) =
             (c.containsKey("SAPISID") || c.containsKey("__Secure-3PAPISID")) && (c.containsKey("SID") || c.containsKey("__Secure-3PSID"))

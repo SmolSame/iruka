@@ -1,5 +1,6 @@
 package com.streamtube.app.data.update
 
+import com.streamtube.app.i18n.tr
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -61,8 +62,28 @@ class AppUpdater(
     private val _showDialog = MutableStateFlow(false)
     val showDialog: StateFlow<Boolean> = _showDialog.asStateFlow()
 
+    /** What was already said: which version got its notification, and which was put off and when. */
+    private val said = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
     fun dismissDialog() {
         _showDialog.value = false
+        (_state.value as? UpdateState.Available)?.let {
+            said.edit().putString(LATER, it.release.tag).putLong(LATER_AT, System.currentTimeMillis()).apply()
+        }
+    }
+
+    /** The app was opened from the notification: shows the version, looking it up again if need be. */
+    fun openFromNotice() {
+        if (_state.value is UpdateState.Available) openDialog() else checkForUpdate(manual = false, always = true)
+    }
+
+    /** For the daily look while the app is closed: a new version nobody was told about yet. */
+    suspend fun lookWhileClosed(): AppRelease? {
+        if (BuildConfig.DEBUG || !settings.current.checkUpdates) return null
+        val release = withContext(Dispatchers.IO) { fetchLatestAndroidRelease() }.getOrNull() ?: return null
+        if (said.getString(NOTIFIED, null) == release.tag || said.getString(LATER, null) == release.tag) return null
+        said.edit().putString(NOTIFIED, release.tag).apply()
+        return release
     }
 
     fun openDialog() {
@@ -79,12 +100,13 @@ class AppUpdater(
         }
     }
 
-    fun checkForUpdate(manual: Boolean) {
+    /** Looks for a new version. Unless [manual] or [always], one that was put off comes back only after a few days. */
+    fun checkForUpdate(manual: Boolean, always: Boolean = manual) {
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         // A debug build ("0.1.0-debug", io.github.smolsame.iruka.debug) can't update itself: "-debug" reads
         // as older than the release of the same version, and the release APK installs as a second app.
         if (BuildConfig.DEBUG) {
-            _state.value = if (manual) UpdateState.Error("Debug builds don't update themselves") else UpdateState.Idle
+            _state.value = if (manual) UpdateState.Error(tr("Debug builds don't update themselves")) else UpdateState.Idle
             return
         }
         _state.value = UpdateState.Checking
@@ -94,13 +116,15 @@ class AppUpdater(
                 onSuccess = { release ->
                     if (release != null) {
                         _state.value = UpdateState.Available(release)
-                        _showDialog.value = true
+                        UpdateNotice.clear(context)
+                        val putOff = said.getString(LATER, null) == release.tag && System.currentTimeMillis() - said.getLong(LATER_AT, 0) < ASK_AGAIN
+                        if (always || !putOff) _showDialog.value = true
                     } else {
                         _state.value = UpdateState.UpToDate
                     }
                 },
                 onFailure = { e ->
-                    _state.value = if (manual) UpdateState.Error(e.message ?: "Could not check for updates") else UpdateState.Idle
+                    _state.value = if (manual) UpdateState.Error(e.message ?: tr("Could not check for updates")) else UpdateState.Idle
                 },
             )
         }
@@ -117,7 +141,7 @@ class AppUpdater(
                     launchInstaller(file)
                 },
                 onFailure = { e ->
-                    _state.value = UpdateState.Error(e.message ?: "Update download failed", release)
+                    _state.value = UpdateState.Error(e.message ?: tr("Update download failed"), release)
                 },
             )
         }
@@ -215,6 +239,10 @@ class AppUpdater(
 
     companion object {
         private const val REPO = "SmolSame/iruka"
+        private const val NOTIFIED = "notified"
+        private const val LATER = "later"
+        private const val LATER_AT = "later_at"
+        private const val ASK_AGAIN = 3 * 24 * 3600_000L
         private const val FILES = "https://github.com/$REPO/releases/download/"
         private val APK_NAME = Regex("""Iruka-Android-(\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)\.apk""")
         private val json = Json { ignoreUnknownKeys = true }

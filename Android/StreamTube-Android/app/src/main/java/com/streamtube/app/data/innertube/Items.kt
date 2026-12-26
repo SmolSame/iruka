@@ -89,6 +89,7 @@ internal object Items {
             isLive = live, isUpcoming = r["upcomingEventData"] != null,
             isShort = J.at(r, "/navigationEndpoint/reelWatchEndpoint") != null,
             verified = badges.contains("VERIFIED"),
+            snippet = J.optText(J.at(r, "/detailedMetadataSnippets/0/snippetText")),
         )
     }
 

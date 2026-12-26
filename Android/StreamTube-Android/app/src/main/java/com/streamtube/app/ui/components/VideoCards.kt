@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.components
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import com.streamtube.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalResources
@@ -22,24 +24,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.Icon
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
-import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +53,7 @@ import com.streamtube.app.data.model.ChannelItem
 import com.streamtube.app.data.model.ContentItem
 import com.streamtube.app.data.model.PlaylistItem
 import com.streamtube.app.data.model.VideoItem
+import com.streamtube.app.data.model.thumbnailOf
 import com.streamtube.app.data.services.Branding
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
@@ -79,7 +76,7 @@ fun rememberBranding(video: VideoItem): Branding {
 }
 
 @Composable
-fun thumbnailShape(): Shape = if (LocalSettings.current.roundedThumbnails) RoundedCornerShape(12.dp) else RectangleShape
+fun thumbnailShape(): Shape = LocalSettings.current.let { if (it.roundedThumbnails && it.corners > 0) RoundedCornerShape(it.corners.dp) else RectangleShape }
 
 @Composable
 fun VideoThumbnail(
@@ -93,18 +90,23 @@ fun VideoThumbnail(
 ) {
     val extra = StreamTubeTheme.extra
     Box(modifier.aspectRatio(16f / 9f).clip(shape).background(extra.skeleton)) {
+        val given = thumbnailOverride ?: video.thumbnail
+        val size = LocalSettings.current.thumbs
+        // Not every video has every size: when one is missing, the address YouTube gave is used.
+        var missing by remember(given, size) { mutableStateOf(false) }
         AsyncImage(
-            model = thumbnailOverride ?: video.thumbnail,
+            model = if (missing) given else thumbnailOf(given, size),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
+            onError = { missing = true },
         )
         if (showBadges) {
             val badge = when {
                 video.isLive -> stringResource(R.string.meta_live_badge)
                 video.isUpcoming -> stringResource(R.string.meta_upcoming_badge)
                 video.durationSec > 0 -> Format.duration(video.durationSec)
-                video.isShort -> "SHORTS"
+                video.isShort -> tr("SHORTS")
                 else -> null
             }
             if (badge != null) {
@@ -116,7 +118,7 @@ fun VideoThumbnail(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (video.isLive) {
-                        Icon(Icons.Filled.Sensors, null, Modifier.size(12.dp), tint = Color.White)
+                        Icon(Lucide.Radio, null, Modifier.size(12.dp), tint = Color.White)
                         Spacer(Modifier.width(3.dp))
                     }
                     Text(badge, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp)
@@ -175,7 +177,7 @@ fun VideoCard(
                         scope.launch {
                             val url = runCatching { c.youtube.video(video.id).channelUrl }.getOrNull()
                             if (!url.isNullOrBlank()) actions.openChannel(url, video.channelName)
-                            else actions.toast("Couldn't open the channel")
+                            else actions.toast(tr("Couldn't open the channel"))
                         }
                     })
                 }
@@ -212,7 +214,7 @@ fun VideoCard(
                 }
             }
             IconButton(onClick = { actions.showVideoMenu(video) }, modifier = Modifier.offset(y = (-8).dp)) {
-                Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp))
+                Icon(Lucide.EllipsisVertical, tr("More"), Modifier.size(20.dp))
             }
         }
     }
@@ -249,7 +251,7 @@ fun VideoRow(
         if (leading != null) { Box(Modifier.align(Alignment.CenterVertically)) { leading() }; Spacer(Modifier.width(4.dp)) }
         VideoThumbnail(
             video, Modifier.width(168.dp),
-            shape = RoundedCornerShape(if (s.roundedThumbnails) 8.dp else 0.dp),
+            shape = RoundedCornerShape(if (s.roundedThumbnails) (s.corners * 2 / 3).dp else 0.dp),
             thumbnailOverride = branding.thumbnail, progress = progress,
         )
         Spacer(Modifier.width(12.dp))
@@ -268,7 +270,7 @@ fun VideoRow(
             if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         IconButton(onClick = { actions.showVideoMenu(video, playlistId, fromHistory) }, modifier = Modifier.offset(y = (-6).dp)) {
-            Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp))
+            Icon(Lucide.EllipsisVertical, tr("More"), Modifier.size(20.dp))
         }
     }
 }
@@ -333,7 +335,7 @@ fun ChannelRow(channel: ChannelItem, modifier: Modifier = Modifier, subscribed: 
 @Composable
 fun VerifiedBadge() {
     Spacer(Modifier.width(4.dp))
-    Icon(Icons.Filled.CheckCircle, "Verified", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Icon(Lucide.BadgeCheck, tr("Verified"), Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -349,7 +351,7 @@ fun PlaylistRow(playlist: PlaylistItem, modifier: Modifier = Modifier) {
             Text(playlist.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Text(
-                Format.meta(playlist.uploader.ifBlank { null }, if (playlist.isMix) "Mix" else "Playlist"),
+                Format.meta(playlist.uploader.ifBlank { null }, if (playlist.isMix) tr("Mix") else tr("Playlist")),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
             )
         }
@@ -369,7 +371,7 @@ fun PlaylistThumb(url: String?, count: Long, modifier: Modifier = Modifier, shap
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(extra.badge).padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, Modifier.size(14.dp), tint = Color.White)
+                Icon(Lucide.ListVideo, null, Modifier.size(14.dp), tint = Color.White)
                 if (count >= 0) { Spacer(Modifier.width(2.dp)); Text("$count", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
             }
         }
@@ -403,14 +405,14 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
                 enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.4f),
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)),
             ) {
-                Icon(Icons.Outlined.NotificationsNone, null, Modifier.padding(end = 6.dp).size(if (compact) 16.dp else 18.dp))
+                Icon(Lucide.Bell, null, Modifier.padding(end = 6.dp).size(if (compact) 16.dp else 18.dp))
             }
             androidx.compose.animation.AnimatedContent(
                 subscribed,
                 transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)).togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))) },
                 label = "sub",
             ) { sub ->
-                Text(if (sub) "Subscribed" else "Subscribe", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(if (sub) tr("Subscribed") else tr("Subscribe"), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
     }
@@ -462,9 +464,9 @@ fun VideoRowSkeleton() {
 @Composable
 fun ShortsShelfHeader(modifier: Modifier = Modifier) {
     Row(modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(com.streamtube.app.ui.icons.AppIcons.Shorts, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+        Icon(Lucide.Zap, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Shorts", style = MaterialTheme.typography.titleLarge)
+        Text(tr("Shorts"), style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -474,12 +476,6 @@ fun Hairline(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ThickDivider() {
-    Box(Modifier.fillMaxWidth().height(6.dp).background(StreamTubeTheme.extra.chip))
-}
-
-
-@Composable
 fun OutlinedPill(text: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, shape = RoundedCornerShape(18.dp)) { Text(text) }
+    OutlinedButton(onClick = onClick) { Text(text) }
 }

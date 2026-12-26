@@ -50,10 +50,30 @@ enum class SbCategory(val key: String, val label: String, val description: Strin
 @Immutable
 data class AppSettings(
     // Appearance
-    val theme: String = "system",
-    val amoled: Boolean = false,
-    val dynamicColor: Boolean = false,
-    val accent: Long = 0xFF1A76E8,
+    /** "sea" (Shallows by day, Deep sea at night), "system", "dark", "light", "wallpaper" or the id of a theme. */
+    val theme: String = "sea",
+    /** 0 leaves the accent to the theme. */
+    val accent: Long = 0L,
+    /** "inter" or "system" */
+    val font: String = "inter",
+    /** corners of thumbnails, boxes and bars, 12 being the usual */
+    val corners: Int = 12,
+    // Glass, water and motion, with the same meaning and defaults as on the computer
+    val glass: Boolean = true,
+    val glassClear: Int = 70,
+    val glassBlur: Int = 6,
+    val glassBend: Int = 65,
+    val glassRim: Int = 75,
+    val glassRainbow: Boolean = false,
+    val wash: Int = 35,
+    /** "full", "calm" or "off" */
+    val motion: String = "full",
+    val waterBar: Boolean = true,
+    val ambientMode: Boolean = true,
+    /** How much film is fetched ahead: "short", "medium" or "long". */
+    val buffer: String = "medium",
+    /** Size of loaded thumbnails: "small", "medium" or "sharp". */
+    val thumbs: String = "medium",
     val roundedThumbnails: Boolean = true,
     val startPage: String = "home",
     val gridColumns: Int = 0,
@@ -76,6 +96,10 @@ data class AppSettings(
     val hideDescription: Boolean = false,
     val hideChapters: Boolean = false,
     val blockedKeywords: Set<String> = emptySet(),
+    /** Block what a keyword is about too, not only titles that say it. */
+    val blockTopics: Boolean = true,
+    /** What the keywords were found to stand for; see [com.streamtube.app.data.Topics]. */
+    val keywordTopics: String = "",
     /** Videos the user disliked (kept on the device; sent to YouTube too when signed in). */
     val dislikedVideos: Set<String> = emptySet(),
     /** Videos marked "Not interested": kept out of every feed. */
@@ -156,9 +180,24 @@ data class AppSettings(
 
 object K {
     val theme = stringPreferencesKey("theme")
+    /** Two switches of 0.1.0 that are themes of their own now. */
     val amoled = booleanPreferencesKey("amoled")
     val dynamicColor = booleanPreferencesKey("dynamic_color")
     val accent = longPreferencesKey("accent")
+    val font = stringPreferencesKey("font")
+    val corners = intPreferencesKey("corners")
+    val glass = booleanPreferencesKey("glass")
+    val glassClear = intPreferencesKey("glass_clear")
+    val glassBlur = intPreferencesKey("glass_blur")
+    val glassBend = intPreferencesKey("glass_bend")
+    val glassRim = intPreferencesKey("glass_rim")
+    val glassRainbow = booleanPreferencesKey("glass_rainbow")
+    val wash = intPreferencesKey("wash")
+    val motion = stringPreferencesKey("motion")
+    val waterBar = booleanPreferencesKey("water_bar")
+    val ambientMode = booleanPreferencesKey("ambient_mode")
+    val buffer = stringPreferencesKey("buffer")
+    val thumbs = stringPreferencesKey("thumbs")
     val roundedThumbnails = booleanPreferencesKey("rounded_thumbnails")
     val startPage = stringPreferencesKey("start_page")
     val gridColumns = intPreferencesKey("grid_columns")
@@ -180,6 +219,8 @@ object K {
     val hideDescription = booleanPreferencesKey("hide_description")
     val hideChapters = booleanPreferencesKey("hide_chapters")
     val blockedKeywords = stringSetPreferencesKey("blocked_keywords")
+    val blockTopics = booleanPreferencesKey("block_topics")
+    val keywordTopics = stringPreferencesKey("keyword_topics")
     val dislikedVideos = stringSetPreferencesKey("disliked_videos")
     val notInterested = stringSetPreferencesKey("not_interested")
     val qualityWifi = intPreferencesKey("quality_wifi")
@@ -260,9 +301,25 @@ fun decodeSbActions(s: String?): Map<String, SegmentAction> {
 fun Preferences.toSettings(): AppSettings {
     val d = AppSettings()
     return AppSettings(
-        theme = this[K.theme] ?: d.theme,
-        amoled = this[K.amoled] ?: d.amoled,
-        dynamicColor = this[K.dynamicColor] ?: d.dynamicColor,
+        theme = when {
+            this[K.dynamicColor] == true -> "wallpaper"
+            this[K.amoled] == true && this[K.theme] != "light" -> "black"
+            else -> this[K.theme] ?: d.theme
+        },
+        font = this[K.font] ?: d.font,
+        corners = this[K.corners] ?: d.corners,
+        glass = this[K.glass] ?: d.glass,
+        glassClear = this[K.glassClear] ?: d.glassClear,
+        glassBlur = this[K.glassBlur] ?: d.glassBlur,
+        glassBend = this[K.glassBend] ?: d.glassBend,
+        glassRim = this[K.glassRim] ?: d.glassRim,
+        glassRainbow = this[K.glassRainbow] ?: d.glassRainbow,
+        wash = this[K.wash] ?: d.wash,
+        motion = this[K.motion] ?: d.motion,
+        waterBar = this[K.waterBar] ?: d.waterBar,
+        ambientMode = this[K.ambientMode] ?: d.ambientMode,
+        buffer = this[K.buffer] ?: d.buffer,
+        thumbs = this[K.thumbs] ?: d.thumbs,
         accent = this[K.accent] ?: d.accent,
         roundedThumbnails = this[K.roundedThumbnails] ?: d.roundedThumbnails,
         startPage = this[K.startPage] ?: d.startPage,
@@ -285,6 +342,8 @@ fun Preferences.toSettings(): AppSettings {
         hideDescription = this[K.hideDescription] ?: d.hideDescription,
         hideChapters = this[K.hideChapters] ?: d.hideChapters,
         blockedKeywords = this[K.blockedKeywords] ?: d.blockedKeywords,
+        blockTopics = this[K.blockTopics] ?: d.blockTopics,
+        keywordTopics = this[K.keywordTopics] ?: d.keywordTopics,
         dislikedVideos = this[K.dislikedVideos] ?: d.dislikedVideos,
         notInterested = this[K.notInterested] ?: d.notInterested,
         qualityWifi = this[K.qualityWifi] ?: d.qualityWifi,
@@ -368,6 +427,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun edit(block: (MutablePreferences) -> Unit) {
         store.edit { block(it) }
     }
+
+    /** Chooses a theme, which also ends the two old switches that stood for one. */
+    suspend fun setTheme(id: String) = store.edit { it[K.theme] = id; it.remove(K.amoled); it.remove(K.dynamicColor) }.let { }
 
     suspend fun setSbAction(category: SbCategory, action: SegmentAction) {
         val m = current.sbActions.toMutableMap().apply { put(category.key, action) }

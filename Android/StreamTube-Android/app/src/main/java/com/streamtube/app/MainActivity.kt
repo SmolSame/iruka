@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        com.streamtube.app.i18n.Words.load(this)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             StreamTubeRoot(container, this, links, openPlayer, openDownloads)
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         }
         if (!link.isNullOrBlank()) lifecycleScope.launch { links.emit(link) }
         if (intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)) lifecycleScope.launch { openPlayer.emit(Unit) }
+        if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)) container.updater.openFromNotice()
         if (intent.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) lifecycleScope.launch { openDownloads.emit(Unit) }
     }
 
@@ -293,6 +295,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     companion object {
         const val EXTRA_OPEN_PLAYER = "open_player"
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
+        const val EXTRA_OPEN_UPDATE = "open_update"
         private const val ACTION_PIP = "com.streamtube.app.PIP_CONTROL"
         private const val EXTRA_PIP_CONTROL = "control"
     }

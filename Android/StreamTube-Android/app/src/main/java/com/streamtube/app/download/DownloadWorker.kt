@@ -1,5 +1,6 @@
 package com.streamtube.app.download
 
+import com.streamtube.app.i18n.tr
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -221,7 +222,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notifications.getNotificationChannel(CHANNEL) == null) {
-            notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
+            notifications.createNotificationChannel(NotificationChannel(CHANNEL, tr("Downloads"), NotificationManager.IMPORTANCE_LOW))
         }
     }
 
@@ -235,7 +236,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(e.title)
-            .setContentText(if (p >= 0.97f) "Finishing…" else "Downloading • ${(p * 100).toInt()}%")
+            .setContentText(if (p >= 0.97f) tr("Finishing…") else tr("Downloading • {0}%", (p * 100).toInt()))
             .setProgress(100, (p * 100).toInt(), p <= 0f)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -252,7 +253,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(e.title)
-            .setContentText(if (ok) "Download complete" else "Download failed${error?.let { ": $it" } ?: ""}")
+            .setContentText(if (ok) tr("Download complete") else tr("Download failed") + (error?.let { ": $it" } ?: ""))
             .setAutoCancel(true)
             .setContentIntent(openApp())
             .build()

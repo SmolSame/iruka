@@ -31,6 +31,10 @@ class AppContainer(val context: Context) {
     val feed = FeedRepository(db, youtube)
     val sponsorBlock = SponsorBlock()
     val dislikes = ReturnYouTubeDislike()
+    val topics = com.streamtube.app.data.Topics(
+        settings, youtube, commonFile = { context.assets.open("common.tsv").bufferedReader().use { it.readText() } },
+        unmetered = { context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == false },
+    )
     val deArrow = DeArrow()
     val watchReporter = com.streamtube.app.data.account.WatchReporter(account, settings, scope)
     val player by lazy { PlayerManager(context, scope, youtube, library, settings, sponsorBlock, watchReporter) }
@@ -38,6 +42,7 @@ class AppContainer(val context: Context) {
     val engagement = com.streamtube.app.data.Engagement(this)
     val accountSync = com.streamtube.app.data.account.AccountSync(account, library)
     val updater = com.streamtube.app.data.update.AppUpdater(context, scope, settings)
+    val news = com.streamtube.app.data.update.News(context)
 
     init {
         scope.launch {
@@ -58,6 +63,10 @@ class AppContainer(val context: Context) {
         scope.launch {
             settings.settings.map { listOf(it.preferredCodec, it.forceOriginalAudio, it.captionsByDefault, it.captionLanguage) }
                 .distinctUntilChanged().collect { player.applyTrackPreferences() }
+        }
+        // A new blocked keyword is looked up once, for what goes with it.
+        scope.launch {
+            settings.settings.map { it.blockTopics to it.blockedKeywords }.distinctUntilChanged().collect { topics.catchUp() }
         }
         // Signing in (either way) brings the account's subscriptions and history in; so does each start.
         scope.launch {

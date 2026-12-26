@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.subscriptions
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -23,13 +25,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,7 +116,7 @@ fun SubscriptionsScreen() {
     val progress by vm.progress.collectAsState()
     val filter by vm.filter.collectAsState()
     var chip by rememberSaveable { mutableIntStateOf(0) }
-    val chips = listOf("All", "Today", "Videos", "Shorts", "Live")
+    val chips = listOf(tr("All"), tr("Today"), tr("Videos"), tr("Shorts"), tr("Live"))
 
     LaunchedEffect(subs) { subs?.let { vm.refreshIfStale(it) } }
     com.streamtube.app.ui.OnTabReselect(com.streamtube.app.ui.SubscriptionsRoute) {
@@ -139,7 +139,7 @@ fun SubscriptionsScreen() {
                     LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = 8.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(list, key = { it.channelUrl }) { s -> ChannelBubble(s) { actions.openChannel(s.channelUrl, s.name) } }
                     }
-                    TextButton(onClick = { actions.openSubscriptionsManager() }) { Text("All") }
+                    TextButton(onClick = { actions.openSubscriptionsManager() }) { Text(tr("All")) }
                 }
                 ChipRow(chips, chip, { chip = it }, Modifier.padding(bottom = 8.dp))
             }
@@ -154,9 +154,9 @@ fun SubscriptionsScreen() {
             list == null -> Unit
             list.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 StateMessage(
-                    Icons.Outlined.Subscriptions, "No subscriptions yet",
-                    "Subscribe to channels to see their latest videos here, or import your subscriptions from YouTube, NewPipe or FreeTube.",
-                    actionLabel = "Import subscriptions", onAction = { actions.openSettings("backup") },
+                    Lucide.Tv, tr("No subscriptions yet"),
+                    tr("Subscribe to channels to see their latest videos here, or import your subscriptions from YouTube, NewPipe or FreeTube."),
+                    actionLabel = tr("Import subscriptions"), onAction = { actions.openSettings("backup") },
                 )
             }
             else -> {
@@ -180,12 +180,12 @@ fun SubscriptionsScreen() {
                             items(4) { VideoCardSkeleton() }
                         }
                         visible.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                            StateMessage(Icons.Outlined.Subscriptions, "Nothing new", "Pull down to check for new videos.")
+                            StateMessage(Lucide.Tv, tr("Nothing new"), tr("Pull down to check for new videos."))
                         }
                         else -> {
                             val shorts = if (chip == 0 && !settings.hideShorts) visible.filter { it.isShort }.take(12) else emptyList()
                             val regular = if (chip == 3) visible else visible.filter { !it.isShort }
-                            LazyVerticalGrid(columns, state = gridState, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 16.dp), modifier = Modifier.fillMaxSize()) {
+                            LazyVerticalGrid(columns, state = gridState, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp), modifier = Modifier.fillMaxSize()) {
                                 val head = if (shorts.isNotEmpty()) regular.take(3) else regular
                                 items(head, key = { it.id }) { VideoCard(it, Modifier.animateItem(), progress = progress[it.id] ?: 0f) }
                                 if (shorts.isNotEmpty()) {

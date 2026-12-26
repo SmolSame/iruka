@@ -21,6 +21,8 @@ class StreamTubeApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         Http.init(cacheDir)
         NewPipe.init(NewPipeDownloader())
+        // Also for notifications sent while no page is open.
+        com.streamtube.app.i18n.Words.load(this)
         container = AppContainer(this)
     }
 

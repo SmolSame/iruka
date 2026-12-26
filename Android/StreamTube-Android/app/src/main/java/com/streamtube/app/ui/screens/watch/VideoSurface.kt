@@ -20,12 +20,15 @@ fun VideoSurface(
     captionScale: Float = 1f,
     captionBackground: Boolean = true,
     showCaptions: Boolean = true,
+    /** The view the film is drawn in, for a look at its colours. */
+    onFilm: (android.view.TextureView?) -> Unit = {},
 ) {
     AndroidView(
         factory = { ctx ->
             (android.view.LayoutInflater.from(ctx).inflate(com.streamtube.app.R.layout.player_texture_view, null, false) as PlayerView).apply {
                 useController = false
                 this.player = player
+                onFilm(videoSurfaceView as? android.view.TextureView)
             }
         },
         update = { view ->
@@ -50,7 +53,7 @@ fun VideoSurface(
                 )
             }
         },
-        onRelease = { it.player = null },
+        onRelease = { it.player = null; onFilm(null) },
         modifier = modifier,
     )
 }

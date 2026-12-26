@@ -1,10 +1,10 @@
 package com.streamtube.app.ui.components
 
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -22,18 +22,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.collectAsState
+import com.streamtube.app.data.update.UpdateState
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.LocalContainer
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +51,27 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.streamtube.app.R
+import com.streamtube.app.ui.look.Iruka
+import com.streamtube.app.ui.look.LocalBackdrop
+import com.streamtube.app.ui.look.LocalWater
+import com.streamtube.app.ui.look.behindGlass
+import com.streamtube.app.ui.look.glass
+import com.streamtube.app.ui.look.slab
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import com.streamtube.app.ui.look.rememberBackdrop
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import com.streamtube.app.ui.LocalActions
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -92,61 +110,131 @@ fun HideOnScrollScaffold(
     val reselect = com.streamtube.app.ui.LocalTabReselect.current
     androidx.compose.runtime.LaunchedEffect(reselect) { reselect.collect { offset.animateTo(0f, tween(180)) } }
     val density = LocalDensity.current
-    Box(modifier.fillMaxSize().nestedScroll(connection)) {
+    val water = LocalWater.current
+    val backdrop = rememberBackdrop()
+    val bottom = LocalBottomSpace.current
+    // The water behind the page goes along with it a little.
+    val ripple = remember(water) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                water?.let { it.scrolled -= consumed.y }
+                return Offset.Zero
+            }
+        }
+    }
+    Box(modifier.fillMaxSize().nestedScroll(ripple).nestedScroll(connection)) {
         val top = with(density) { headerHeight.toDp() }
-        content(PaddingValues(top = top))
+        Box(Modifier.fillMaxSize().behindGlass(backdrop)) { content(PaddingValues(top = top, bottom = bottom)) }
+        TopShade()
         Box(
             Modifier.fillMaxWidth()
                 .offset { IntOffset(0, offset.value.roundToInt()) }
                 .onSizeChanged { headerHeight = it.height }
-                .background(MaterialTheme.colorScheme.background)
-        ) { header() }
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.background))
+        ) { CompositionLocalProvider(LocalBackdrop provides backdrop) { header() } }
     }
 }
 
+/** Keeps the clock and the battery readable while the page passes below them. */
 @Composable
-fun AppLogo(modifier: Modifier = Modifier) {
+fun TopShade() {
+    val bg = Iruka.pal.bg
+    val high = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp
+    Box(Modifier.fillMaxWidth().height(high).drawBehind {
+        drawRect(Brush.verticalGradient(0f to bg.copy(alpha = 0.88f), 0.6f to bg.copy(alpha = 0.6f), 1f to bg.copy(alpha = 0f)))
+    })
+}
+
+/** Room at the end of a page for the bar that floats over it. */
+val LocalBottomSpace = staticCompositionLocalOf { 0.dp }
+
+/** "Iruka" as the desktop app writes it. */
+@Composable
+fun AppLogo(modifier: Modifier = Modifier, size: Int = 26) {
+    val p = Iruka.pal
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.ic_logo_mark), null, Modifier.size(28.dp))
+        Image(painterResource(R.drawable.ic_logo_mark), null, Modifier.size(size.dp))
         Spacer(Modifier.width(8.dp))
+        val name = stringResource(R.string.app_name)
         Text(
-            stringResource(R.string.app_name),
-            fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
-            color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+            buildAnnotatedString {
+                append(name.dropLast(2))
+                withStyle(SpanStyle(color = p.accent)) { append(name.takeLast(2)) }
+            },
+            fontSize = (size * 0.7f).sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp, color = p.text, maxLines = 1,
         )
     }
 }
 
-/** Top bar of the four main tabs: logo, search and settings. */
+/** A round button that sinks and springs back; the glass under it belongs to the bar it is in. */
+@Composable
+fun BarButton(icon: ImageVector, name: String, modifier: Modifier = Modifier, tint: Color = Iruka.pal.text, onClick: () -> Unit) {
+    Box(
+        modifier.size(44.dp).pressable(onClick = onClick, sink = 0.86f, corner = 22.dp),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, name, Modifier.size(21.dp), tint = tint) }
+}
+
+/** Top bar of the four main tabs, the desktop's three pieces of glass: the name, search and settings. */
 @Composable
 fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
     val actions = LocalActions.current
+    val p = Iruka.pal
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).height(44.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        AppLogo()
-        Spacer(Modifier.weight(1f))
-        extraActions()
-        IconButton(onClick = { actions.openSearch() }) { Icon(Icons.Outlined.Search, stringResource(R.string.action_search)) }
-        IconButton(onClick = { actions.openSettings() }) { Icon(Icons.Outlined.Settings, stringResource(R.string.action_settings)) }
+        Box(Modifier.fillMaxHeight().glass().padding(start = 11.dp, end = 15.dp), contentAlignment = Alignment.Center) { AppLogo() }
+        Row(
+            Modifier.weight(1f).fillMaxHeight().glass().pressable(onClick = { actions.openSearch() }, sink = 0.97f, corner = 22.dp).padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.action_search), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = p.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Lucide.Search, null, Modifier.size(20.dp), tint = p.text)
+        }
+        Row(Modifier.fillMaxHeight().glass(), verticalAlignment = Alignment.CenterVertically) {
+            extraActions()
+            val updater = LocalContainer.current.updater
+            val update by updater.state.collectAsState()
+            if (update is UpdateState.Available || update is UpdateState.ReadyToInstall) BarButton(Lucide.Sparkles, tr("New update available"), tint = p.accent) { updater.openDialog() }
+            BarButton(Lucide.Settings, stringResource(R.string.action_settings)) { actions.openSettings() }
+        }
     }
 }
 
-/** Top bar of secondary pages: back arrow, title and actions. */
+/** Top bar of secondary pages: back, title and actions on one piece of glass. */
 @Composable
 fun BackTopBar(title: String, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
     val app = LocalActions.current
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).height(48.dp).glass().padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = { app.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
-        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        BarButton(Lucide.ArrowLeft, stringResource(R.string.action_back)) { app.back() }
+        Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, lineHeight = 14.sp)
         }
         actions()
+    }
+}
+
+/** The search box at the top of a list: a slab of the page's own glass, with the hint inside and a cross to empty it. */
+@Composable
+fun SearchField(value: String, hint: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    val p = Iruka.pal
+    Row(
+        modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().slab(100.dp).padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Lucide.Search, null, Modifier.size(20.dp), tint = p.text2)
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text(hint, color = p.text2, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicTextField(
+                value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text), cursorBrush = SolidColor(p.accent),
+            )
+        }
+        if (value.isNotEmpty()) IconButton(onClick = { onChange("") }, modifier = Modifier.size(24.dp)) { Icon(Lucide.X, stringResource(R.string.settings_clear), Modifier.size(20.dp)) }
     }
 }

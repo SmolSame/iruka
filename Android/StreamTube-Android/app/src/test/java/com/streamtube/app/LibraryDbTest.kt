@@ -127,7 +127,7 @@ class LibraryDbTest {
         assertTrue("Stream Tube's own backups carry this key", json.contains("\"streamtube_backup\""))
 
         settings.resetAll()
-        awaitSettings { it.blockedKeywords.isEmpty() && it.accent == 0xFF1A76E8 }
+        awaitSettings { it.blockedKeywords.isEmpty() && it.accent == com.streamtube.app.data.prefs.AppSettings().accent }
         val fresh = AppDatabase.build(context, inMemory = true)
         try {
             val r = FullBackup.restore(json, fresh, settings)

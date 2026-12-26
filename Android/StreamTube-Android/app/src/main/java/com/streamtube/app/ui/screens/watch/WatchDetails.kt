@@ -1,15 +1,15 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import com.streamtube.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalResources
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.gestures.draggable
 import com.streamtube.app.data.Rating
-import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -53,30 +53,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.outlined.WatchLater
-import androidx.compose.material.icons.filled.WatchLater
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.streamtube.app.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.streamtube.app.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,6 +84,9 @@ import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.look.Iruka
+import com.streamtube.app.ui.look.slab
+import com.streamtube.app.ui.look.tinted
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.Avatar
 import com.streamtube.app.ui.components.ErrorState
@@ -173,7 +159,7 @@ fun WatchDetails(
             Column(Modifier.fillMaxWidth().clickable { if (d != null) onPanel(WatchPanel.Description) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
                 Text(
                     branding.title ?: v.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
-                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(6.dp))
                 val views = if (settings.hideViewCounts) null else if (v.isLive) Format.watching(LocalResources.current, d?.viewCount ?: v.viewCount) else Format.views(LocalResources.current, d?.viewCount ?: v.viewCount)
@@ -181,7 +167,7 @@ fun WatchDetails(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Format.meta(views, time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!settings.hideDescription && d != null) {
-                        Text("  ...more", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text("  " + tr("...more"), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -225,19 +211,19 @@ fun WatchDetails(
                         )
                     }
                 }
-                item { ActionPill(Icons.AutoMirrored.Outlined.Reply, "Share", mirrorIcon = true) { actions.share(v.title, v.url) } }
-                if (!v.isLive) item { ActionPill(Icons.Outlined.Download, "Download", onClick = onDownload) }
-                item { ActionPill(Icons.AutoMirrored.Filled.PlaylistAdd, "Save", onClick = onSave) }
+                item { ActionPill(Lucide.Share2, tr("Share")) { actions.share(v.title, v.url) } }
+                if (!v.isLive) item { ActionPill(Lucide.Download, tr("Download"), onClick = onDownload) }
+                item { ActionPill(Lucide.ListPlus, tr("Save"), onClick = onSave) }
                 item {
-                    ActionPill(if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater, if (watchLater) "Saved" else "Watch later") {
-                        actions.toast(if (!watchLater) "Saved to Watch later" else "Removed from Watch later")
+                    ActionPill(if (watchLater) Lucide.Clock else Lucide.Clock, if (watchLater) tr("Saved") else tr("Watch later")) {
+                        actions.toast(if (!watchLater) tr("Saved to Watch later") else tr("Removed from Watch later"))
                         vm.toggleWatchLater(v)
                     }
                 }
                 if (!v.isLive) item {
-                    ActionPill(Icons.Outlined.Headphones, if (state.audioOnly) "Audio only: on" else "Audio only", selected = state.audioOnly) { manager.setAudioOnly(!state.audioOnly) }
+                    ActionPill(Lucide.Headphones, if (state.audioOnly) tr("Audio only: on") else tr("Audio only"), selected = state.audioOnly) { manager.setAudioOnly(!state.audioOnly) }
                 }
-                if (state.queue.size > 1) item { ActionPill(Icons.AutoMirrored.Outlined.QueueMusic, "Queue ${state.queueIndex + 1}/${state.queue.size}") { onPanel(WatchPanel.Queue) } }
+                if (state.queue.size > 1) item { ActionPill(Lucide.ListMusic, tr("Queue {0}/{1}", state.queueIndex + 1, state.queue.size)) { onPanel(WatchPanel.Queue) } }
             }
         }
         if (!settings.hideComments) item(key = "comments") {
@@ -256,8 +242,8 @@ fun WatchDetails(
         if (chapters.isNotEmpty() && !settings.hideChapters) item(key = "chapters") {
             Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Chapters", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onPanel(WatchPanel.Chapters) }) { Text("View all") }
+                    Text(tr("Chapters"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onPanel(WatchPanel.Chapters) }) { Text(tr("View all")) }
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(chapters) { ch ->
@@ -280,18 +266,16 @@ fun WatchDetails(
 
 
 /** Height shared by every pill in the action row, so they sit on one line. */
-private val PillHeight = 36.dp
+private val PillHeight = 38.dp
 
 @Composable
-private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = false, mirrorIcon: Boolean = false, onClick: () -> Unit) {
-    val extra = StreamTubeTheme.extra
-    val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else extra.chip, label = "pillBg")
+private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier.height(PillHeight).pressable(onClick = onClick, sink = 0.94f, corner = PillHeight / 2)
-            .clip(RoundedCornerShape(PillHeight / 2)).background(bg).padding(horizontal = 14.dp),
+            .then(if (selected) Modifier.tinted(Iruka.pal.accent.copy(alpha = 0.3f)) else Modifier.slab(100.dp)).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(20.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
+        Icon(icon, null, Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
@@ -324,9 +308,9 @@ private fun LikePill(likes: Long, dislikes: Long, percentage: Boolean, rating: R
         wasDisliked.value = disliked
     }
     val shownLikes = if (likes >= 0) likes + (if (liked) 1 else 0) else -1
-    Row(Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(extra.chip), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(PillHeight).slab(100.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.fillMaxHeight().pressable(onClick = onLike, sink = 0.92f, corner = PillHeight / 2).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Remove like" else "Like", Modifier.size(20.dp).scale(likeScale.value))
+            Icon(if (liked) Lucide.SolidThumbsUp else Lucide.ThumbsUp, if (liked) tr("Remove like") else tr("Like"), Modifier.size(18.dp).scale(likeScale.value))
             if (shownLikes >= 0) {
                 Spacer(Modifier.width(6.dp))
                 // The count rolls up on a like and down on an unlike.
@@ -343,7 +327,7 @@ private fun LikePill(likes: Long, dislikes: Long, percentage: Boolean, rating: R
         }
         Box(Modifier.width(1.dp).height(20.dp).background(extra.divider))
         Row(Modifier.fillMaxHeight().pressable(onClick = onDislike, sink = 0.92f, corner = PillHeight / 2).padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (disliked) "Remove dislike" else "Dislike", Modifier.size(20.dp).scale(dislikeScale.value))
+            Icon(if (disliked) Lucide.SolidThumbsDown else Lucide.ThumbsDown, if (disliked) tr("Remove dislike") else tr("Dislike"), Modifier.size(18.dp).scale(dislikeScale.value))
             if (dislikes >= 0) {
                 Spacer(Modifier.width(6.dp))
                 val d = dislikes + (if (disliked) 1 else 0)
@@ -369,25 +353,25 @@ private fun GlowBox(active: Boolean, shape: androidx.compose.ui.graphics.Shape, 
 
 @Composable
 private fun CommentsTeaser(count: String?, first: com.streamtube.app.data.innertube.WebComment?, loading: Boolean, disabled: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick, enabled = !disabled, shape = RoundedCornerShape(12.dp), color = StreamTubeTheme.extra.chip,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            .pressable(onClick = onClick, enabled = !disabled, sink = 0.98f, corner = 16.dp).slab(Iruka.look.corner(16f)),
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Comments", style = MaterialTheme.typography.titleSmall)
+                Text(tr("Comments"), style = MaterialTheme.typography.titleSmall)
                 if (count != null) { Spacer(Modifier.width(6.dp)); Text(count, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Spacer(Modifier.height(8.dp))
             when {
-                disabled -> Text("Comments are turned off.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                disabled -> Text(tr("Comments are turned off."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 first != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Avatar(first.authorAvatar, 24.dp)
                     Spacer(Modifier.width(8.dp))
                     Text(first.text.ifEmpty { "GIF" }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 loading -> Box(Modifier.fillMaxWidth(0.8f).height(14.dp).shimmer())
-                else -> Text("No comments yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Text(tr("No comments yet"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -397,6 +381,15 @@ private fun plain(text: String, html: Boolean): String =
     if (!html) text else androidx.core.text.HtmlCompat.fromHtml(text, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT).toString()
 
 // ------------------------------------------------------------------ panels
+
+/** A box of glass that rises over the page; solid enough to read a long text on. */
+@Composable
+private fun Modifier.panelGround(): Modifier {
+    val p = Iruka.pal
+    val radius = Iruka.look.corner(24f)
+    val shape = RoundedCornerShape(topStart = radius, topEnd = radius)
+    return clip(shape).background(p.bg.copy(alpha = 1f)).background(p.surface.copy(alpha = if (p.dark) 0.55f else 0.5f)).border(1.dp, (if (p.dark) Color.White.copy(alpha = 0.1f) else p.border), shape)
+}
 
 /**
  * A panel over the watch page (comments, description, chapters, queue). Like YouTube's, it
@@ -449,7 +442,7 @@ fun PanelScaffold(title: String, subtitle: String? = null, onClose: () -> Unit, 
         Modifier.fillMaxSize()
             .onSizeChanged { height = it.height.coerceAtLeast(1) }
             .graphicsLayer { translationY = offset.value.coerceAtLeast(0f) }
-            .background(MaterialTheme.colorScheme.background)
+            .panelGround()
             .nestedScroll(connection)
     ) {
         Column(dragHeader) {
@@ -460,7 +453,7 @@ fun PanelScaffold(title: String, subtitle: String? = null, onClose: () -> Unit, 
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 if (subtitle != null) { Spacer(Modifier.width(8.dp)); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
+                IconButton(onClick = onClose) { Icon(Lucide.X, tr("Close")) }
             }
         }
         Hairline()
@@ -471,7 +464,7 @@ fun PanelScaffold(title: String, subtitle: String? = null, onClose: () -> Unit, 
 @Composable
 fun DescriptionPanel(d: VideoDetails, votesLikes: Long, onLink: (String) -> Unit, onClose: () -> Unit) {
     val settings = LocalSettings.current
-    PanelScaffold("Description", onClose = onClose) {
+    PanelScaffold(tr("Description"), onClose = onClose) {
         LazyColumn(contentPadding = PaddingValues(16.dp)) {
             item {
                 // Long-press to select and copy, as in YouTube's description.
@@ -499,7 +492,7 @@ fun DescriptionPanel(d: VideoDetails, votesLikes: Long, onLink: (String) -> Unit
                         Text(d.tags.take(12).joinToString("  ") { "#" + it.replace(" ", "") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
-                val extra = listOfNotNull(d.category?.let { "Category: $it" }, d.license?.let { "License: $it" })
+                val extra = listOfNotNull(d.category?.let { tr("Category: {0}", it) }, d.license?.let { tr("License: {0}", it) })
                 if (extra.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Text(extra.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -524,7 +517,7 @@ fun CommentsPanel(vm: WatchViewModel, manager: PlayerManager, onLink: (String) -
     val st by c.state.collectAsState()
     val playerState by manager.state.collectAsState()
     val creatorAvatar = playerState.details?.channelAvatar ?: playerState.current?.channelAvatar
-    PanelScaffold("Comments", subtitle = st.countText, onClose = onClose) {
+    PanelScaffold(tr("Comments"), subtitle = st.countText, onClose = onClose) {
         com.streamtube.app.ui.screens.comments.CommentsSection(
             c, onLink, progress = manager.progress, onSeek = { manager.seekTo(it) }, creatorAvatar = creatorAvatar,
         )
@@ -535,7 +528,7 @@ fun CommentsPanel(vm: WatchViewModel, manager: PlayerManager, onLink: (String) -
 fun ChaptersPanel(manager: PlayerManager, d: VideoDetails, onClose: () -> Unit) {
     val progress by manager.progress.collectAsState()
     val current = d.chapters.indexOfLast { it.startSec * 1000 <= progress.positionMs }
-    PanelScaffold("Chapters", onClose = onClose) {
+    PanelScaffold(tr("Chapters"), onClose = onClose) {
         LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))) {
             itemsIndexed(d.chapters) { i, ch ->
                 Row(
@@ -560,7 +553,7 @@ fun ChaptersPanel(manager: PlayerManager, d: VideoDetails, onClose: () -> Unit) 
 
 @Composable
 fun QueuePanel(manager: PlayerManager, state: PlayerState, onClose: () -> Unit) {
-    PanelScaffold(state.queueTitle ?: "Queue", subtitle = "${state.queueIndex + 1} / ${state.queue.size}", onClose = onClose) {
+    PanelScaffold(state.queueTitle ?: tr("Queue"), subtitle = "${state.queueIndex + 1} / ${state.queue.size}", onClose = onClose) {
         LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = (state.queueIndex - 1).coerceAtLeast(0)), contentPadding = PaddingValues(vertical = 8.dp)) {
             itemsIndexed(state.queue, key = { i, v -> "$i-${v.id}" }) { i, v ->
                 VideoRow(

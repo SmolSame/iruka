@@ -37,10 +37,15 @@ android {
         applicationId = "io.github.smolsame.iruka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         vectorDrawables { useSupportLibrary = true }
     }
+
+    // What each version brought, shared with the desktop app.
+    sourceSets["main"].assets.srcDir(rootProject.file("../../whats-new"))
+    // Words common in titles, for telling what a blocked keyword stands for; shared as well.
+    sourceSets["main"].assets.srcDir(rootProject.file("../../topics"))
 
     signingConfigs {
         create("release") {
@@ -104,7 +109,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
-                it.maxHeapSize = "3g"
+                it.maxHeapSize = providers.gradleProperty("testHeap").getOrElse("3g")
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("robolectric.dependency.dir", robolectricDependencyDir.get().asFile.absolutePath)
                 it.systemProperty("streamtube.liveScreens", liveScreens)

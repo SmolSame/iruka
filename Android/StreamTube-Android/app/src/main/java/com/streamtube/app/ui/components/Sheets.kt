@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.components
 
+import com.streamtube.app.i18n.tr
+import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,30 +14,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.NotInterested
-import androidx.compose.material.icons.outlined.CheckBox
-import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.WatchLater
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.streamtube.app.data.db.AppDatabase
+import com.streamtube.app.data.db.shownName
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
@@ -85,12 +68,12 @@ fun VideoMenuSheet(
             if (playlistId != null) {
                 val liked = playlistId == com.streamtube.app.data.db.AppDatabase.LIKED
                 val watchLater = playlistId == com.streamtube.app.data.db.AppDatabase.WATCH_LATER
-                val label = when { liked -> "Remove from Liked videos"; watchLater -> "Remove from Watch later"; else -> "Remove from playlist" }
-                MenuItem(Icons.Outlined.Delete, label) {
+                val label = when { liked -> tr("Remove from Liked videos"); watchLater -> tr("Remove from Watch later"); else -> tr("Remove from playlist") }
+                MenuItem(Lucide.Trash2, label) {
                     c.scope.launch {
                         val msg = if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.None)
                         else { c.library.removeFromPlaylist(playlistId, video.id); null }
-                        actions.toast(msg ?: "Removed", if (msg == null) "Undo" else null) {
+                        actions.toast(msg ?: tr("Removed"), if (msg == null) tr("Undo") else null) {
                             c.scope.launch {
                                 if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.Liked)
                                 else c.library.addToPlaylist(playlistId, video)
@@ -101,47 +84,47 @@ fun VideoMenuSheet(
                 }
             }
             if (playing) {
-                MenuItem(Icons.AutoMirrored.Outlined.QueueMusic, "Play next in queue") { c.player.addToQueue(video, next = true); actions.toast("Playing next"); onDismiss() }
-                MenuItem(Icons.AutoMirrored.Outlined.PlaylistPlay, "Add to queue") { c.player.addToQueue(video, next = false); actions.toast("Added to queue"); onDismiss() }
+                MenuItem(Lucide.ListMusic, tr("Play next in queue")) { c.player.addToQueue(video, next = true); actions.toast(tr("Playing next")); onDismiss() }
+                MenuItem(Lucide.ListVideo, tr("Add to queue")) { c.player.addToQueue(video, next = false); actions.toast(tr("Added to queue")); onDismiss() }
             }
-            MenuItem(Icons.Outlined.Headphones, "Play as audio") {
+            MenuItem(Lucide.Headphones, tr("Play as audio")) {
                 actions.playVideo(video)
                 c.player.setAudioOnly(true)
                 onDismiss()
             }
-            MenuItem(Icons.Outlined.WatchLater, "Save to Watch later") {
+            MenuItem(Lucide.Clock, tr("Save to Watch later")) {
                 c.scope.launch {
                     val added = c.library.toggleWatchLater(video)
-                    actions.toast(if (added) "Saved to Watch later" else "Removed from Watch later")
+                    actions.toast(if (added) tr("Saved to Watch later") else tr("Removed from Watch later"))
                 }
                 onDismiss()
             }
-            MenuItem(Icons.AutoMirrored.Outlined.PlaylistAdd, "Save to playlist") { onDismiss(); onSave() }
-            if (!video.isLive) MenuItem(Icons.Outlined.Download, "Download") { onDismiss(); onDownload() }
-            MenuItem(Icons.Outlined.Share, "Share") { actions.share(video.title, video.url); onDismiss() }
-            if (!fromHistory) MenuItem(Icons.Outlined.NotInterested, "Not interested") {
+            MenuItem(Lucide.ListPlus, tr("Save to playlist")) { onDismiss(); onSave() }
+            if (!video.isLive) MenuItem(Lucide.Download, tr("Download")) { onDismiss(); onDownload() }
+            MenuItem(Lucide.Share2, tr("Share")) { actions.share(video.title, video.url); onDismiss() }
+            if (!fromHistory) MenuItem(Lucide.CircleSlash, tr("Not interested")) {
                 val id = video.id
                 c.scope.launch {
                     c.settings.edit { it[com.streamtube.app.data.prefs.K.notInterested] = (it[com.streamtube.app.data.prefs.K.notInterested] ?: emptySet()) + id }
-                    actions.toast("Video removed. You won't see it in your feeds again.", "Undo") {
+                    actions.toast(tr("Video removed. You won't see it in your feeds again."), tr("Undo")) {
                         c.scope.launch { c.settings.edit { it[com.streamtube.app.data.prefs.K.notInterested] = (it[com.streamtube.app.data.prefs.K.notInterested] ?: emptySet()) - id } }
                     }
                 }
                 onDismiss()
             }
             if (video.channelUrl.isNotBlank()) {
-                MenuItem(Icons.Outlined.Person, "Go to channel") { actions.openChannel(video.channelUrl, video.channelName); onDismiss() }
-                MenuItem(Icons.Outlined.Block, "Don't recommend channel") {
+                MenuItem(Lucide.UserRound, tr("Go to channel")) { actions.openChannel(video.channelUrl, video.channelName); onDismiss() }
+                MenuItem(Lucide.Ban, tr("Don't recommend channel")) {
                     c.scope.launch { c.library.block(video.channelUrl, video.channelName) }
-                    actions.toast("${video.channelName} is blocked. Unblock it in Settings › Feed & content.")
+                    actions.toast(tr("{0} is blocked. Unblock it in Settings › Feed & content.", video.channelName))
                     onDismiss()
                 }
             }
-            if (fromHistory) MenuItem(Icons.Outlined.Delete, "Remove from watch history") {
+            if (fromHistory) MenuItem(Lucide.Trash2, tr("Remove from watch history")) {
                 c.scope.launch {
                     val entry = c.db.history().get(video.id)
                     c.library.removeFromHistory(video.id)
-                    if (entry != null) actions.toast("Removed from watch history", "Undo") { c.scope.launch { c.db.history().upsert(entry) } }
+                    if (entry != null) actions.toast(tr("Removed from watch history"), tr("Undo")) { c.scope.launch { c.db.history().upsert(entry) } }
                 }
                 onDismiss()
             }
@@ -169,7 +152,7 @@ fun SaveToPlaylistSheet(video: VideoItem, onDismiss: () -> Unit) {
     var creating by remember { mutableStateOf(false) }
     LaunchedEffect(video.id) { member = c.library.playlistsContaining(video.id) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text("Save video to...", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        Text(tr("Save video to..."), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         LazyColumn(Modifier.navigationBarsPadding()) {
             items(playlists.filter { it.id != AppDatabase.LIKED }, key = { it.id }) { p ->
                 val on = p.id in member
@@ -178,26 +161,26 @@ fun SaveToPlaylistSheet(video: VideoItem, onDismiss: () -> Unit) {
                         scope.launch {
                             if (on) c.library.removeFromPlaylist(p.id, video.id) else c.library.addToPlaylist(p.id, video)
                             member = c.library.playlistsContaining(video.id)
-                            actions.toast(if (on) "Removed from ${p.name}" else "Saved to ${p.name}")
+                            actions.toast(if (on) tr("Removed from {0}", p.shownName) else tr("Saved to {0}", p.shownName))
                         }
                     }.padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(if (on) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(if (on) Lucide.SquareCheckBig else Lucide.Square, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(20.dp))
-                    Text(p.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(p.shownName, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text("${p.count}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            item { MenuItem(Icons.Outlined.Add, "New playlist") { creating = true } }
+            item { MenuItem(Lucide.Plus, tr("New playlist")) { creating = true } }
         }
     }
-    if (creating) NameDialog("New playlist", "", "Create", onDismiss = { creating = false }) { name ->
+    if (creating) NameDialog(tr("New playlist"), "", tr("Create"), onDismiss = { creating = false }) { name ->
         scope.launch {
             val id = c.library.createPlaylist(name)
             c.library.addToPlaylist(id, video)
             member = c.library.playlistsContaining(video.id)
-            actions.toast("Saved to $name")
+            actions.toast(tr("Saved to {0}", name))
         }
         creating = false
     }
@@ -209,9 +192,9 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth()) },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, label = { Text(tr("Name")) }, modifier = Modifier.fillMaxWidth()) },
         confirmButton = { TextButton(onClick = { onConfirm(text.trim()) }, enabled = text.isNotBlank()) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -226,12 +209,12 @@ fun DownloadDialog(video: VideoItem, onDismiss: () -> Unit) {
     var audio by remember { mutableStateOf(s.dlAudioOnly) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Download") },
+        title = { Text(tr("Download")) },
         text = {
             Column {
                 Text(video.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth().clickable { audio = !audio }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Audio only (M4A)", modifier = Modifier.weight(1f))
+                    Text(tr("Audio only (M4A)"), modifier = Modifier.weight(1f))
                     Switch(audio, { audio = it })
                 }
                 if (!audio) qualities.forEach { q ->
@@ -241,7 +224,7 @@ fun DownloadDialog(video: VideoItem, onDismiss: () -> Unit) {
                     }
                 }
                 Text(
-                    "If a quality isn't available, the closest lower one is used.",
+                    tr("If a quality isn't available, the closest lower one is used."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -250,10 +233,10 @@ fun DownloadDialog(video: VideoItem, onDismiss: () -> Unit) {
             TextButton(onClick = {
                 // The app scope: closing the dialog would cancel a scope of its own before the download is queued.
                 c.scope.launch { c.downloads.enqueue(video, audio, quality) }
-                actions.toast("Download started", "View") { actions.openDownloads() }
+                actions.toast(tr("Download started"), tr("View")) { actions.openDownloads() }
                 onDismiss()
-            }) { Text("Download") }
+            }) { Text(tr("Download")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } },
     )
 }
