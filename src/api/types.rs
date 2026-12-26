@@ -240,6 +240,23 @@ pub struct StreamFormat {
     pub is_muxed: bool,
 }
 
+/// An emoji of a channel, or one of YouTube's own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatEmoji {
+    pub id: String,
+    /// what stands for it in the text, like ":_wave:"
+    pub code: String,
+    pub picture: String,
+    /// only members of the channel can send it
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EmojiGroup {
+    pub name: String,
+    pub emojis: Vec<ChatEmoji>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CaptionTrack {
     pub json3_url: Option<String>,

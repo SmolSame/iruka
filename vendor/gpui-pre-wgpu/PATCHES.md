@@ -40,3 +40,8 @@ right-to-left lines (Arabic, Hebrew, ...) need visual left-to-right glyph orderi
   strip of the window that holds the curves of the frame, not the whole window (41 MB at
   1920x1080 with 4x MSAA), and they go when no curve was drawn for 120 frames.
   `GlobalParams::path_top` and `path_size` say where the strip is.
+
+## Emojis
+
+- `cosmic_text_system.rs`, `ColorEmojiFirst`: letters the font lacks are looked for in Noto
+  Color Emoji before DejaVu Sans, which has outline drawings of the older emojis.

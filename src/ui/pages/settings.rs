@@ -298,6 +298,12 @@ pub(super) fn after_change(id: &str, window: &mut Window, cx: &mut App) {
     if id == "bt" {
         look_up_keywords(cx);
     }
+    if id == "film-colours" {
+        crate::ui::film_colour::follow(&crate::player::controller::player(cx), cx);
+    }
+    if id == "bell" {
+        crate::bell::look_soon(cx);
+    }
     if id == "app-language" {
         crate::i18n::apply_component_locale();
         window.set_window_title(&format!("{} - Iruka", t("Settings")));
@@ -1000,6 +1006,20 @@ impl SettingsPage {
                 ))
             })
             .child(row(
+                "Notifications",
+                "A bell in the top bar for the channels you follow. How much you hear of each is set with the bell on its Subscribed button",
+                switch("bell", s.notifications, |s, v| s.notifications = v, cx),
+                cx,
+            ))
+            .when(s.notifications, |d| {
+                d.child(row(
+                    "Show them on the desktop",
+                    "New ones pop up while Iruka runs, also when its window is hidden. YouTube then counts them as seen on your other devices too",
+                    switch("bell-popups", s.notification_popups, |s, v| s.notification_popups = v, cx),
+                    cx,
+                ))
+            })
+            .child(row(
                 "App language",
                 "",
                 self.app_language(s.app_language, cx),
@@ -1142,6 +1162,18 @@ impl SettingsPage {
             ))
             .child(row("Captions on by default", "", switch("cc", s.captions_enabled, |s, v| s.captions_enabled = v, cx), cx))
             .child(row("Caption language", "Preferred subtitle track", self.dropdown("dd-cap", crate::locale::CAPTION_LANGUAGES, s.captions_lang.clone(), |s, v| s.captions_lang = v, cx), cx))
+            .child({
+                let off = std::iter::once(("", "Off"));
+                let list = crate::locale::CAPTION_LANGUAGES.iter().copied().filter(|(c, _)| *c != crate::locale::ORIGINAL_CAPTION_LANG);
+                let items: Vec<_> = off.chain(list).map(|(code, name)| (t(name).to_string(), code.to_string(), code == s.captions_translate, code.to_string())).collect();
+                let label = items.iter().find(|i| i.2).map(|i| i.0.clone()).unwrap_or_default();
+                row(
+                    "Translate captions into",
+                    "Where a video has none in this language. The words of the captions go to Google Translate",
+                    self.select("dd-cap-tr", label, 280., items, |s, v| s.captions_translate = v, cx),
+                    cx,
+                )
+            })
             .child(row("Caption size", "", self.caption_size_slider(caption_size, cx), cx))
             .child(row(
                 "Caption alignment",

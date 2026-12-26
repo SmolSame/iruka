@@ -84,27 +84,40 @@ fn timestamp(ms: u64) -> String {
     )
 }
 
+/// What is said and when, in milliseconds: start, end, words.
+pub fn spoken(track: &CaptionTrack) -> Result<Vec<(u64, u64, String)>> {
+    let cues = read_track(track)?;
+    let ends: Vec<u64> = (0..cues.len()).map(|i| end_of(&cues, i, track.auto)).collect();
+    Ok(cues.into_iter().zip(ends).map(|(c, end)| (c.start, end, c.text)).collect())
+}
+
+/// When a cue leaves the screen.
+fn end_of(cues: &[Cue], i: usize, auto: bool) -> u64 {
+    let cue = &cues[i];
+    let next = cues.get(i + 1).map(|cue| cue.start);
+    let end = cue
+        .duration
+        .map(|d| cue.start.saturating_add(d))
+        .or(next)
+        .unwrap_or_else(|| cue.start.saturating_add(2000));
+    // Automatic captions often overlap to keep the previous line on screen.
+    let end = if auto {
+        end.min(next.unwrap_or(end))
+    } else {
+        end
+    };
+    end.max(cue.start.saturating_add(1))
+}
+
 fn srt(cues: &[Cue], auto: bool) -> String {
     let mut out = String::new();
     for (i, cue) in cues.iter().enumerate() {
-        let next = cues.get(i + 1).map(|cue| cue.start);
-        let end = cue
-            .duration
-            .map(|d| cue.start.saturating_add(d))
-            .or(next)
-            .unwrap_or_else(|| cue.start.saturating_add(2000));
-        // Automatic captions often overlap to keep the previous line on screen.
-        let end = if auto {
-            end.min(next.unwrap_or(end))
-        } else {
-            end
-        };
         let _ = writeln!(
             out,
             "{}\n{} --> {}\n{}\n",
             i + 1,
             timestamp(cue.start),
-            timestamp(end.max(cue.start.saturating_add(1))),
+            timestamp(end_of(cues, i, auto)),
             cue.text
         );
     }

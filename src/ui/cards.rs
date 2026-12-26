@@ -4,7 +4,7 @@ use super::*;
 use crate::i18n::{t, tf};
 use crate::api::types::*;
 use crate::store;
-use crate::ui::app::{MenuItem, Route, navigate, open_in_new_tab, open_menu};
+use crate::ui::app::{MenuItem, OpenMenu, Route, navigate, open_in_new_tab, open_menu};
 use crate::ui::widgets::has_text_selection;
 use gpui_kit::component::tooltip::Tooltip;
 use parking_lot::Mutex;
@@ -1000,6 +1000,22 @@ pub(crate) fn set_subscribed(c: &ChannelItem, on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What "Subscribed" opens: how much to hear of the channel, and out of it.
+fn bell_menu(c: &ChannelItem) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if crate::bell::on() {
+        let now = crate::bell::level(&c.id);
+        for level in crate::bell::LEVELS {
+            let c = c.clone();
+            items.push(MenuItem::new(level.icon(), level.label(), move |_, cx| crate::bell::set_level(c.id.clone(), c.name.clone(), level, cx)).checked(now == Some(level)));
+        }
+    }
+    let c = c.clone();
+    let divider = !items.is_empty();
+    items.push(MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| set_subscribed(&c, false, cx)).divider(divider));
+    items
+}
+
 /// youtube.com's Subscribe button: black "Subscribe", grey "Subscribed" with a
 /// bell (it rings once on subscribing) and a menu to unsubscribe from, so one
 /// stray click doesn't drop the channel.
@@ -1011,7 +1027,8 @@ pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx:
     let p = pal(cx);
     let c = c.clone();
     let subscribed = !crate::incognito::active() && subscribed;
-    let bell = icon("bell").size_4().text_color(p.text);
+    let level = crate::bell::level(&c.id).filter(|_| crate::bell::on());
+    let bell = icon(level.map_or("bell", |l| l.icon())).size_4().text_color(p.text);
     let bell = match bell_ring(&c.id).filter(|_| subscribed) {
         Some(serial) => bell
             .with_animation(("bell-ring", serial), Animation::new(std::time::Duration::from_millis(900)), |bell, t| {
@@ -1059,13 +1076,17 @@ pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx:
                 return;
             }
             if store::is_subscribed(&c.id) {
+                let pos = ev.position();
+                open_menu(pos, bell_menu(&c), window, cx);
+                // the account's bell may stand otherwise than it did last time
                 let c = c.clone();
-                open_menu(
-                    ev.position(),
-                    vec![MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| set_subscribed(&c, false, cx))],
-                    window,
-                    cx,
-                );
+                let main = window.window_handle();
+                crate::bell::learn(c.id.clone(), cx, move |cx| {
+                    if cx.try_global::<OpenMenu>().is_some_and(|m| matches!(&m.0, Some((at, _)) if *at == pos)) {
+                        let _ = main.update(cx, |_, window, cx| open_menu(pos, bell_menu(&c), window, cx));
+                    }
+                    cx.refresh_windows();
+                });
             } else {
                 set_subscribed(&c, true, cx);
             }

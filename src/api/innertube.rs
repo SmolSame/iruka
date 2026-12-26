@@ -2152,6 +2152,25 @@ mod chat_tests {
     use super::*;
 
     #[::core::prelude::v1::test]
+    fn the_emojis_that_can_be_sent() {
+        let emoji = |id: &str, locked: bool| json!({ "emojiId": id, "shortcuts": [format!(":{id}:"), ":other:"], "isCustomEmoji": true, "isLocked": locked,
+            "image": { "thumbnails": [{ "url": format!("https://yt3.ggpht.com/{id}=w24-h24-c-k-nd"), "width": 24, "height": 24 }] } });
+        let chat = json!({
+            "emojis": [emoji("a", true), emoji("b", false), emoji("c", false)],
+            "actionPanel": { "liveChatMessageInputRenderer": { "pickers": [{ "emojiPickerRenderer": { "categories": [
+                { "emojiPickerUpsellCategoryRenderer": { "title": { "simpleText": "A channel" }, "emojiIds": ["a"] } },
+                { "emojiPickerCategoryRenderer": { "title": { "simpleText": "YouTube" }, "emojiIds": ["b", "c", "gone"] } },
+                { "emojiPickerCategoryRenderer": { "categoryId": "people", "title": { "simpleText": "People" }, "emojiIds": [] } }
+            ] } }, { "other": {} }] } }
+        });
+        let groups = parse_chat_emojis(&chat);
+        let names: Vec<_> = groups.iter().map(|g| (g.name.as_str(), g.emojis.len())).collect();
+        assert_eq!(names, [("YouTube", 2), ("A channel", 1)]);
+        assert!(groups[1].emojis[0].locked && groups[0].emojis[0].code == ":b:");
+        assert!(parse_chat_emojis(&json!({})).is_empty());
+    }
+
+    #[::core::prelude::v1::test]
     fn channel_emojis_come_with_their_pictures() {
         let emoji = |code: &str, id: &str| json!({ "emoji": {
             "emojiId": format!("UC/{id}"), "shortcuts": [code], "isCustomEmoji": true,
@@ -2200,6 +2219,36 @@ fn chat_message(item: &Value) -> Option<ChatMessage> {
         verified,
         paid,
     })
+}
+
+/// The emojis that can be sent to a live chat, as the account of the browser session has them:
+/// the channel's own, then YouTube's. The ordinary ones are not among them.
+pub fn chat_emojis(token: &str) -> Result<Vec<EmojiGroup>> {
+    let r = crate::api::web::web_call("live_chat/get_live_chat", json!({ "continuation": token }))?;
+    Ok(parse_chat_emojis(r.pointer("/continuationContents/liveChatContinuation").ok_or_else(|| anyhow!("chat has ended"))?))
+}
+
+fn parse_chat_emojis(chat: &Value) -> Vec<EmojiGroup> {
+    let id_of = |e: &Value| e.get("emojiId").and_then(Value::as_str).map(str::to_string);
+    let mut known: std::collections::HashMap<String, ChatEmoji> = std::collections::HashMap::new();
+    for e in chat.get("emojis").and_then(Value::as_array).into_iter().flatten() {
+        let (Some(id), Some(code), Some(url)) = (id_of(e), e.pointer("/shortcuts/0").and_then(Value::as_str), e.get("image").and_then(small_thumb)) else { continue };
+        let locked = e.get("isLocked").and_then(Value::as_bool).unwrap_or(false);
+        known.insert(id.clone(), ChatEmoji { id, code: code.to_string(), picture: emoji_picture(&url), locked });
+    }
+    let categories = chat.pointer("/actionPanel/liveChatMessageInputRenderer/pickers").and_then(Value::as_array).into_iter().flatten();
+    let categories = categories.filter_map(|p| p.pointer("/emojiPickerRenderer/categories")?.as_array()).flatten();
+    let mut groups: Vec<EmojiGroup> = categories
+        .filter_map(|c| {
+            let c = c.as_object()?.values().next()?;
+            let ids = c.get("emojiIds")?.as_array()?;
+            let emojis: Vec<ChatEmoji> = ids.iter().filter_map(|id| known.get(id.as_str()?).cloned()).collect();
+            (!emojis.is_empty()).then(|| EmojiGroup { name: opt_text(c.get("title")).unwrap_or_default(), emojis })
+        })
+        .collect();
+    // those that need a membership after all that can be used
+    groups.sort_by_key(|g| g.emojis.iter().all(|e| e.locked));
+    groups
 }
 
 /// One poll of a live chat. Reading needs no account.

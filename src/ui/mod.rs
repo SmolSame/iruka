@@ -3,6 +3,8 @@ pub mod app_icon;
 pub mod caelestia;
 pub mod cards;
 pub(crate) mod history;
+pub mod emoji_picker;
+pub mod film_colour;
 pub mod image_cache;
 pub mod look;
 pub mod music;
@@ -187,6 +189,9 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     if s.own_accent {
         p.accent = rgb(s.accent).into();
         p.on_accent = themes::ink_on(s.accent);
+    }
+    if let Some(colour) = film_colour::current(cx).filter(|_| s.film_colours) {
+        film_colour::wear(colour, &mut p);
     }
     cx.set_global(p);
     if let Some(window) = &window {

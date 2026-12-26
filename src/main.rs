@@ -4,6 +4,7 @@ mod memory;
 mod api;
 mod assets;
 mod autostart;
+mod bell;
 mod browser;
 mod display;
 mod downloads;
@@ -27,6 +28,7 @@ mod notify;
 mod perf;
 mod player;
 mod recommend;
+mod sleep;
 mod store;
 mod topics;
 #[cfg(windows)]

@@ -46,6 +46,8 @@ pub struct Settings {
     pub theme: String,
     /// `accent` instead of the theme's own (the plain themes have none)
     pub own_accent: bool,
+    /// the accent colour comes from the video that is open (src/ui/film_colour.rs)
+    pub film_colours: bool,
     /// typeface of the interface, empty for the system's
     pub font: String,
     /// "full", "calm" or "off"
@@ -105,6 +107,8 @@ pub struct Settings {
     pub audio_only: bool,
     pub captions_enabled: bool,
     pub captions_lang: String,
+    /// translate subtitles into this language where a video has none in it; empty is off
+    pub captions_translate: String,
     pub loop_video: bool,
     pub seek_step: f64,
     // SponsorBlock / DeArrow / RYD
@@ -147,6 +151,10 @@ pub struct Settings {
     pub search_history_enabled: bool,
     /// look for a new version on GitHub at startup
     pub check_updates: bool,
+    /// the bell in the top bar (src/bell.rs)
+    pub notifications: bool,
+    /// new ones also show on the desktop
+    pub notification_popups: bool,
     // Subscriptions
     pub subscription_filter: SubscriptionFilter,
     pub feed_source: String,
@@ -256,6 +264,7 @@ impl Default for Settings {
         Self {
             theme: if !cfg!(test) && crate::ui::caelestia::available() { crate::ui::caelestia::THEME } else { "dark" }.into(),
             own_accent: false,
+            film_colours: false,
             font: String::new(),
             motion: "full".into(),
             glass: true,
@@ -299,6 +308,7 @@ impl Default for Settings {
             audio_only: false,
             captions_enabled: false,
             captions_lang: "en".into(),
+            captions_translate: String::new(),
             loop_video: false,
             seek_step: 5.0,
             sponsorblock: true,
@@ -336,6 +346,8 @@ impl Default for Settings {
             history_enabled: true,
             search_history_enabled: true,
             check_updates: true,
+            notifications: true,
+            notification_popups: true,
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,

@@ -129,6 +129,12 @@ pub struct Player {
     /// the film's light on the page (ambient mode)
     pub glow: super::glow::Glow,
     pub caption: Option<usize>,
+    /// the language `caption` is being translated into (src/player/translate.rs)
+    pub translate: Option<String>,
+    /// ends the translation under way
+    translating: Arc<std::sync::atomic::AtomicBool>,
+    /// what the sleep timer leaves of the volume, 0 to 1
+    fade: f64,
     pub queue: Vec<VideoItem>,
     pub queue_pos: Option<usize>,
     pub(crate) autoplay_next: Option<VideoItem>,
@@ -389,6 +395,9 @@ impl Player {
             muted_by_sb: false,
             glow: Default::default(),
             caption: None,
+            translate: None,
+            translating: Default::default(),
+            fade: 1.0,
             queue: Vec::new(),
             queue_pos: None,
             autoplay_next: None,
@@ -815,7 +824,7 @@ impl Player {
                 }
                 self.loading = false;
                 self.eof = false;
-                self.apply_caption();
+                self.apply_caption(cx);
                 cx.emit(PlayerEvent::Loaded);
                 cx.notify();
             }
@@ -912,7 +921,8 @@ impl Player {
                         self.cache_ranges = Some(ranges);
                     }
                     ("speed", PropValue::Double(s)) => self.speed = s,
-                    ("volume", PropValue::Double(v)) => self.volume = v,
+                    // fading away is not the user turning it down
+                    ("volume", PropValue::Double(v)) if self.fade >= 1.0 => self.volume = v,
                     ("container-fps", PropValue::Double(f)) => self.fps = f,
                     ("audio-device-list", PropValue::Str(_)) if self.video.is_some() => self.recover_audio(cx),
                     // a SponsorBlock mute segment isn't the user muting: keep `muted` the
@@ -970,6 +980,13 @@ impl Player {
         }
         self.eof = true;
         self.time = position;
+        if crate::sleep::ends_here(cx) {
+            // nothing follows, not even this video again
+            self.finish_playback_history();
+            self.sync_idle(cx);
+            cx.notify();
+            return;
+        }
         if looping {
             self.eof = false;
             self.save_progress(true);
@@ -1529,11 +1546,7 @@ impl Player {
                         } else {
                             start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten())
                         };
-                        p.caption = if s.captions_enabled {
-                            p.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang))
-                        } else {
-                            None
-                        };
+                        (p.caption, p.translate) = p.streams.as_ref().map(|i| wanted_captions(i, &s)).unwrap_or_default();
                         // speed per channel, or last speed across videos (#440)
                         let speed = p
                             .channel_id
@@ -1864,23 +1877,25 @@ impl Player {
             if s.audio_only != self.audio_only {
                 self.set_audio_only(s.audio_only, cx);
             }
-            let want_caps = s.captions_enabled;
-            if want_caps {
-                let desired = self.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang));
-                if desired != self.caption {
-                    self.caption = desired;
-                    self.apply_caption();
-                }
-            } else if self.caption.is_some() {
-                self.caption = None;
-                self.apply_caption();
+            let desired = self.streams.as_ref().map(|i| wanted_captions(i, &s)).unwrap_or_default();
+            if (self.caption, &self.translate) != (desired.0, &desired.1) {
+                (self.caption, self.translate) = desired;
+                self.apply_caption(cx);
             }
         }
         cx.notify();
     }
 
-    fn apply_caption(&mut self) {
+    fn apply_caption(&mut self, cx: &mut Context<Self>) {
+        self.translating.store(true, std::sync::atomic::Ordering::SeqCst);
         self.apply_caption_style();
+        if !self.apply_translation(cx) {
+            self.show_track();
+        }
+    }
+
+    /// The track picked, as the video has it.
+    fn show_track(&self) {
         let (Some(mpv), Some(info)) = (&self.mpv, &self.streams) else { return };
         let _ = mpv.command(&["sub-remove"]);
         if let Some(c) = self.caption.and_then(|i| info.captions.get(i)) {
@@ -1898,15 +1913,89 @@ impl Player {
         }
     }
 
+    /// Asks for the track in the language it is to be translated into. The lines are shown as
+    /// they are until then, but by the same hand: mpv loads tracks beside each other, and one
+    /// from the net that took longer would end up on top of the translation.
+    fn apply_translation(&mut self, cx: &mut Context<Self>) -> bool {
+        use crate::player::translate;
+        let (Some(to), Some(info), Some(video)) = (self.translate.clone(), &self.streams, &self.video) else { return false };
+        let Some(track) = self.caption.and_then(|i| info.captions.get(i)).cloned().filter(|_| !info.is_live) else { return false };
+        let key = translate::key(&video.id, &track, &to);
+        if let Some(ready) = translate::done(&key) {
+            self.show_translation(&ready);
+            return true;
+        }
+        if let Some(mpv) = &self.mpv {
+            let _ = mpv.command(&["sub-remove"]);
+        }
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.translating = stop.clone();
+        let (at, halt) = (self.time, stop.clone());
+        let (send, mut parts) = futures::channel::mpsc::unbounded::<anyhow::Result<Arc<str>>>();
+        std::thread::spawn(move || {
+            let shown = send.clone();
+            if let Err(e) = translate::translate(&track, &key, &to, at, &halt, |srt| { let _ = shown.unbounded_send(Ok(srt)); }) {
+                let _ = send.unbounded_send(Err(e));
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            let mut shown = false;
+            while let Some(part) = parts.next().await {
+                let _ = this.update(cx, |p, cx| {
+                    if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
+                    match part {
+                        Ok(srt) => {
+                            shown = true;
+                            p.show_translation(&srt);
+                        }
+                        Err(e) => {
+                            if !shown {
+                                p.show_track();
+                            }
+                            eprintln!("iruka: subtitles not translated: {e:#}");
+                            crate::ui::toast(cx, crate::i18n::t("Couldn't translate the subtitles"));
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        true
+    }
+
+    fn show_translation(&self, srt: &str) {
+        let Some(mpv) = &self.mpv else { return };
+        let _ = mpv.command(&["sub-remove"]);
+        let to = self.translate.as_deref().unwrap_or("und");
+        let _ = mpv.command(&["sub-add", &format!("memory://{srt}"), "select", to, to]);
+    }
+
+    /// Shows the subtitles in `to`: the video's own where it has some, else translated.
+    pub fn set_translation(&mut self, to: &str, cx: &mut Context<Self>) {
+        store::update_settings(|s| {
+            s.captions_enabled = true;
+            s.captions_translate = to.to_string();
+        });
+        let s = store::settings_snapshot();
+        (self.caption, self.translate) = self.streams.as_ref().map(|i| wanted_captions(i, &s)).unwrap_or_default();
+        self.apply_caption(cx);
+        cx.notify();
+    }
+
     pub fn set_caption(&mut self, idx: Option<usize>, cx: &mut Context<Self>) {
         self.caption = idx;
-        self.apply_caption();
+        self.translate = None;
+        self.apply_caption(cx);
         if let Some(i) = idx {
             if let Some(c) = self.streams.as_ref().and_then(|s| s.captions.get(i)) {
                 let lang = caption_pref(&c.lang);
                 store::update_settings(|s| {
                     s.captions_enabled = true;
                     s.captions_lang = lang;
+                    s.captions_translate.clear();
                 });
             }
         } else {
@@ -1919,17 +2008,15 @@ impl Player {
     /// so `"original"` stays intact.
     pub fn toggle_captions(&mut self, cx: &mut Context<Self>) {
         if self.caption.is_some() {
-            self.caption = None;
-            self.apply_caption();
+            (self.caption, self.translate) = (None, None);
+            self.apply_caption(cx);
             store::update_settings(|s| s.captions_enabled = false);
         } else {
-            let lang = store::settings_snapshot().captions_lang.clone();
-            let next = self
-                .streams
-                .as_ref()
-                .and_then(|i| pick_caption(i, &lang).or_else(|| (!i.captions.is_empty()).then_some(0)));
-            self.caption = next;
-            self.apply_caption();
+            let s = store::Settings { captions_enabled: true, ..(*store::settings_snapshot()).clone() };
+            let (wanted, to) = self.streams.as_ref().map(|i| wanted_captions(i, &s)).unwrap_or_default();
+            let next = wanted.or_else(|| self.streams.as_ref().is_some_and(|i| !i.captions.is_empty()).then_some(0));
+            (self.caption, self.translate) = (next, to);
+            self.apply_caption(cx);
             if next.is_some() {
                 store::update_settings(|s| s.captions_enabled = true);
             }
@@ -2288,9 +2375,19 @@ impl Player {
             self.muted = false;
         }
         if let Some(m) = &self.mpv {
-            m.set_f64("volume", v);
+            m.set_f64("volume", v * self.fade);
             if unmute && !self.muted_by_sb {
                 m.set_flag("mute", false);
+            }
+        }
+    }
+
+    /// Turns the sound down without touching the volume the user chose.
+    pub(crate) fn set_fade(&mut self, fade: f64) {
+        if self.fade != fade {
+            self.fade = fade;
+            if let Some(m) = &self.mpv {
+                m.set_f64("volume", self.volume * fade);
             }
         }
     }
@@ -2971,6 +3068,23 @@ fn infer_caption_lang_from_text(info: &StreamInfo) -> Option<String> {
     }
 }
 
+/// The track to show with these settings, and the language to translate it into where the
+/// video has no subtitles in it.
+pub fn wanted_captions(info: &StreamInfo, s: &store::Settings) -> (Option<usize>, Option<String>) {
+    if !s.captions_enabled {
+        return (None, None);
+    }
+    if s.captions_translate.is_empty() || info.is_live {
+        return (pick_caption(info, &s.captions_lang), None);
+    }
+    if let Some(own) = pick_for_lang(&info.captions, &s.captions_translate) {
+        return (Some(own), None);
+    }
+    // from what is spoken: a translation of a translation is worse
+    let from = pick_caption(info, crate::locale::ORIGINAL_CAPTION_LANG).or((!info.captions.is_empty()).then_some(0));
+    (from, from.map(|_| s.captions_translate.clone()))
+}
+
 /// Picks the best caption track index for `pref` (either a language code like `"en"`
 /// or `crate::locale::ORIGINAL_CAPTION_LANG` for the video's original language).
 pub fn pick_caption(info: &StreamInfo, pref: &str) -> Option<usize> {
@@ -3310,6 +3424,18 @@ mod media_title_tests {
 #[cfg(test)]
 mod caption_tests {
     use crate::api::types::{CaptionTrack, StreamInfo};
+
+    #[::core::prelude::v1::test]
+    fn only_what_a_video_lacks_is_translated() {
+        let track = |lang: &str, auto| CaptionTrack { lang: lang.into(), auto, ..Default::default() };
+        let video = StreamInfo { captions: vec![track("fr", false), track("ja", true), track("vi", false)], original_language: Some("ja".into()), ..Default::default() };
+        let s = |to: &str| crate::store::Settings { captions_enabled: true, captions_translate: to.into(), ..Default::default() };
+        assert_eq!(super::wanted_captions(&video, &s("vi")), (Some(2), None));
+        // from the language spoken, not from another translation
+        assert_eq!(super::wanted_captions(&video, &s("de")), (Some(1), Some("de".into())));
+        assert_eq!(super::wanted_captions(&StreamInfo::default(), &s("de")), (None, None));
+        assert_eq!(super::wanted_captions(&StreamInfo { is_live: true, ..video }, &s("de")).1, None);
+    }
 
     #[::core::prelude::v1::test]
     fn colors() {

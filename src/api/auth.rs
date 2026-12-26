@@ -975,14 +975,46 @@ fn web_chat_params(video_id: &str) -> Option<String> {
     find_params(&poll)
 }
 
+/// A message in the pieces YouTube takes: text, and emojis by their id. `emojis` are the
+/// ones that may be in it: (":_wave:", id).
+fn chat_segments(message: &str, emojis: &[(String, String)]) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut rest = message;
+    while !rest.is_empty() {
+        // the first one, and the longest where one begins like another
+        let next = emojis.iter().filter_map(|(code, id)| Some((rest.find(code.as_str())?, code, id))).min_by_key(|(at, code, _)| (*at, std::cmp::Reverse(code.len())));
+        let Some((at, code, id)) = next else { break };
+        if at > 0 {
+            out.push(json!({ "text": &rest[..at] }));
+        }
+        out.push(json!({ "emojiId": id }));
+        rest = &rest[at + code.len()..];
+    }
+    if !rest.is_empty() {
+        out.push(json!({ "text": rest }));
+    }
+    out
+}
+
+#[cfg(test)]
+mod chat_segment_tests {
+    #[::core::prelude::v1::test]
+    fn emojis_go_by_their_id() {
+        let known = [(":_a:".to_string(), "UC/1".to_string()), (":_a::".to_string(), "UC/2".to_string())];
+        assert_eq!(super::chat_segments("hi :_a: there 😀", &known), [serde_json::json!({ "text": "hi " }), serde_json::json!({ "emojiId": "UC/1" }), serde_json::json!({ "text": " there 😀" })]);
+        assert_eq!(super::chat_segments(":_a::_a:", &known[..1]).len(), 2);
+        assert_eq!(super::chat_segments("plain :_b:", &known), [serde_json::json!({ "text": "plain :_b:" })]);
+    }
+}
+
 /// Posts a message to a live stream's chat as the signed-in account. The browser
 /// sign-in goes first, with the params youtube.com uses: YouTube answers the TV
 /// account's hand-built params with "Precondition check failed" on many streams (#481).
-pub fn send_live_chat(channel_id: &str, video_id: &str, message: &str) -> Result<()> {
+pub fn send_live_chat(channel_id: &str, video_id: &str, message: &str, emojis: &[(String, String)]) -> Result<()> {
     let built = built_chat_params(channel_id, video_id);
     let body = |params: &str| {
         let client_id = format!("st{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-        json!({ "params": params, "clientMessageId": client_id, "richMessage": { "textSegments": [{ "text": message }] } })
+        json!({ "params": params, "clientMessageId": client_id, "richMessage": { "textSegments": chat_segments(message, emojis) } })
     };
     let mut attempts: Vec<(bool, String)> = Vec::new();
     if crate::api::web::connected() {

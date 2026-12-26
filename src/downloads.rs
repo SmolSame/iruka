@@ -1,5 +1,6 @@
 //! Download manager (yt-dlp when available, native fallback) and external player launching.
 pub(crate) mod transcript;
+pub(crate) use transcript::spoken;
 
 use crate::api::streams::{self, hide_window};
 use crate::i18n::{t as translate, tf};

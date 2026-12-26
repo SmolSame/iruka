@@ -10,6 +10,9 @@ use crate::player::view::PlayerView;
 use crate::store;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
+mod bell;
+pub use bell::open_bell;
+
 // ───────────────────────── routes ─────────────────────────
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1504,6 +1507,7 @@ pub struct AppView {
     subs_expanded: bool,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
+    bell_panel: bool,
     _subs: Vec<Subscription>,
     had_mini_video: bool,
 }
@@ -1613,7 +1617,9 @@ impl AppView {
                 this.autoplay_in_mini_player(player, cx);
             }
         });
+        crate::ui::film_colour::follow(player, cx);
         let observed = cx.observe(player, |this: &mut Self, player, cx| {
+            crate::ui::film_colour::follow(&player, cx);
             let has_mini_video = Self::mini_video(player.read(cx)).is_some();
             if has_mini_video != this.had_mini_video {
                 this.had_mini_video = has_mini_video;
@@ -1697,6 +1703,8 @@ impl AppView {
         subs.push(cx.observe_global::<Toasts>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
+        crate::bell::start(cx);
+        subs.push(cx.observe_global::<crate::bell::Bell>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             // persist placement at most twice a second while the user drags/resizes
@@ -1894,6 +1902,7 @@ impl AppView {
             drawer_open: false,
             subs_expanded: false,
             dl_panel: false,
+            bell_panel: false,
             space_down: false,
             _subs: subs,
         }
@@ -2273,6 +2282,7 @@ impl AppView {
         self.dialog = None;
         self.drawer_open = false;
         self.dl_panel = false;
+        self.bell_panel = false;
         self.show_suggestions = false;
         self.sel_suggestion = None;
         self.history_suggestions.clear();
@@ -3325,6 +3335,7 @@ impl AppView {
         if ev.keystroke.key == "escape"
             && cx.global::<UiState>().fullscreen
             && !self.dl_panel
+            && !self.bell_panel
             && self.dialog.is_none()
             && cx.global::<OpenMenu>().0.is_none()
         {
@@ -3415,8 +3426,13 @@ impl AppView {
                 _ => {}
             }
         }
+        if k == "escape" && self.bell_panel {
+            self.show_bell(false, cx);
+            return;
+        }
         if k == "escape" && self.dl_panel {
             self.dl_panel = false;
+        self.bell_panel = false;
             cx.notify();
             return;
         }
@@ -3853,6 +3869,7 @@ impl AppView {
                                 .on_click(|_, window, cx| crate::fuka::continue_here(window, cx)),
                         )
                     })
+                    .children(self.render_bell(cx))
                     .child(self.render_dl_button(cx))
                     .when(crate::updater::waiting(cx).is_some(), |d| {
                         d.child(
@@ -5322,7 +5339,7 @@ impl Render for AppView {
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(|d| deferred(d).with_priority(1)));
         }
-        root = root.children(self.render_dl_panel(cx));
+        root = root.children(self.render_dl_panel(cx)).children(self.render_bell_panel(cx));
         root = root.children(self.render_menu(window, cx)).children(self.render_dialog(cx)).child(deferred(self.render_toasts(cx)).with_priority(5));
         root
     }
@@ -5672,6 +5689,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         .hover(move |s| s.bg(p.text.opacity(0.09)))
                         .child(icon(it.icon).size_5().text_color(p.text))
                         .child(div().flex_1().child(it.label.clone()))
+                        .when(it.checked == Some(true), |d| d.child(icon("check").size_4().text_color(p.accent)))
                         .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)))
                         .on_click(move |_, window, cx| {
                             cx.set_global(OpenMenu(None));

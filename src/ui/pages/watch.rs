@@ -26,6 +26,7 @@ struct LiveChat {
     generation: u64,
     sending: bool,
     input: Entity<InputState>,
+    picker: emoji_picker::EmojiPicker,
     /// only the messages in sight are laid out; keeps to the newest one until the user
     /// scrolls up
     scroll: ListState,
@@ -374,6 +375,7 @@ impl WatchPage {
             generation: 0,
             sending: false,
             input,
+            picker: Default::default(),
             scroll: {
                 let scroll = ListState::new(0, ListAlignment::Top, px(160.));
                 scroll.set_follow_mode(FollowMode::Tail);
@@ -460,16 +462,41 @@ impl WatchPage {
             return;
         }
         chat.sending = true;
+        chat.picker.open = false;
+        let emojis = chat.picker.sendable();
         chat.input.update(cx, |st, cx| st.set_value("", window, cx));
         cx.spawn(async move |this, cx| {
             let t = text.clone();
-            let res = blocking(move || crate::api::auth::send_live_chat(&channel, &video, &t)).await;
+            let res = blocking(move || crate::api::auth::send_live_chat(&channel, &video, &t, &emojis)).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(chat) = &mut this.chat {
                     chat.sending = false;
                 }
                 if let Err(e) = res {
                     toast(cx, tf!("Message not sent: {0}", e));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens or closes the emojis; those of the channel are fetched the first time.
+    fn toggle_emojis(&mut self, cx: &mut Context<Self>) {
+        let token = self.info.ready().and_then(|w| w.live_chat.clone()).map(|(top, _)| top);
+        let Some(chat) = &mut self.chat else { return };
+        chat.picker.open ^= true;
+        cx.notify();
+        let Some(token) = token.filter(|_| chat.picker.open && !chat.picker.asked && crate::api::web::connected()) else { return };
+        chat.picker.asked = true;
+        chat.picker.loading = true;
+        cx.spawn(async move |this, cx| {
+            let groups = blocking(move || innertube::chat_emojis(&token)).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(chat) = &mut this.chat {
+                    // asked again with the next opening where that failed
+                    chat.picker.asked = groups.is_ok();
+                    chat.picker.arrived(groups.unwrap_or_default());
                 }
                 cx.notify();
             });
@@ -573,7 +600,13 @@ impl WatchPage {
             .border_color(p.border)
             .child(div().flex_1().min_w_0().child(Input::new(&chat.input).disabled(!signed_in || chat.sending)))
             .when(signed_in, |d| {
-                d.child(icon_button("chat-send", "send", cx).on_click(cx.listener(|this, _, window, cx| {
+                d.child(
+                    icon_button("chat-emoji", "smile", cx)
+                        .when(chat.picker.open, |d| d.bg(p.hover))
+                        .tooltip(|window, cx| Tooltip::new(translate("Emojis")).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_emojis(cx))),
+                )
+                .child(icon_button("chat-send", "send", cx).on_click(cx.listener(|this, _, window, cx| {
                     if let Some(c) = &this.chat {
                         let t = c.input.read(cx).value().to_string();
                         this.send_chat(t, window, cx);
@@ -599,7 +632,22 @@ impl WatchPage {
             }))
             .child(list)
             .when(height.is_some(), |d| d.flex().flex_col().flex_1().min_h_0());
-        panel = panel.child(wrap).child(input_row);
+        let picker = (signed_in && chat.picker.open).then(|| {
+            emoji_picker::render(
+                &chat.picker,
+                |this: &mut Self| this.chat.as_mut().map(|c| &mut c.picker),
+                |this, text, window, cx| {
+                    if let Some(chat) = &this.chat {
+                        chat.input.update(cx, |input, cx| {
+                            input.insert(text, window, cx);
+                            input.focus(window, cx);
+                        });
+                    }
+                },
+                cx,
+            )
+        });
+        panel = panel.child(wrap).children(picker).child(input_row);
         Some(panel.into_any_element())
     }
 

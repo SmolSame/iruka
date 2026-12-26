@@ -299,6 +299,15 @@ pub fn post_json(url: &str, body: &Value, headers: &[(&str, &str)]) -> Result<Va
     serde_json::from_str(&text).context("invalid json")
 }
 
+/// POST of a form, answered with JSON.
+pub fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Value> {
+    let mut resp = agent().post(url).send_form(fields.iter().copied()).with_context(|| format!("POST {url}"))?;
+    let status = resp.status().as_u16();
+    anyhow::ensure!(status < 400, "HTTP {status}");
+    let text = resp.body_mut().with_config().limit(16 * 1024 * 1024).read_to_string()?;
+    serde_json::from_str(&text).context("invalid json")
+}
+
 /// POST returning the status code and JSON body even for error statuses.
 pub fn post_json_status(url: &str, body: &Value, headers: &[(&str, &str)]) -> Result<(u16, Value)> {
     send_json_status(agent().post(url), body, headers)

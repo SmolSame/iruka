@@ -246,7 +246,7 @@ fn tell(rel: &Release, asked: Asked, cx: &mut App) {
             crate::ui::toast_with_actions_for(cx, tf!("Iruka {0} is out", version), vec![(t("What's new").to_string().into(), open)], Duration::from_secs(15));
         }
         if !seen {
-            let clicked = crate::notify::show(tf!("Iruka {0} is out", version), t("Click to see what's new and update").to_string(), window);
+            let clicked = crate::notify::show(tf!("Iruka {0} is out", version), t("Click to see what's new and update").to_string(), t("What's new"), window);
             cx.spawn(async move |cx| {
                 if clicked.await.is_ok() {
                     let _ = main.update(cx, |_, window, cx| {

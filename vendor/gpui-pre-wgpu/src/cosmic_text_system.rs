@@ -1,8 +1,9 @@
 use anyhow::{Context as _, Ok, Result};
 use collections::HashMap;
 use cosmic_text::{
-    Attrs, AttrsList, Ellipsize, Family, Font as CosmicTextFont,
-    FontFeatures as CosmicFontFeatures, FontSystem, ShapeBuffer, ShapeLine, Stretch, Style, Weight,
+    Attrs, AttrsList, Ellipsize, Fallback, Family, Font as CosmicTextFont,
+    FontFeatures as CosmicFontFeatures, FontSystem, PlatformFallback, ShapeBuffer, ShapeLine,
+    Stretch, Style, Weight,
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
@@ -91,6 +92,32 @@ impl FontMatchProperties {
     }
 }
 
+/// cosmic-text's fallbacks, with the emoji font ahead of the others: DejaVu Sans, which it asks
+/// first, has old outline drawings of many emojis.
+struct ColorEmojiFirst(Vec<&'static str>);
+
+impl ColorEmojiFirst {
+    fn new() -> Self {
+        let emoji = "Noto Color Emoji";
+        let rest = PlatformFallback.common_fallback();
+        Self(std::iter::once(emoji).chain(rest.iter().copied().filter(|f| *f != emoji)).collect())
+    }
+}
+
+impl Fallback for ColorEmojiFirst {
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.0
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        PlatformFallback.forbidden_fallback()
+    }
+
+    fn script_fallback(&self, script: unicode_script::Script, locale: &str) -> &[&'static str] {
+        PlatformFallback.script_fallback(script, locale)
+    }
+}
+
 impl CosmicTextSystem {
     /// Returns the selected face's weight and style, which may differ from the request.
     pub fn font_weight_and_style(
@@ -129,14 +156,13 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let mut font_system = FontSystem::new();
         // cosmic-text 0.19 picks the CJK fallback face by exact locale
         // match, so a region subtag (ja-JP, ko-KR) falls through to the
         // Simplified Chinese face and kanji get Chinese glyph shapes.
-        if let Some(locale) = han_locale(font_system.locale()) {
-            let (_, db) = font_system.into_locale_and_db();
-            font_system = FontSystem::new_with_locale_and_db(locale.to_string(), db);
-        }
+        let (locale, db) = FontSystem::new().into_locale_and_db();
+        let locale = han_locale(&locale).map(str::to_string).unwrap_or(locale);
+        let font_system =
+            FontSystem::new_with_locale_and_db_and_fallback(locale, db, ColorEmojiFirst::new());
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,

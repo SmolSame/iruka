@@ -197,6 +197,11 @@ mod render_scale_tests {
     }
 }
 
+/// A subtitle language's name in the language of the app.
+fn language_name(code: &str) -> String {
+    crate::locale::CAPTION_LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.to_string(), |(_, name)| translate(name).to_string())
+}
+
 /// Whether a caption track's name still needs the app's "(auto-generated)" label.
 /// YouTube already puts the label, in the app's language, in the names it sends
 /// ("الإنجليزية (تم إنشاؤها تلقائياً)"). Looking only for the English "auto" added
@@ -326,6 +331,9 @@ enum Menu {
     Quality,
     Speed,
     Captions,
+    /// Subtitles/CC > Auto-translate
+    Translate,
+    Sleep,
     Audio,
     Equalizer,
     Aspect,
@@ -844,7 +852,8 @@ impl Render for PlayerView {
         let caption_margin = {
             let (r, s) = (self.root_bounds.get(), self.seek_bounds.get());
             let rh = f32::from(r.size.height);
-            let lift = f32::from(r.origin.y + r.size.height - s.origin.y) + 10.0;
+            // the line sits 13 px down in its bar; the rest is air under the words
+            let lift = f32::from(r.origin.y + r.size.height - s.origin.y) + 28.0;
             if show && !mini && seat == Seat::Film && rh > 0.0 && f32::from(s.size.height) > 0.0 && lift > 0.0 && lift < rh / 2.0 {
                 ((lift * 720.0 / rh).ceil() as u32).max(CAPTION_MARGIN)
             } else {
@@ -1476,7 +1485,7 @@ impl Render for PlayerView {
         if !mini && self.player.update(cx, |p, cx| p.glow.flow(cx.reduce_motion()) && (p.paused || p.eof)) {
             window.request_animation_frame();
         }
-        let controls = (show || bar > 0.01).then(|| self.render_controls(seat, bar, time, duration, ui, cx));
+        let controls = (show || bar > 0.01).then(|| self.render_controls(seat, bar, time, duration, ui, window, cx));
         let menu = self.menu.map(|m| self.render_menu(m, seat, cx).into_any_element());
         if docked {
             // they come out from under the film as it arrives
@@ -2284,7 +2293,7 @@ impl PlayerView {
     /// in the black bar under it if there is one, or in a slim bar over it where the film has
     /// all the room (fullscreen, theater, picture-in-picture). Those two come and go with
     /// the pointer.
-    fn render_controls(&mut self, seat: Seat, here: f32, time: f64, duration: f64, ui: UiState, cx: &mut Context<Self>) -> AnyElement {
+    fn render_controls(&mut self, seat: Seat, here: f32, time: f64, duration: f64, ui: UiState, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let st = store::settings_snapshot();
         let pl = self.player.read(cx);
@@ -2572,7 +2581,9 @@ impl PlayerView {
                     this.poke(cx);
                 }))
         });
-        // the slider slides out from the button under the pointer
+        // the slider slides out to the right of the button under the pointer
+        let slider_w = if narrow { 48. } else { 76. };
+        let slid = crate::ui::look::shown_as(format!("volume-{}", self.player.entity_id()).into(), (self.vol_hover || self.drag_vol) && !tiny, window, cx).clamp(0., 1.);
         let vol_icon = if muted || volume <= 0.0 { "volume-x" } else if volume < 50.0 { "volume-1" } else { "volume-2" };
         let vol_frac = if muted { 0.0 } else { (volume / 100.0).min(1.0) as f32 };
         let vol_b = self.vol_bounds.clone();
@@ -2598,12 +2609,16 @@ impl PlayerView {
                     this.poke(cx);
                 }
             }))
-            .when((self.vol_hover || self.drag_vol) && !tiny, |d| {
-                d.child(
+            .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
+                let pp = pp.clone();
+                move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
+            }))
+            .when(slid > 0.01, |d| {
+                d.child(div().flex_none().overflow_hidden().w(px((slider_w + 16.) * slid)).child(
                     div()
                         .id("vol-slider")
                         .relative()
-                        .w(px(if narrow { 48. } else { 76. }))
+                        .w(px(slider_w))
                         .py_3()
                         .mx_2()
                         .cursor_pointer()
@@ -2628,12 +2643,8 @@ impl PlayerView {
                                 cx.notify();
                             }),
                         ),
-                )
-            })
-            .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
-                let pp = pp.clone();
-                move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
-            }));
+                ))
+            });
         let captions = (has_captions && !tiny).then(|| {
             ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
                 let caption = this.player.read(cx).caption;
@@ -2676,8 +2687,8 @@ impl PlayerView {
                 .justify_between()
                 .gap(px(if tiny { 0. } else { 16. }))
                 .h(px(40.))
-                .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).child(div().w_1()).child(clock).children(title).children(chapter))
-                .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1().children(jump)).when(room > 200., |d| d.child(sound)).children(captions).children(fuka).child(settings).children(theater).children(full));
+                .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).when(room > 200., |d| d.child(sound)).child(div().w_1()).child(clock).children(title).children(chapter))
+                .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1().children(jump)).children(captions).children(fuka).child(settings).children(theater).children(full));
             let dock = div().id("player-dock").flex().flex_col().flex_none();
             let Seat::Bar { left, edge, width, below, .. } = seat else {
                 // the glyphs line up with the film's edges, not the round buttons
@@ -2741,10 +2752,10 @@ impl PlayerView {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(play)
             .children(next.filter(|_| !narrow))
+            .when(!tiny, |d| d.child(sound))
             .child(div().flex().flex_1().min_w_0().px_2().child(line))
             .when(!narrow || is_live, |d| d.child(clock))
             .children(jump)
-            .when(!tiny, |d| d.child(sound))
             .children(captions.filter(|_| !self.pip))
             .child(settings)
             .children(theater)
@@ -2854,6 +2865,7 @@ impl PlayerView {
         };
         let p = pal(cx);
         let pl = self.player.read(cx);
+        let live = pl.streams.as_ref().is_some_and(|s| s.is_live);
         let row = |id: SharedString, icon_name: Option<&str>, label: String, value: Option<String>, active: bool| {
             div()
                 .id(id)
@@ -2926,7 +2938,7 @@ impl PlayerView {
                 let caption = pl
                     .caption
                     .and_then(|i| pl.streams.as_ref()?.captions.get(i))
-                    .map(|c| c.name.clone())
+                    .map(|c| pl.translate.as_deref().map_or_else(|| c.name.clone(), language_name))
                     .unwrap_or_else(|| translate("Off").into());
                 let audio_tracks = pl.audio_tracks();
                 let audio_only = pl.audio_only;
@@ -2995,6 +3007,7 @@ impl PlayerView {
                         d.child(row("m-a".into(), Some("languages"), translate("Audio track").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Audio); cx.notify() })))
                     })
                     .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
+                    .child(row("m-sleep".into(), Some("moon"), translate("Sleep timer").into(), Some(crate::sleep::label(cx)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Sleep); cx.notify() })))
                     .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
                     .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));
             }
@@ -3119,6 +3132,7 @@ impl PlayerView {
             Menu::Captions => {
                 let cur = pl.caption;
                 let tracks = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
+                let to = pl.translate.as_deref().map(language_name);
                 let auto_label = translate(" (auto-generated)");
                 panel = panel
                     .child(header("Subtitles/CC", Menu::Main, cx))
@@ -3134,12 +3148,58 @@ impl PlayerView {
                 );
                 for (i, c) in tracks.iter().enumerate() {
                     panel = panel.child(
-                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" }), None, cur == Some(i))
+                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" }), None, cur == Some(i) && to.is_none())
                             .on_click(cx.listener(move |t, _, _, cx| {
                                 t.menu = None;
                                 t.player.update(cx, |p, cx| p.set_caption(Some(i), cx));
                             })),
                     );
+                }
+                // a live stream's subtitles come line by line
+                if !tracks.is_empty() && !live {
+                    panel = panel.child(row("cap-tr".into(), Some("languages"), translate("Auto-translate").into(), Some(to.unwrap_or_default()), false).on_click(cx.listener(|t, _, _, cx| {
+                        t.menu = Some(Menu::Translate);
+                        cx.notify();
+                    })));
+                }
+            }
+            Menu::Translate => {
+                let cur = pl.translate.clone();
+                panel = panel.child(header("Auto-translate", Menu::Captions, cx));
+                // the app's own language first
+                let own = store::settings_snapshot().app_language.code().to_string();
+                let langs = crate::locale::CAPTION_LANGUAGES.iter().map(|(code, _)| *code).filter(|c| *c != crate::locale::ORIGINAL_CAPTION_LANG);
+                let (first, rest): (Vec<&str>, Vec<&str>) = langs.partition(|c| *c == own);
+                for code in first.into_iter().chain(rest) {
+                    panel = panel.child(row(SharedString::from(format!("tr-{code}")), None, language_name(code), None, cur.as_deref() == Some(code)).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        t.player.update(cx, |p, cx| p.set_translation(code, cx));
+                    })));
+                }
+            }
+            Menu::Sleep => {
+                use crate::sleep::{self, Timer};
+                let cur = sleep::timer(cx);
+                panel = panel.child(header("Sleep timer", Menu::Main, cx));
+                panel = panel.child(row("sl-off".into(), None, translate("Off").into(), None, cur == Timer::Off).on_click(cx.listener(|t, _, _, cx| {
+                    t.menu = None;
+                    sleep::off(cx);
+                    cx.notify();
+                })));
+                for &n in sleep::MINUTES {
+                    let on = matches!(cur, Timer::At(m, _) if m == n);
+                    panel = panel.child(row(SharedString::from(format!("sl-{n}")), None, sleep::minutes(n), None, on).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        sleep::in_minutes(n, cx);
+                        cx.notify();
+                    })));
+                }
+                if !live {
+                    panel = panel.child(row("sl-end".into(), None, translate("End of video").into(), None, cur == Timer::End).on_click(cx.listener(|t, _, _, cx| {
+                        t.menu = None;
+                        sleep::at_the_end(cx);
+                        cx.notify();
+                    })));
                 }
             }
             Menu::Audio => {
