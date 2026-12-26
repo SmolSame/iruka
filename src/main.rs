@@ -3,6 +3,7 @@
 mod memory;
 mod api;
 mod assets;
+mod autostart;
 mod browser;
 mod display;
 mod downloads;
@@ -22,14 +23,17 @@ mod media_controls;
 mod media_session;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod notify;
 mod perf;
 mod player;
 mod recommend;
 mod store;
+mod topics;
 #[cfg(windows)]
 mod tray;
 mod ui;
 mod updater;
+mod whats_new;
 
 use gpui_kit::*;
 
@@ -157,6 +161,11 @@ fn main() {
         eprintln!("iruka: quit the running Iruka first, or press the browser's button in its settings");
         std::process::exit(1);
     }
+    // started by the system, not by the user: see `autostart`
+    let quiet = arg == autostart::FLAG;
+    if quiet && links::other_instance_running() {
+        return;
+    }
     if !display::relaunched() && links::forward_to_running(&arg) {
         return;
     }
@@ -175,7 +184,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(assets::Assets)
         .with_http_client(ui::UreqHttp::new())
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             perf::mark("gpui running");
             gpui_kit::init(cx);
             i18n::apply_component_locale();
@@ -219,6 +228,10 @@ fn main() {
                 #[cfg(target_os = "linux")]
                 mpris::init(cx);
                 fuka::init(cx);
+                if quiet {
+                    // waits in the tray where that is wanted, else it is a window like any other
+                    ui::app::hide_to_tray(window);
+                }
                 let app = cx.new(|cx| ui::app::AppView::new(window, cx));
                 cx.new(|_| ui::app::Shell::new(app))
             })
@@ -227,6 +240,7 @@ fn main() {
             ui::app_icon::install();
             ui::caelestia::watch(cx);
             links::register_scheme();
+            std::thread::spawn(autostart::refresh);
             #[cfg(target_os = "linux")]
             browser::refresh();
             perf::mark("icon");

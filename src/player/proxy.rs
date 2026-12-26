@@ -1899,3 +1899,72 @@ mod live_proxy_tests {
         assert!(after > 45 * 20, "only {after} video frames in 45 s after resuming");
     }
 }
+
+#[cfg(test)]
+mod opening_time {
+    /// Where the time goes between a click and the first picture, step by step. The film is
+    /// a public test stream made like YouTube's (separate sound, fMP4), so it also runs where
+    /// YouTube refuses to play. Compare the same run on two systems.
+    #[test]
+    #[ignore = "needs libmpv and the network"]
+    fn a_video_opens() {
+        use crate::player::mpv::{Mpv, MpvEvent, Output};
+        use std::time::{Duration, Instant};
+        const FILM: &str = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8";
+        let timed = |what: &str, work: &mut dyn FnMut() -> String| {
+            let t = Instant::now();
+            let said = work();
+            println!("TIME {:>6} ms  {what} {said}", t.elapsed().as_millis());
+        };
+        for round in ["first", "again"] {
+            timed(&format!("ask YouTube for a visitor ({round})"), &mut || crate::api::streams::visitor_data().map_or("failed".into(), |_| "ok".into()));
+            timed(&format!("ask YouTube for a video ({round})"), &mut || {
+                crate::api::streams::invalidate("jNQXAC9IVRw");
+                crate::api::streams::get_streams("jNQXAC9IVRw").map_or_else(|e| format!("{e:#}").chars().take(160).collect(), |i| i.source.to_string())
+            });
+        }
+        timed("load libmpv", &mut || super::super::mpv::available().to_string());
+        for hwdec in ["auto-copy", "d3d11va-copy,auto-copy", "no"] {
+            for direct in [false, true] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let mut player = None;
+                timed(&format!("start the engine (hwdec {hwdec})"), &mut || {
+                    let tx = tx.clone();
+                    let options = [("vo", "libmpv"), ("hwdec", hwdec), ("idle", "yes"), ("keep-open", "yes"), ("ytdl", "no"), ("terminal", "no"), ("cache", "yes"), ("load-scripts", "no"), ("ao", "null")];
+                    player = Mpv::with_output(&options, Output::Gpu, move |e| {
+                        let _ = tx.send((Instant::now(), e));
+                    })
+                    .ok();
+                    player.is_some().to_string()
+                });
+                let Some(player) = player else { continue };
+                while rx.try_recv().is_ok() {}
+                let t = Instant::now();
+                let source = if direct {
+                    FILM.to_string()
+                } else {
+                    super::prefetch_opening(FILM, 1080, None, false, 0.0);
+                    super::playback_hls(FILM, 1080, None, false)
+                };
+                player.command(&["loadfile", &source]).unwrap();
+                let (mut loaded, mut restarted, mut picture) = (None, None, None);
+                while t.elapsed() < Duration::from_secs(40) && (picture.is_none() || restarted.is_none()) {
+                    let Ok((at, e)) = rx.recv_timeout(Duration::from_secs(1)) else { continue };
+                    let ms = at.saturating_duration_since(t).as_millis();
+                    match e {
+                        MpvEvent::FileLoaded => loaded = loaded.or(Some(ms)),
+                        MpvEvent::PlaybackRestart => restarted = restarted.or(Some(ms)),
+                        MpvEvent::Frame if loaded.is_some() && player.presented_frames() > 0 => picture = picture.or(Some(ms)),
+                        MpvEvent::EndFile { error: Some(e), .. } => println!("TIME ended: {e}"),
+                        _ => {}
+                    }
+                }
+                println!(
+                    "TIME film {} hwdec {hwdec}: loaded {loaded:?}, picture {picture:?}, plays {restarted:?} ms, decoder {:?}",
+                    if direct { "without our server" } else { "through our server" },
+                    player.get_string("hwdec-current")
+                );
+            }
+        }
+    }
+}

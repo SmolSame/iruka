@@ -1,3 +1,4 @@
+use futures::channel::oneshot;
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::Cell;
@@ -18,6 +19,9 @@ static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 thread_local! {
     static HIDDEN: Cell<Option<HWND>> = const { Cell::new(None) };
     static QUITTING: Cell<bool> = const { Cell::new(false) };
+    /// The icon is there only to carry a notification; the window is not hidden.
+    static FOR_NOTE: Cell<bool> = const { Cell::new(false) };
+    static CLICKED: Cell<Option<oneshot::Sender<()>>> = const { Cell::new(None) };
 }
 
 fn hwnd(window: &Window) -> Option<HWND> {
@@ -82,6 +86,9 @@ pub(crate) fn hide(window: &Window) -> bool {
     // SAFETY: The subclass is installed on the same UI thread that owns the HWND.
     unsafe {
         TASKBAR_CREATED.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated")));
+        if FOR_NOTE.replace(false) {
+            remove_icon(window);
+        }
         if !SetWindowSubclass(window, Some(window_message), 1, 0).as_bool() || !add_icon(window) {
             return false;
         }
@@ -95,6 +102,39 @@ pub(crate) fn hide(window: &Window) -> bool {
     true
 }
 
+/// Shows a notification from the tray icon, which is added for as long as it takes when
+/// the window is not in the tray. A click on it answers `clicked`.
+pub(crate) fn notify(window: &Window, title: &str, body: &str, clicked: oneshot::Sender<()>) {
+    let Some(window) = hwnd(window) else { return };
+    let mut note = data(window);
+    note.uFlags = NIF_INFO;
+    note.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
+    // the last unit stays 0, which ends the text
+    let ends = note.szInfoTitle.len() - 1;
+    for (dest, source) in note.szInfoTitle[..ends].iter_mut().zip(title.encode_utf16()) {
+        *dest = source;
+    }
+    let ends = note.szInfo.len() - 1;
+    for (dest, source) in note.szInfo[..ends].iter_mut().zip(body.encode_utf16()) {
+        *dest = source;
+    }
+    // SAFETY: The subclass is installed on the same UI thread that owns the HWND.
+    unsafe {
+        if !SetWindowSubclass(window, Some(window_message), 1, 0).as_bool() {
+            return;
+        }
+        if HIDDEN.get() != Some(window) && !FOR_NOTE.get() {
+            if !add_icon(window) {
+                return;
+            }
+            FOR_NOTE.set(true);
+        }
+        if Shell_NotifyIconW(NIM_MODIFY, &note).as_bool() {
+            CLICKED.set(Some(clicked));
+        }
+    }
+}
+
 pub(crate) fn restore(window: &Window) -> bool {
     let Some(window) = hwnd(window).filter(|&window| HIDDEN.get() == Some(window)) else { return false };
     restore_native(window);
@@ -105,6 +145,19 @@ extern "system" fn window_message(window: HWND, message: u32, wparam: WPARAM, lp
     if message == CALLBACK {
         let event = (lparam.0 as usize & 0xffff) as u32;
         match event {
+            NIN_BALLOONUSERCLICK => {
+                if let Some(clicked) = CLICKED.take() {
+                    let _ = clicked.send(());
+                }
+                FOR_NOTE.set(false);
+                restore_native(window);
+            }
+            NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => {
+                CLICKED.set(None);
+                if FOR_NOTE.replace(false) {
+                    remove_icon(window);
+                }
+            }
             NIN_SELECT | KEY_SELECT | WM_LBUTTONUP => restore_native(window),
             WM_CONTEXTMENU | WM_RBUTTONUP => {
                 match menu(window) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Iruka: YouTube links open in the app
 // @namespace    iruka
-// @version      1.0.0
+// @version      1.1.0
 // @description  A click on a YouTube video, Short, playlist or channel on any page opens it in Iruka instead of a new tab. Hold Shift to stay in the browser.
 // @license      MIT
 // @match        *://*/*
@@ -65,6 +65,12 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     open(url);
+  }
+
+  if (location.hostname === "127.0.0.1" && location.pathname === "/iruka-check") {
+    // Iruka's own page (step 3 in its settings) shows whether scripts run in this browser
+    const seen = () => document.documentElement.classList.add("runs");
+    document.documentElement ? seen() : document.addEventListener("DOMContentLoaded", seen);
   }
 
   if (YOUTUBE.test(location.hostname)) {

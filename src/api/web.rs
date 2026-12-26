@@ -1394,6 +1394,27 @@ mod home_tests {
         assert!(ok && !told);
     }
 
+    /// How many channels the account follows, page by page, for the Android app's sync:
+    /// `IRUKA_BROWSER=Floorp`. Prints counts only.
+    #[::core::prelude::v1::test]
+    #[ignore = "needs a browser signed in to YouTube"]
+    fn channels_of_a_browser() {
+        use crate::api::types::Item;
+        let browser = std::env::var("IRUKA_BROWSER").expect("IRUKA_BROWSER");
+        let s = Session { cookies: firefox::cookies(&browser).unwrap(), ..Default::default() };
+        let mut seen = std::collections::HashSet::new();
+        let mut body = json!({ "browseId": "FEchannels" });
+        for _ in 0..30 {
+            let page = crate::api::innertube::collect_items(&web_call_with_session(&s, "browse", body).unwrap());
+            let before = seen.len();
+            seen.extend(page.items.iter().filter_map(|i| if let Item::Channel(c) = i { Some(c.id.clone()) } else { None }));
+            println!("{} new, {} in all, more: {}", seen.len() - before, seen.len(), page.continuation.is_some());
+            let Some(next) = page.continuation else { break };
+            body = json!({ "continuation": next });
+        }
+        assert!(!seen.is_empty());
+    }
+
     /// The home feed and its tabs with the session of a browser on this computer:
     /// `IRUKA_BROWSER=Floorp`. Prints names and counts only.
     #[::core::prelude::v1::test]

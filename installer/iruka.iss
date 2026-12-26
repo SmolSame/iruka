@@ -67,6 +67,8 @@ Root: HKCU; Subkey: "Software\Classes\iruka"; ValueType: string; ValueName: ""; 
 Root: HKCU; Subkey: "Software\Classes\iruka"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: not IsPortableUpdate
 Root: HKCU; Subkey: "Software\Classes\iruka\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Check: not IsPortableUpdate
 Root: HKCU; Subkey: "Software\Classes\iruka\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Check: not IsPortableUpdate
+; "Open at startup" in the app's settings writes this one; it goes with the app
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Iruka"; Flags: uninsdeletevalue dontcreatekey; Check: not IsPortableUpdate
 
 [Run]
 ; also runs after a silent in-app update, so the app comes back by itself

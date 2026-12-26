@@ -134,6 +134,8 @@ pub struct Settings {
     pub hide_chapters: bool,
     pub hide_explore: bool,
     pub blocked_keywords: Vec<String>,
+    /// block what a keyword is about too, not only titles that say it
+    pub block_topics: bool,
     /// (channel_id, name)
     pub blocked_channels: Vec<(String, String)>,
     /// (video_id, title) hidden from feeds
@@ -328,6 +330,7 @@ impl Default for Settings {
             hide_chapters: false,
             hide_explore: false,
             blocked_keywords: Vec::new(),
+            block_topics: true,
             blocked_channels: Vec::new(),
             hidden_videos: Vec::new(),
             hide_button_on_cards: true,
@@ -1812,13 +1815,7 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
             return true;
         }
     }
-    if !s.blocked_keywords.is_empty() {
-        let t = v.title.to_lowercase();
-        if s.blocked_keywords.iter().any(|k| !k.trim().is_empty() && t.contains(&k.trim().to_lowercase())) {
-            return true;
-        }
-    }
-    false
+    crate::topics::blocks(v, s)
 }
 
 /// Whether "Block channel" was used on this channel: its cards leave the feed

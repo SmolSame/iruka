@@ -61,6 +61,7 @@ pub struct WatchPage {
     comment_layout: std::rc::Rc<std::cell::RefCell<CommentLayoutCache>>,
     comment_draft: Option<CommentDraft>,
     sending_reactions: HashSet<String>,
+    comment_pop: CommentPop,
     comment_sort_new: bool,
     /// "Timed" view: comments that mention a timestamp, shown once playback reaches it
     comment_timed: bool,
@@ -244,6 +245,7 @@ impl WatchPage {
             comment_layout: Default::default(),
             comment_draft: None,
             sending_reactions: HashSet::new(),
+            comment_pop: None,
             comment_sort_new: false,
             comment_timed: false,
             comments_open: false,
@@ -1193,37 +1195,42 @@ impl WatchPage {
             ).into_any_element())
     }
 
+    /// Shown at once; taken back if YouTube refuses.
     fn toggle_comment_like(&mut self, comment: Comment, cx: &mut Context<Self>) {
-        let Some(account) = self.comment_account() else { return; };
-        let id = comment.id;
-        let liked = !comment.actions.liked;
-        let actions = if liked { comment.actions.like } else { comment.actions.unlike };
-        if actions.is_empty() || !self.sending_reactions.insert(id.clone()) { return; }
+        let Some(account) = self.comment_account() else { return };
+        let Comment { id, likes: before, actions, .. } = comment;
+        let liked = !actions.liked;
+        let actions = if liked { actions.like } else { actions.unlike };
+        if actions.is_empty() || !self.sending_reactions.insert(id.clone()) {
+            return;
+        }
+        self.comment_pop = Some((id.clone(), std::time::Instant::now()));
+        self.mark_comment_liked(&id, liked, None);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let connection = account.clone();
-            let result = blocking(move || innertube::react_to_comment(&connection, &actions)).await;
+            let result = blocking(move || innertube::react_to_comment(&account, &actions)).await;
             let _ = this.update(cx, |this, cx| {
                 this.sending_reactions.remove(&id);
-                if result.is_ok() && crate::api::web::is_current_session(&account) {
-                    let update = |c: &mut Comment| {
-                        c.actions.liked = liked;
-                        c.likes = if liked { &c.actions.liked_count } else { &c.actions.unliked_count }.clone();
-                    };
-                    if let Some(Load::Ready(page)) = this.comments.as_mut() {
-                        Arc::make_mut(page).comments.iter_mut().filter(|c| c.id == id).for_each(update);
-                    }
-                    for replies in this.replies.values_mut() {
-                        if let Load::Ready((list, _)) = replies {
-                            list.iter_mut().filter(|c| c.id == id).for_each(update);
-                        }
-                    }
-                } else if result.is_err() {
+                if result.is_err() {
+                    this.comment_pop = None;
+                    this.mark_comment_liked(&id, !liked, Some(&before));
                     toast(cx, translate("Couldn't update the reaction"));
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
+    }
+
+    fn mark_comment_liked(&mut self, id: &str, liked: bool, likes: Option<&str>) {
+        if let Some(Load::Ready(page)) = self.comments.as_mut() {
+            Arc::make_mut(page).comments.iter_mut().filter(|c| c.id == id).for_each(|c| mark_comment(c, liked, likes));
+        }
+        for replies in self.replies.values_mut() {
+            if let Load::Ready((list, _)) = replies {
+                list.iter_mut().filter(|c| c.id == id).for_each(|c| mark_comment(c, liked, likes));
+            }
+        }
     }
 
     fn render_comment(&mut self, c: &Comment, is_reply: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1311,10 +1318,7 @@ impl WatchPage {
                                     && !self.sending_reactions.contains(&c.id)
                                     && !(if c.actions.liked { &c.actions.unlike } else { &c.actions.like }).is_empty();
                                 let comment = c.clone();
-                                div().id(SharedString::from(format!("comment-like-{}", c.id)))
-                                    .flex().items_center().gap_1().p_1().rounded_md()
-                                    .child(icon("thumbs-up").size_4().text_color(if c.actions.liked { p.link } else { p.text2 }))
-                                    .child(c.likes.clone())
+                                comment_like(SharedString::from(format!("comment-like-{}", c.id)), c, &self.comment_pop, cx)
                                     .when(can_react, |button| button.cursor_pointer().hover(move |s| s.bg(look::lit(&p)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_comment_like(comment.clone(), cx))))
                             })
@@ -2410,6 +2414,83 @@ impl Render for WatchPage {
         };
         page_scroll("watch-scroll", &self.scroll).child(body).into_any_element()
     }
+}
+
+/// The comment last liked or unliked here, and when.
+pub(crate) type CommentPop = Option<(String, std::time::Instant)>;
+
+/// Shows a comment as liked or not. The answer to undo it with, should YouTube refuse.
+pub(crate) fn mark_comment(c: &mut Comment, liked: bool, likes: Option<&str>) {
+    let counted = if liked { &c.actions.liked_count } else { &c.actions.unliked_count };
+    let likes = likes.map(str::to_owned).unwrap_or_else(|| counted.clone());
+    c.actions.liked = liked;
+    c.likes = likes;
+}
+
+/// The thumb and count under a comment. A like just given leaps up, fills and sends a ring
+/// and a few drops over the row, and the new count rolls in; one taken back sinks a little.
+pub(crate) fn comment_like(id: SharedString, c: &Comment, pop: &CommentPop, cx: &App) -> Stateful<Div> {
+    use std::f32::consts::{PI, TAU};
+    const LEAP: u64 = 640;
+    let p = pal(cx);
+    let liked = c.actions.liked;
+    let colour = if liked { p.link } else { p.text2 };
+    let thumb = move || icon(if liked { "thumbs-up-fill" } else { "thumbs-up" }).size_4().text_color(colour);
+    let row = div().id(id).flex().items_center().gap_1().p_1().rounded_md();
+    // only while it is fresh: a comment that scrolls out and back does not leap again
+    let fresh = pop.as_ref().is_some_and(|(id, at)| *id == c.id && at.elapsed().as_millis() < LEAP as u128 + 200);
+    if !fresh || cx.reduce_motion() {
+        return row.child(thumb()).child(c.likes.clone());
+    }
+    let lively = look::lively();
+    let ms = if liked { LEAP } else { 280 };
+    let moving = div().relative().size_4().flex_none().with_animation(
+        SharedString::from(format!("leap-{liked}")),
+        Animation::new(std::time::Duration::from_millis(if lively { ms } else { ms / 2 })),
+        move |d, t| {
+            let rest = 1. - t;
+            let bump = |until: f32| (PI * (t / until).min(1.)).sin();
+            let (scale, tilt, up) = match (liked, lively) {
+                (true, true) => (1. - 0.55 * (-4.2 * t).exp() * (13. * t).cos() * rest, -0.45 * bump(0.55), -4.5 * bump(0.5)),
+                (true, false) => (1. + 0.15 * bump(1.), 0., 0.),
+                (false, _) => (1. - 0.22 * bump(1.), 0., 1.5 * bump(1.)),
+            };
+            let turned = Transformation::scale(size(scale, scale)).with_rotation(radians(tilt)).with_translation(point(px(0.), px(up)));
+            d.when(liked && lively, |d| {
+                d.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            let round = |at: Point<Pixels>, r: f32| Bounds::from_corners(at - point(px(r), px(r)), at + point(px(r), px(r)));
+                            let middle = bounds.center();
+                            let out = 1. - rest.powi(3);
+                            let (r, wide) = (5. + 15. * out, 2.6 * rest);
+                            if wide > 0.1 {
+                                window.paint_quad(outline(round(middle, r), colour.opacity(0.75 * rest), BorderStyle::Solid).border_widths(px(wide)).corner_radii(px(r)));
+                            }
+                            // seven drops, no two flying alike, falling a little on the way
+                            for i in 0..7u8 {
+                                let n = i as f32;
+                                let way = TAU * (n / 7.) - PI / 2. + 0.25 * (n * 2.4).sin();
+                                let far = 7. + (13. + 3. * (n * 1.7).sin()) * out;
+                                let r = (1.7 + 0.4 * (n * 3.1).cos()) * (1. - t * t);
+                                let at = middle + point(px(way.cos() * far), px(way.sin() * far + 7. * t * t));
+                                window.paint_quad(fill(round(at, r), colour.opacity((rest * 2.2).min(1.))).corner_radii(px(r)));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
+            .child(thumb().with_transformation(turned))
+        },
+    );
+    let from = if !lively { 0. } else if liked { 9. } else { -9. };
+    let count = div().relative().child(c.likes.clone()).with_animation(SharedString::from(format!("roll-{liked}")), look::anim(320), move |d, t| {
+        d.top(px((1. - t) * from)).opacity(t)
+    });
+    row.child(moving).child(count)
 }
 
 /// The like (`value` 1) or dislike (-1) thumb, solid when it's the rating, as on

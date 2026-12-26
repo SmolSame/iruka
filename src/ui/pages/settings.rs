@@ -124,6 +124,7 @@ impl SettingsPage {
                     });
                     st.update(cx, |i, cx| i.set_value("", window, cx));
                     cx.refresh_windows();
+                    look_up_keywords(cx);
                 }
             }
         }));
@@ -209,8 +210,94 @@ impl SettingsPage {
 }
 
 /// Applies a changed setting to the running app (theme, palette, current playback).
+/// Learns what the blocked keywords stand for, away from the interface, and shows
+/// the pages without those videos once it knows.
+pub(in crate::ui) fn look_up_keywords(cx: &mut App) {
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let over = done.clone();
+    cx.spawn(async move |cx| {
+        let learned = blocking(crate::topics::catch_up).await;
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        if learned {
+            let _ = cx.update(crate::ui::app::refresh_all_pages);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        let mut shown = None;
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let now = crate::topics::learning();
+            if now != shown {
+                shown = now;
+                let _ = cx.update(|cx| cx.refresh_windows());
+            }
+        }
+        let _ = cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+/// A blocked keyword: its chip, and the words that go with it, each of which can be taken out.
+fn keyword_row(k: &str, topics: bool, cx: &App) -> Div {
+    let p = pal(cx);
+    let gone = k.to_string();
+    let chip = div()
+        .id(SharedString::from(format!("kw-{k}")))
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .py_1()
+        .rounded_full()
+        .bg(look::pane(&p))
+        .text_sm()
+        .cursor_pointer()
+        .child(k.to_string())
+        .child(icon("x").size_3().text_color(p.text2))
+        .on_click(move |_, _, cx| {
+            store::update_settings(|s| s.blocked_keywords.retain(|x| *x != gone));
+            crate::ui::app::refresh_all_pages(cx);
+        });
+    let row = div().flex().flex_col().gap_2().child(div().flex().child(chip));
+    if !topics {
+        return row;
+    }
+    let note = |text: &'static str| div().pl_3().text_xs().text_color(p.text2).child(text);
+    if crate::topics::is_learning(k) {
+        return row.child(note(t("Finding out what goes with it…")));
+    }
+    let words = crate::topics::of(k).map(|t| t.words).unwrap_or_default();
+    if words.is_empty() {
+        return row;
+    }
+    let mut list = div().pl_3().flex().flex_wrap().items_center().gap_x_3().gap_y_1().text_xs().text_color(p.text2).child(t("Also hides:"));
+    for w in words {
+        let (kw, word) = (k.to_string(), w.clone());
+        list = list.child(
+            div()
+                .id(SharedString::from(format!("kw-{k}-{w}")))
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .hover(|s| s.text_color(p.text))
+                .child(w)
+                .child(icon("x").size_2p5().text_color(p.text2))
+                .on_click(move |_, _, cx| {
+                    crate::topics::drop_word(&kw, &word);
+                    crate::ui::app::refresh_all_pages(cx);
+                }),
+        );
+    }
+    row.child(list)
+}
+
 pub(super) fn after_change(id: &str, window: &mut Window, cx: &mut App) {
     let before = pal(cx);
+    if id == "bt" {
+        look_up_keywords(cx);
+    }
     if id == "app-language" {
         crate::i18n::apply_component_locale();
         window.set_window_title(&format!("{} - Iruka", t("Settings")));
@@ -283,6 +370,11 @@ fn rgb_to(c: u32) -> Hsla {
 
 pub(super) fn row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div {
     row_text(t(title), t(desc), control, cx)
+}
+
+/// Two lines of explanation, each in the user's language.
+fn both(first: &str, second: &str) -> String {
+    format!("{}\n{}", t(first), t(second))
 }
 
 fn settings_search_text(text: &str) -> String {
@@ -867,18 +959,54 @@ impl SettingsPage {
             })
             .child(row(
                 "YouTube links inside the browser",
-                "First add Violentmonkey to the browser, then our script to that. The first click on each site asks whether it may open Iruka: choose always. Shift+click stays in the browser",
+                &both(
+                    "First add Violentmonkey to the browser, then our script to that. The first click on each site asks whether it may open Iruka: choose always. Shift+click stays in the browser",
+                    "In Chrome and Edge a switch has to be turned on as well: step 3 shows where",
+                ),
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(pill("links-manager", Some("puzzle"), "1. Violentmonkey", cx).on_click(|_, _, _| crate::browser::open(crate::browser::SCRIPT_MANAGER)))
                     .child(pill("links-script", Some("download"), "2. Script", cx).on_click(|_, _, cx| {
                         if let Err(error) = crate::browser::offer_script() {
                             crate::ui::toast(cx, error.to_string());
                         }
+                    }))
+                    .child(pill("links-check", Some("check"), "3. Check", cx).on_click(|_, _, cx| {
+                        if let Err(error) = crate::browser::check_script() {
+                            crate::ui::toast(cx, error.to_string());
+                        }
                     })),
                 cx,
             ))
+            .when(cfg!(any(windows, target_os = "linux")), |d| {
+                let on = crate::autostart::on();
+                d.child(row(
+                    "Open at startup",
+                    &if cfg!(windows) {
+                        both("Iruka starts together with your computer", "With Minimize to tray on, it waits in the tray")
+                    } else {
+                        t("Iruka starts together with your computer").to_string()
+                    },
+                    div()
+                        .id("autostart")
+                        .flex_none()
+                        .relative()
+                        .w(rems(2.5))
+                        .h(rems(1.375))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .child(look::toggle("autostart", on, cx))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if let Err(error) = crate::autostart::set(!on) {
+                                toast(cx, tf!("Could not change it: {0}", error));
+                            }
+                            cx.notify();
+                        })),
+                    cx,
+                ))
+            })
             .child(row(
                 "App language",
                 "",
@@ -1228,29 +1356,10 @@ impl SettingsPage {
     fn content(&self, cx: &mut Context<Self>) -> Div {
         let p = pal(cx);
         let s = store::settings_snapshot();
-        let mut kw = div().flex().flex_wrap().gap_2();
+        // side by side while they are only words, one below the other with what they stand for
+        let mut kw = if s.block_topics { div().flex().flex_col().gap_4() } else { div().flex().flex_wrap().gap_2() };
         for k in s.blocked_keywords.iter() {
-            let k2 = k.clone();
-            kw = kw.child(
-                div()
-                    .id(SharedString::from(format!("kw-{k}")))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(look::pane(&p))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(k.clone())
-                    .child(icon("x").size_3().text_color(p.text2))
-                    .on_click(move |_, _, cx| {
-                        let k3 = k2.clone();
-                        store::update_settings(|s| s.blocked_keywords.retain(|x| *x != k3));
-                        cx.refresh_windows();
-                    }),
-            );
+            kw = kw.child(keyword_row(k, s.block_topics, cx));
         }
         let mut chans = div().flex().flex_col();
         for (id, name) in s.blocked_channels.iter() {
@@ -1311,6 +1420,7 @@ impl SettingsPage {
             .child(
                 card(cx)
                     .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(rems(17.5)).child(Input::new(&self.keyword).appearance(false)), cx))
+                    .child(row("Block the subject too", "Looks each keyword up on YouTube, without your account, to learn the names and channels that go with it", switch("bt", s.block_topics, |s, v| s.block_topics = v, cx), cx))
                     .child(div().py_3().child(kw)),
             )
             .child(
@@ -1574,11 +1684,14 @@ impl SettingsPage {
                 };
                 let btn = match &status {
                     Status::Available(_) => pill("upd-show", Some("download"), "Update", cx).on_click(|_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx)),
-                    _ => pill("upd-check", Some("refresh-cw"), "Check for updates", cx).on_click(|_, _, cx| crate::updater::check_now(true, cx)),
+                    _ => pill("upd-check", Some("refresh-cw"), "Check for updates", cx).on_click(|_, _, cx| crate::updater::check_now(crate::updater::Asked::ByHand, cx)),
                 };
                 row("Updates", &text, btn, cx)
             })
-            .child(row("Check for updates at startup", "", switch("upd-auto", s.check_updates, |s, v| s.check_updates = v, cx), cx))
+            .child(row("What's new", "What changed in each version", pill("whats-new", Some("sparkles"), "Open", cx).on_click(|_, window, cx| {
+                crate::ui::app::open_dialog(crate::ui::app::Dialog::WhatsNew(1), window, cx)
+            }), cx))
+            .child(row("Tell me about new versions", "Looks at startup and every few hours while Iruka is open", switch("upd-auto", s.check_updates, |s, v| s.check_updates = v, cx), cx))
             .child(row("Delete downloaded installer after update", "Frees disk space once the update finishes installing", switch("upd-del", s.delete_installer_after_update, |s, v| s.delete_installer_after_update = v, cx), cx))
             .child(row("Releases", "Changelog and downloads on GitHub", pill("upd-page", Some("external-link"), "Open", cx).on_click(|_, _, _| {
                 let _ = open::that(crate::updater::RELEASES_PAGE);

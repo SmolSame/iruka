@@ -68,6 +68,7 @@ pub struct ShortsPage {
     /// a comment or reply being written, and the comments whose like is being sent
     comment_draft: Option<CommentDraft>,
     sending_reactions: HashSet<String>,
+    comment_pop: super::watch::CommentPop,
     /// where the comments panel was drawn: the wheel scrolls comments there, not Shorts
     comments_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     _sub: Subscription,
@@ -123,6 +124,7 @@ impl ShortsPage {
             replies: HashMap::new(),
             comment_draft: None,
             sending_reactions: HashSet::new(),
+            comment_pop: None,
             comments_bounds: Default::default(),
             _sub: sub,
         };
@@ -585,40 +587,42 @@ impl ShortsPage {
         )
     }
 
+    /// Shown at once; taken back if YouTube refuses.
     fn toggle_comment_like(&mut self, comment: Comment, cx: &mut Context<Self>) {
         let Some(account) = self.comment_account() else { return };
-        let id = comment.id;
-        let liked = !comment.actions.liked;
-        let actions = if liked { comment.actions.like } else { comment.actions.unlike };
+        let Comment { id, likes: before, actions, .. } = comment;
+        let liked = !actions.liked;
+        let actions = if liked { actions.like } else { actions.unlike };
         if actions.is_empty() || !self.sending_reactions.insert(id.clone()) {
             return;
         }
+        self.comment_pop = Some((id.clone(), std::time::Instant::now()));
+        self.mark_comment_liked(&id, liked, None);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let connection = account.clone();
-            let result = blocking(move || innertube::react_to_comment(&connection, &actions)).await;
+            let result = blocking(move || innertube::react_to_comment(&account, &actions)).await;
             let _ = this.update(cx, |this, cx| {
                 this.sending_reactions.remove(&id);
-                if result.is_ok() && crate::api::web::is_current_session(&account) {
-                    let update = |c: &mut Comment| {
-                        c.actions.liked = liked;
-                        c.likes = if liked { &c.actions.liked_count } else { &c.actions.unliked_count }.clone();
-                    };
-                    if let Some(Load::Ready(page)) = this.comments.as_mut() {
-                        page.comments.iter_mut().filter(|c| c.id == id).for_each(update);
-                    }
-                    for replies in this.replies.values_mut() {
-                        if let Load::Ready((list, _)) = replies {
-                            list.iter_mut().filter(|c| c.id == id).for_each(update);
-                        }
-                    }
-                } else if result.is_err() {
+                if result.is_err() {
+                    this.comment_pop = None;
+                    this.mark_comment_liked(&id, !liked, Some(&before));
                     toast(cx, t("Couldn't update the reaction"));
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn mark_comment_liked(&mut self, id: &str, liked: bool, likes: Option<&str>) {
+        if let Some(Load::Ready(page)) = self.comments.as_mut() {
+            page.comments.iter_mut().filter(|c| c.id == id).for_each(|c| super::watch::mark_comment(c, liked, likes));
+        }
+        for replies in self.replies.values_mut() {
+            if let Load::Ready((list, _)) = replies {
+                list.iter_mut().filter(|c| c.id == id).for_each(|c| super::watch::mark_comment(c, liked, likes));
+            }
+        }
     }
 
     /// A reply and, hanging under it, the replies that answer it.
@@ -701,15 +705,7 @@ impl ShortsPage {
                                     && !self.sending_reactions.contains(&c.id)
                                     && !(if c.actions.liked { &c.actions.unlike } else { &c.actions.like }).is_empty();
                                 let comment = c.clone();
-                                div()
-                                    .id(SharedString::from(format!("sh-comment-like-{}", c.id)))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .p_1()
-                                    .rounded_md()
-                                    .child(icon("thumbs-up").size_4().text_color(if c.actions.liked { p.link } else { p.text2 }))
-                                    .child(c.likes.clone())
+                                super::watch::comment_like(SharedString::from(format!("sh-comment-like-{}", c.id)), c, &self.comment_pop, cx)
                                     .when(can_react, |button| {
                                         button
                                             .cursor_pointer()

@@ -1,12 +1,13 @@
 //! In-app updates from the project's GitHub releases (pre-releases included).
 use crate::api::http;
-use crate::i18n::tf;
+use crate::i18n::{t, tf};
 use crate::store;
 use crate::ui::{blocking, toast};
 use gpui_kit::*;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 const REPO: &str = "SmolSame/iruka";
 /// The app Iruka grew from.
@@ -47,8 +48,13 @@ pub enum Status {
 #[derive(Default)]
 pub struct Updates {
     pub status: Status,
+    /// the person was told about this version since the app started
+    told: Option<String>,
 }
 impl Global for Updates {}
+
+/// How long a running app waits before it looks again.
+const AGAIN: Duration = Duration::from_secs(6 * 3600);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -160,22 +166,37 @@ fn set_status(st: Status, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Checks GitHub. `manual` reports "up to date" and errors; the startup check stays
-/// quiet unless there is something new (and not skipped).
-pub fn check_now(manual: bool, cx: &mut App) {
+/// Who asked for a check.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Asked {
+    /// the person: "up to date" and errors are reported too
+    ByHand,
+    /// the app, just after it started
+    AtStart,
+    /// the app, which has been running for a while
+    Meanwhile,
+}
+
+/// Checks GitHub. Unless asked by hand it stays quiet, except for a new version that
+/// was not skipped.
+pub fn check_now(asked: Asked, cx: &mut App) {
+    let manual = asked == Asked::ByHand;
     if matches!(cx.default_global::<Updates>().status, Status::Downloading(_, _)) || BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
-    set_status(Status::Checking, cx);
+    if manual {
+        set_status(Status::Checking, cx);
+    }
     cx.spawn(async move |cx| {
         let res = blocking(check).await;
         BUSY.store(false, Ordering::SeqCst);
         let _ = cx.update(|cx| match res {
             Ok(Some(rel)) => {
-                let skipped = store::kv_get("update_skip").as_deref() == Some(rel.tag.as_str());
                 set_status(Status::Available(rel.clone()), cx);
-                if manual || !skipped {
+                if manual {
                     show_dialog(cx);
+                } else if !skipped(&rel) {
+                    tell(&rel, asked, cx);
                 }
             }
             Ok(None) => {
@@ -185,8 +206,8 @@ pub fn check_now(manual: bool, cx: &mut App) {
                 }
             }
             Err(e) => {
-                set_status(if manual { Status::Error(e.to_string()) } else { Status::Idle }, cx);
                 if manual {
+                    set_status(Status::Error(e.to_string()), cx);
                     toast(cx, tf!("Could not check for updates: {0}", e));
                 }
             }
@@ -195,7 +216,52 @@ pub fn check_now(manual: bool, cx: &mut App) {
     .detach();
 }
 
-/// Startup check, a few seconds after launch. Also cleans up any previously
+fn skipped(rel: &Release) -> bool {
+    store::kv_get("update_skip").as_deref() == Some(rel.tag.as_str())
+}
+
+/// The new version to point out in the top bar, unless it was skipped.
+pub fn waiting(cx: &App) -> Option<Release> {
+    match &cx.try_global::<Updates>()?.status {
+        Status::Available(r) if !skipped(r) => Some(r.clone()),
+        _ => None,
+    }
+}
+
+/// Says once per run that a version is out: with the dialog at the start, with a line at
+/// the bottom while the app is in use, and with a system notification while it is not.
+fn tell(rel: &Release, asked: Asked, cx: &mut App) {
+    let updates = cx.default_global::<Updates>();
+    if updates.told.replace(rel.tag.clone()).as_ref() == Some(&rel.tag) {
+        return;
+    }
+    let version = rel.tag.trim_start_matches(['v', 'V']).to_string();
+    let Some(main) = main_window(cx) else { return };
+    let _ = main.update(cx, |_, window, cx| {
+        let seen = window.is_window_active();
+        if asked == Asked::AtStart {
+            show_dialog(cx);
+        } else if seen {
+            let open: std::sync::Arc<dyn Fn(&mut Window, &mut App)> = std::sync::Arc::new(|_, cx| show_dialog(cx));
+            crate::ui::toast_with_actions_for(cx, tf!("Iruka {0} is out", version), vec![(t("What's new").to_string().into(), open)], Duration::from_secs(15));
+        }
+        if !seen {
+            let clicked = crate::notify::show(tf!("Iruka {0} is out", version), t("Click to see what's new and update").to_string(), window);
+            cx.spawn(async move |cx| {
+                if clicked.await.is_ok() {
+                    let _ = main.update(cx, |_, window, cx| {
+                        crate::ui::app::restore_window(window);
+                        window.activate_window();
+                        show_dialog(cx);
+                    });
+                }
+            })
+            .detach();
+        }
+    });
+}
+
+/// Looks a few seconds after launch and then every few hours. Also cleans up any previously
 /// downloaded installer if `delete_installer_after_update` is enabled.
 pub fn check_on_startup(cx: &mut App) {
     if store::settings_snapshot().delete_installer_after_update {
@@ -206,20 +272,34 @@ pub fn check_on_startup(cx: &mut App) {
             });
         }
     }
-    if !store::settings_snapshot().check_updates {
-        return;
-    }
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
-        let _ = cx.update(|cx| check_now(false, cx));
+        let (mut asked, mut wait) = (Asked::AtStart, Duration::from_secs(6));
+        loop {
+            cx.background_executor().timer(wait).await;
+            cx.update(|cx| {
+                if store::settings_snapshot().check_updates {
+                    check_now(asked, cx);
+                }
+            });
+            (asked, wait) = (Asked::Meanwhile, AGAIN);
+        }
     })
     .detach();
 }
 
+/// The app's window, not the small one of picture in picture.
+fn main_window(cx: &mut App) -> Option<AnyWindowHandle> {
+    let pip = crate::ui::pip::handle(cx);
+    cx.windows().into_iter().find(|w| Some(*w) != pip)
+}
+
 fn show_dialog(cx: &mut App) {
-    if let Some(w) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
-        let _ = w.update(cx, |_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx));
-    }
+    // later: the caller may be inside an update of this very window
+    cx.defer(|cx| {
+        if let Some(w) = main_window(cx) {
+            let _ = w.update(cx, |_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx));
+        }
+    });
 }
 
 pub fn skip(cx: &mut App) {

@@ -892,6 +892,8 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
     div()
         .relative()
         .max_w_full()
+        // it floats over the feed: a click on a tab, or between two, is not for the video below
+        .block_mouse_except_scroll()
         .child(look::ground(look::Kind::Bar, px(99.), cx))
         .child(
             div()
@@ -957,5 +959,62 @@ mod scroll_tests {
         });
         super::stop_glides();
         assert!(super::GLIDES.with(|g| g.borrow().is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod floating_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// A page that is one big video, with the tabs floating over it.
+    struct Feed {
+        scroll: ScrollHandle,
+        clicks: Rc<Cell<(u32, u32)>>,
+    }
+
+    impl Render for Feed {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (video, tab) = (self.clicks.clone(), self.clicks.clone());
+            let tab = row_chip("thu", "one", "A tab with a long name", false, cx).on_click(move |_, _, _| tab.set((tab.get().0, tab.get().1 + 1)));
+            let row = chip_row("thu", &self.scroll, vec![tab.into_any_element(), div().w(px(80.)).into_any_element()], cx.entity_id(), cx);
+            div()
+                .size_full()
+                .relative()
+                .child(div().id("video").size_full().on_click(move |_, _, _| video.set((video.get().0 + 1, video.get().1))))
+                .child(deferred(div().absolute().top_0().left_0().flex().child(row)))
+        }
+    }
+
+    // gpui has a `test` of its own
+    #[::core::prelude::v1::test]
+    #[ignore = "opens a native window"]
+    fn a_click_on_the_tabs_is_not_for_the_video_below() {
+        assert!(std::env::var_os("IRUKA_DATA_DIR").is_some(), "use a dedicated test profile");
+        crate::store::init();
+        let clicks = Rc::new(Cell::new((0, 0)));
+        let seen = clicks.clone();
+        gpui_kit::application().with_assets(crate::assets::Assets).run(move |cx| {
+            gpui_kit::init(cx);
+            cx.set_global(crate::ui::Pal::new(true, 0x3ea6ff));
+            let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Feed { scroll: ScrollHandle::new(), clicks })).unwrap();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(900)).await;
+                // on the tab, right of it but still on the bar, and on the video itself
+                for at in [point(px(40.), px(20.)), point(px(230.), px(20.)), point(px(300.), px(300.))] {
+                    let _ = window.update(cx, |_, window, cx| {
+                        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+                        window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx);
+                        window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }), cx);
+                        window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }), cx);
+                    });
+                    cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+                }
+                let _ = cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        assert_eq!(seen.get(), (1, 1), "(clicks on the video, clicks on the tab)");
     }
 }

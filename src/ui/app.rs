@@ -570,6 +570,8 @@ pub enum Dialog {
     Confirm { title: String, body: String, confirm: String, on_confirm: Arc<dyn Fn(&mut Window, &mut App)> },
     /// a newer version is on GitHub
     Update,
+    /// what the newest so many versions brought
+    WhatsNew(usize),
 }
 
 /// State of the TV device-code sign-in shown in the sign-in dialog.
@@ -1800,6 +1802,8 @@ impl AppView {
         }).detach();
         crate::perf::mark("start page");
         crate::updater::check_on_startup(cx);
+        crate::ui::pages::settings::look_up_keywords(cx);
+        let news = crate::whats_new::take_news();
         if let Route::Search(q) = &start {
             let q = q.clone();
             search.update(cx, |st, cx| st.set_value(q, window, cx));
@@ -1870,7 +1874,7 @@ impl AppView {
             images,
             sidebar_cache: None,
             last_bounds_save: std::time::Instant::now(),
-            dialog: None,
+            dialog: (news > 0).then_some(Dialog::WhatsNew(news)),
             yt_playlists: None,
             yt_playlist_session: None,
             favorite_membership: None,
@@ -2726,6 +2730,7 @@ impl AppView {
         let p = pal(cx);
         let mut strip = div()
             .id("tabs")
+            .block_mouse_except_scroll()
             .flex()
             .flex_none()
             .items_center()
@@ -3682,6 +3687,8 @@ impl AppView {
         let wide = width >= rem * 56.;
         let bar = div()
             .id("topbar")
+            // pages scroll away under the bars: what lies there gets no clicks through them
+            .block_mouse_except_scroll()
             .flex()
             .flex_none()
             .items_center()
@@ -3779,6 +3786,7 @@ impl AppView {
                                 div()
                                     .id("suggestions")
                                     .when(cfg!(target_os = "linux"), |d| d.occlude())
+                                    .when(!cfg!(target_os = "linux"), |d| d.block_mouse_except_scroll())
                                     .absolute()
                                     .top(rems(3.25))
                                     .left_0()
@@ -3842,6 +3850,14 @@ impl AppView {
                         )
                     })
                     .child(self.render_dl_button(cx))
+                    .when(crate::updater::waiting(cx).is_some(), |d| {
+                        d.child(
+                            icon_button("update", "sparkles", cx)
+                                .text_color(p.accent)
+                                .tooltip(|window, cx| component::tooltip::Tooltip::new(t("New version")).build(window, cx))
+                                .on_click(|_, window, cx| open_dialog(Dialog::Update, window, cx)),
+                        )
+                    })
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(!wide, cx))
                     .child(window_controls(maximized, cx)),
@@ -4611,11 +4627,99 @@ impl AppView {
         div().flex().flex_col().child(hero).child(body).into_any_element()
     }
 
+    fn render_whats_new(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let all = crate::whats_new::versions();
+        let shown = count.clamp(1, all.len().max(1));
+        let entries = all.iter().take(shown).enumerate().map(|(n, version)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_5()
+                // the newest one is named by the title above
+                .when(n > 0, |d| {
+                    d.child(div().pt_2().flex().items_center().gap_3().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(format!("Iruka {}", version.version))).child(div().h(px(1.)).flex_1().bg(p.text.opacity(0.1))))
+                })
+                .children(version.items.iter().map(|item| {
+                    let (title, text) = item.words();
+                    div()
+                        .flex()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(40.))
+                                .rounded(look::corner(13.))
+                                .bg(p.accent.opacity(0.16))
+                                .child(icon(&item.icon).text_color(p.accent)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.clone()))
+                                .child(div().text_sm().text_color(p.text2).child(text.clone())),
+                        )
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .max_h(px(640.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_4()
+                    .px_6()
+                    .pt_6()
+                    .pb_4()
+                    .child(crate::ui::logo(px(48.), cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(tf!("What's new in Iruka {0}", all.first().map_or(crate::updater::current_version(), |v| &v.version))))
+                            .when_some(all.first(), |d, v| d.child(div().text_xs().text_color(p.text3).child(v.date.clone()))),
+                    ),
+            )
+            .child(div().id("whats-new-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap_5().px_6().py_2().children(entries))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_6()
+                    .pt_4()
+                    .pb_6()
+                    .child(div().when(shown < all.len(), |d| {
+                        d.child(pill("whats-new-more", None, "Earlier versions", cx).on_click(cx.listener(|this, _, _, cx| {
+                            this.dialog = Some(Dialog::WhatsNew(usize::MAX));
+                            cx.notify();
+                        })))
+                    }))
+                    .child(super::pill_in(Some((p.accent, p.on_accent)), "whats-new-ok", None, "Got it", cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    }))),
+            )
+            .into_any_element()
+    }
+
     fn render_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let d = self.dialog.as_ref()?;
         let wide = matches!(d, Dialog::SignIn | Dialog::WebSignIn);
-        let hero = matches!(d, Dialog::Update);
+        let hero = matches!(d, Dialog::Update | Dialog::WhatsNew(_));
         let body: AnyElement = match d {
             Dialog::SignIn => self.render_sign_in(cx),
             Dialog::WebSignIn => self.render_web_sign_in(cx),
@@ -4808,6 +4912,7 @@ impl AppView {
                 )
                 .into_any_element(),
             Dialog::Update => self.render_update(cx),
+            Dialog::WhatsNew(count) => self.render_whats_new(*count, cx),
             Dialog::Confirm { title, body, confirm, .. } => div()
                 .flex()
                 .flex_col()
@@ -4879,6 +4984,7 @@ impl AppView {
             .children(toasts.into_iter().map(|t| {
                 let anim_id = SharedString::from(format!("toast-in-{}", t.id));
                 div()
+                    .block_mouse_except_scroll()
                     .flex()
                     .items_center()
                     .gap_4()
@@ -5108,6 +5214,7 @@ impl Render for AppView {
             let incognito_banner = crate::incognito::active().then(|| {
                 div()
                     .id("incognito-banner")
+                    .block_mouse_except_scroll()
                     .flex()
                     .flex_none()
                     .items_center()
@@ -5252,7 +5359,7 @@ fn strip_download_section(notes: &str) -> String {
     out.join("\n").trim().to_string()
 }
 
-fn hide_to_tray(window: &Window) -> bool {
+pub fn hide_to_tray(window: &Window) -> bool {
     #[cfg(windows)]
     { crate::tray::hide(window) }
     #[cfg(not(windows))]

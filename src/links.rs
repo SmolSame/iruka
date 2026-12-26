@@ -90,8 +90,10 @@ pub fn register_scheme() {
             crate::api::streams::hide_window(&mut c);
             c.output().map(|o| o.status.success()).unwrap_or(false)
         };
-        if reg(&["query", &format!(r"{key}\shell\open\command"), "/ve"]) {
-            return; // registered already (by the installer or an earlier run)
+        // registered already, by the installer or an earlier run. A portable copy that was
+        // moved or deleted since leaves links that open nothing.
+        if registered_program().is_some_and(|program| std::path::Path::new(&program).exists()) {
+            return;
         }
         let exe = exe.to_string_lossy();
         let cmd = format!("\"{exe}\" \"%1\"");
@@ -100,6 +102,35 @@ pub fn register_scheme() {
             && reg(&["add", &format!(r"{key}\DefaultIcon"), "/ve", "/d", &format!("{exe},0"), "/f"])
             && reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &cmd, "/f"]);
     });
+}
+
+/// The program that `iruka:` links open.
+#[cfg(windows)]
+fn registered_program() -> Option<String> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let mut text = vec![0u16; 2048];
+    let mut size = (text.len() * 2) as u32;
+    // SAFETY: the buffer and its size belong together and outlive the call
+    let done = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            windows::core::w!(r"Software\Classes\iruka\shell\open\command"),
+            None,
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    let text = (done == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..size as usize / 2]))?;
+    program_of(&text).map(str::to_string)
+}
+
+/// The quoted program at the start of a command line.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn program_of(command: &str) -> Option<&str> {
+    command.strip_prefix('"')?.split('"').next().filter(|p| !p.is_empty())
 }
 
 /// Whether a process with this id is running.
@@ -199,6 +230,12 @@ mod tests {
         let token = super::new_token();
         assert_eq!(super::parse_request(&format!("STREAMTUBE {token} \n"), &token), Some(""));
         assert_eq!(super::parse_request(&format!("STREAMTUBE {token}\n"), &token), None);
+    }
+
+    #[test]
+    fn the_program_in_a_command_line() {
+        assert_eq!(super::program_of(r#""C:\My Apps\iruka.exe" "%1""#), Some(r"C:\My Apps\iruka.exe"));
+        assert_eq!(super::program_of(""), None);
     }
 
     #[test]
