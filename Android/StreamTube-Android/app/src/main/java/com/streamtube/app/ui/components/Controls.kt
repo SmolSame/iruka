@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -285,7 +286,8 @@ fun ModalBottomSheet(
         scrimColor = Color.Black.copy(alpha = 0.38f), dragHandle = null, contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
         Column(
-            Modifier.padding(horizontal = 8.dp).navigationBarsPadding().padding(bottom = 8.dp).fillMaxWidth()
+            // a tall sheet ends under the clock, not behind it
+            Modifier.statusBarsPadding().padding(horizontal = 8.dp).navigationBarsPadding().padding(bottom = 8.dp).fillMaxWidth()
                 .glass(Kind.Panel, radius, LocalUnder.current, shadow = 0.dp).clip(shape),
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp, bottom = 7.dp).size(34.dp, 4.dp).clip(CircleShape).background(Iruka.pal.text3.copy(alpha = 0.6f)))
