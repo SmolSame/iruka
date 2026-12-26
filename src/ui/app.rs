@@ -11,6 +11,7 @@ use crate::store;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 mod bell;
+mod together;
 pub use bell::open_bell;
 
 // ───────────────────────── routes ─────────────────────────
@@ -1508,6 +1509,11 @@ pub struct AppView {
     /// downloads dropdown under the topbar button
     dl_panel: bool,
     bell_panel: bool,
+    room_panel: bool,
+    /// the user's name for a room, and the code of the one to join
+    room_name: Entity<InputState>,
+    room_code: Entity<InputState>,
+    room_seen: Option<(crate::together::Stage, usize, usize, bool, bool, bool, u64)>,
     _subs: Vec<Subscription>,
     had_mini_video: bool,
 }
@@ -1644,6 +1650,7 @@ impl AppView {
         cx.set_global(crate::ui::cards::Watched(store::progress_map()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
+        let (room_name, room_code) = Self::room_inputs(window, cx);
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(&search, window, |this: &mut Self, state, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => {
@@ -1704,7 +1711,14 @@ impl AppView {
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
         crate::bell::start(cx);
+        crate::together::start(cx);
         subs.push(cx.observe_global::<crate::bell::Bell>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<crate::together::Together>(|this, cx| this.room_changed(cx)));
+        subs.push(cx.subscribe_in(&room_code, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.enter_room(cx);
+            }
+        }));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             // persist placement at most twice a second while the user drags/resizes
@@ -1903,6 +1917,10 @@ impl AppView {
             subs_expanded: false,
             dl_panel: false,
             bell_panel: false,
+            room_panel: false,
+            room_name,
+            room_code,
+            room_seen: None,
             space_down: false,
             _subs: subs,
         }
@@ -2283,6 +2301,7 @@ impl AppView {
         self.drawer_open = false;
         self.dl_panel = false;
         self.bell_panel = false;
+        self.room_panel = false;
         self.show_suggestions = false;
         self.sel_suggestion = None;
         self.history_suggestions.clear();
@@ -3336,6 +3355,7 @@ impl AppView {
             && cx.global::<UiState>().fullscreen
             && !self.dl_panel
             && !self.bell_panel
+            && !self.room_panel
             && self.dialog.is_none()
             && cx.global::<OpenMenu>().0.is_none()
         {
@@ -3430,9 +3450,12 @@ impl AppView {
             self.show_bell(false, cx);
             return;
         }
+        if k == "escape" && self.room_panel {
+            self.show_room(false, cx);
+            return;
+        }
         if k == "escape" && self.dl_panel {
             self.dl_panel = false;
-        self.bell_panel = false;
             cx.notify();
             return;
         }
@@ -3869,6 +3892,7 @@ impl AppView {
                                 .on_click(|_, window, cx| crate::fuka::continue_here(window, cx)),
                         )
                     })
+                    .child(self.render_room_button(cx))
                     .children(self.render_bell(cx))
                     .child(self.render_dl_button(cx))
                     .when(crate::updater::waiting(cx).is_some(), |d| {
@@ -5339,7 +5363,7 @@ impl Render for AppView {
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(|d| deferred(d).with_priority(1)));
         }
-        root = root.children(self.render_dl_panel(cx)).children(self.render_bell_panel(cx));
+        root = root.children(self.render_dl_panel(cx)).children(self.render_bell_panel(cx)).children(self.render_room_panel(cx));
         root = root.children(self.render_menu(window, cx)).children(self.render_dialog(cx)).child(deferred(self.render_toasts(cx)).with_priority(5));
         root
     }

@@ -30,6 +30,7 @@ mod player;
 mod recommend;
 mod sleep;
 mod store;
+mod together;
 mod topics;
 #[cfg(windows)]
 mod tray;

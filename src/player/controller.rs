@@ -135,6 +135,11 @@ pub struct Player {
     translating: Arc<std::sync::atomic::AtomicBool>,
     /// what the sleep timer leaves of the volume, 0 to 1
     fade: f64,
+    /// counts how often the film was opened, paused, moved or sped up (src/together)
+    pub(crate) moves: u64,
+    /// a little faster or slower than `speed`, to keep up with a room; and the last one that
+    /// was not 1, as mpv reports it a moment later
+    pace: (f64, f64),
     pub queue: Vec<VideoItem>,
     pub queue_pos: Option<usize>,
     pub(crate) autoplay_next: Option<VideoItem>,
@@ -398,6 +403,8 @@ impl Player {
             translate: None,
             translating: Default::default(),
             fade: 1.0,
+            moves: 0,
+            pace: (1.0, 1.0),
             queue: Vec::new(),
             queue_pos: None,
             autoplay_next: None,
@@ -920,7 +927,7 @@ impl Player {
                         }
                         self.cache_ranges = Some(ranges);
                     }
-                    ("speed", PropValue::Double(s)) => self.speed = s,
+                    ("speed", PropValue::Double(s)) if self.pace.0 == 1.0 && (self.pace.1 == 1.0 || (s - self.speed * self.pace.1).abs() > 0.0005) => self.speed = s,
                     // fading away is not the user turning it down
                     ("volume", PropValue::Double(v)) if self.fade >= 1.0 => self.volume = v,
                     ("container-fps", PropValue::Double(f)) => self.fps = f,
@@ -980,8 +987,8 @@ impl Player {
         }
         self.eof = true;
         self.time = position;
-        if crate::sleep::ends_here(cx) {
-            // nothing follows, not even this video again
+        if crate::sleep::ends_here(cx) || crate::together::led() {
+            // nothing follows, not even this video again (what does is up to the room)
             self.finish_playback_history();
             self.sync_idle(cx);
             cx.notify();
@@ -1302,7 +1309,8 @@ impl Player {
                 continue;
             }
             match action {
-                "skip" if self.skipped.claim(&seg.uuid) => {
+                // in a room the leader's skip moves everybody
+                "skip" if !crate::together::led() && self.skipped.claim(&seg.uuid) => {
                     let back_to = seg.start;
                     self.seek_to(seg.end);
                     let server = s.sponsorblock_server.clone();
@@ -1413,6 +1421,7 @@ impl Player {
             return;
         };
         self.load_serial += 1;
+        self.moves += 1;
         self.fallback_tried = false;
         self.live_rejoins = 0;
         self.streams_fetched_at = None;
@@ -1556,6 +1565,7 @@ impl Player {
                             .or_else(|| s.last_speed.filter(|_| s.remember_speed))
                             .unwrap_or(s.default_speed);
                         p.speed = speed;
+                        p.pace = (1.0, 1.0);
                         p.load_current(resume, true, cx);
                     }
                     Err(e) => {
@@ -2195,6 +2205,9 @@ impl Player {
                 self.seek_to(position);
             }
         }
+        if self.paused != p {
+            self.moves += 1;
+        }
         if let Some(m) = &self.mpv {
             m.set_flag("pause", p);
         }
@@ -2255,6 +2268,7 @@ impl Player {
     }
 
     fn seek(&mut self, t: f64, mode: &str) {
+        self.moves += 1;
         self.playback_timing = std::env::var_os("IRUKA_PLAYBACK_TIMING").map(|_| ("seek", Instant::now()));
         self.frame_progress = None;
         self.preloaded_until = 0.0;
@@ -2445,12 +2459,29 @@ impl Player {
         self.save_speed();
     }
 
+    /// Plays this much faster or slower for a while; the speed picked stays as it is.
+    pub(crate) fn nudge(&mut self, by: f64) {
+        if self.pace.0 != by && self.boost.is_none() {
+            self.pace = (by, if by == 1.0 { self.pace.0 } else { by });
+            if let Some(m) = &self.mpv {
+                m.set_f64("speed", self.speed * by);
+            }
+        }
+    }
+
+    /// Plays at the speed picked.
+    pub(crate) fn at_pace(&self) -> bool {
+        self.pace.0 == 1.0 && self.boost.is_none()
+    }
+
     /// Applies a speed without saving it: the slider calls this on every move.
-    pub(super) fn set_speed_live(&mut self, s: f64) {
+    pub(crate) fn set_speed_live(&mut self, s: f64) {
         let s = (s * 100.0).round() / 100.0;
         let s = s.clamp(0.1, 5.0);
         self.boost = None;
         self.speed = s;
+        self.moves += 1;
+        self.pace = (1.0, 1.0);
         if let Some(m) = &self.mpv {
             m.set_f64("speed", s);
         }

@@ -155,6 +155,8 @@ pub struct Settings {
     pub notifications: bool,
     /// new ones also show on the desktop
     pub notification_popups: bool,
+    /// what the others call the user when watching together (src/together)
+    pub room_name: String,
     // Subscriptions
     pub subscription_filter: SubscriptionFilter,
     pub feed_source: String,
@@ -348,6 +350,7 @@ impl Default for Settings {
             check_updates: true,
             notifications: true,
             notification_popups: true,
+            room_name: String::new(),
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,

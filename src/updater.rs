@@ -288,7 +288,7 @@ pub fn check_on_startup(cx: &mut App) {
 }
 
 /// The app's window, not the small one of picture in picture.
-fn main_window(cx: &mut App) -> Option<AnyWindowHandle> {
+pub fn main_window(cx: &mut App) -> Option<AnyWindowHandle> {
     let pip = crate::ui::pip::handle(cx);
     cx.windows().into_iter().find(|w| Some(*w) != pip)
 }
