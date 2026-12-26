@@ -92,6 +92,9 @@ pub struct WatchPage {
     chapters_shown: Option<usize>,
     _sub: Subscription,
     _music: Subscription,
+    /// how much of the theater the picture takes, as of the last render
+    film: [f32; 3],
+    _film: Subscription,
 }
 
 /// The chapters panel beside the player is open (toggled from the player's
@@ -268,6 +271,13 @@ impl WatchPage {
             chapters_shown: None,
             _sub: sub,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|_, cx| cx.notify()),
+            film: [0.; 3],
+            _film: cx.observe_global::<UiState>(|this, cx| {
+                let film = cx.global::<UiState>().film;
+                if std::mem::replace(&mut this.film, film) != film && store::settings_snapshot().theater_mode {
+                    cx.notify();
+                }
+            }),
         };
         CHAPTERS_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
         crate::ui::music::note_playlist(s.playlist_id.as_deref(), cx);
@@ -2351,18 +2361,21 @@ impl Render for WatchPage {
         // ambient mode: the picture's light on the page around it, brighter by night
         let film_w = if theater { vp.width } else { primary_w };
         let light = (settings.ambient_mode && crate::ui::look::FILM_LIGHT && !full_height).then(|| {
-            let (side, end) = (player_h * 0.95, player_h * 0.8);
+            // in the theater it comes from the picture, there are no black bars in between
+            let [share_w, share_h, down] = if theater && ui.film[0] > 0. { ui.film } else { [1., 1., 0.] };
+            let (wide, high) = (film_w * share_w, player_h * share_h);
+            let (side, end) = (high * 0.95, high * 0.8);
             let dark = pal(cx).dark;
             let strength = settings.ambient_strength / 100. * if dark { 1.0 } else { 0.95 };
             div()
                 .absolute()
-                .left(-side)
-                .top(-end)
-                .w(film_w + side * 2.)
-                .h(player_h + end * 2.)
+                .left((film_w - wide) / 2. - side)
+                .top(player_h * down - end)
+                .w(wide + side * 2.)
+                .h(high + end * 2.)
                 // the film may still be on its way here, and there is a hole in the light where it goes
                 .with_animation(("stage-light", stage), crate::ui::look::settle(950).with_easing(|t| crate::ui::look::glide((t - 0.36).max(0.) / 0.64)), move |d, t| {
-                    d.bg(Background::film_light(side / (film_w + side * 2.), end / (player_h + end * 2.), strength * t, !dark))
+                    d.bg(Background::film_light(side / (wide + side * 2.), end / (high + end * 2.), strength * t, !dark))
                 })
         });
         let player_box = if theater {

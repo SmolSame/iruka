@@ -147,6 +147,8 @@ pub struct Player {
     ambient_tick: u32,
     /// black bars found in recent frames, for the "Auto" aspect mode
     pub auto_crop: super::aspect::AutoCrop,
+    /// black bars that are part of the picture, for the light that takes their place
+    pub burned: super::aspect::Burned,
     pub loop_video: bool,
     /// A-B repeat: the start and end of the looped section, in seconds.
     pub ab_a: Option<f64>,
@@ -398,6 +400,7 @@ impl Player {
             endscreen: Arc::new(Vec::new()),
             ambient_tick: 0,
             auto_crop: Default::default(),
+            burned: Default::default(),
             loop_video: s.loop_video,
             ab_a: None,
             ab_b: None,
@@ -770,6 +773,7 @@ impl Player {
                         self.ambient_tick += 1;
                         if (f.sample.is_some() || self.ambient_tick % 8 == 1) && store::settings_snapshot().ambient_mode {
                             self.glow.look(f.pixels());
+                            self.burned.feed(f.pixels().and_then(|(d, w, h)| super::aspect::dark_edges(d, w, h)));
                         }
                         // a few looks a second are enough to follow the bars
                         if (f.sample.is_some() || self.ambient_tick % 10 == 0) && store::settings_snapshot().aspect_mode == "auto" {
@@ -1401,6 +1405,7 @@ impl Player {
         self.endscreen = Arc::new(Vec::new());
         self.glow.look(None);
         self.auto_crop = Default::default();
+        self.burned = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
         if let Some(old) = self.frame.take() {
@@ -2442,6 +2447,7 @@ impl Player {
         }
         self.rotation = degrees;
         self.auto_crop = Default::default();
+        self.burned = Default::default();
         if let Some(mpv) = &self.mpv {
             mpv.set("hwdec", hwdec(store::settings_snapshot().hwdec, degrees));
             mpv.set("vf", rotation_filter(degrees));

@@ -816,21 +816,13 @@ impl SettingsPage {
             ))
             .child(row("Open Shorts in the regular player", "", switch("shp", s.shorts_in_player, |s, v| s.shorts_in_player = v, cx), cx))
             .child(row(
-                "YouTube-style Shorts layout",
-                "Place channel info outside the video (like YouTube) with customizable controls",
-                switch("shyt", s.shorts_yt_layout, |s, v| s.shorts_yt_layout = v, cx),
+                "Edge navigation buttons",
+                "Place the up/down Short buttons on the far right edge",
+                switch("shen", s.shorts_edge_nav, |s, v| s.shorts_edge_nav = v, cx),
                 cx,
             ))
-            .when(s.shorts_yt_layout, |d| {
-                d.child(row(
-                    "Edge navigation buttons",
-                    "Place the up/down Short buttons on the far right edge",
-                    switch("shen", s.shorts_edge_nav, |s, v| s.shorts_edge_nav = v, cx),
-                    cx,
-                ))
-                .child(row("Show Subscribe button", "", switch("shsub", s.shorts_show_subscribe, |s, v| s.shorts_show_subscribe = v, cx), cx))
-                .child(row("Show Dislike button", "", switch("shdis", s.shorts_show_dislike, |s, v| s.shorts_show_dislike = v, cx), cx))
-            })
+            .child(row("Show Subscribe button", "", switch("shsub", s.shorts_show_subscribe, |s, v| s.shorts_show_subscribe = v, cx), cx))
+            .child(row("Show Dislike button", "", switch("shdis", s.shorts_show_dislike, |s, v| s.shorts_show_dislike = v, cx), cx))
             .child(row("Remember last quality", "Use the quality you picked last as the default", switch("rq", s.remember_quality, |s, v| s.remember_quality = v, cx), cx))
             .child(row("Double-click for fullscreen", "", switch("dcf", s.double_click_fullscreen, |s, v| s.double_click_fullscreen = v, cx), cx))
             .child(row("Scroll over video to change volume", "", switch("video-wheel-volume", s.video_wheel_volume, |s, v| s.video_wheel_volume = v, cx), cx))

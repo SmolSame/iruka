@@ -359,8 +359,9 @@ pub fn liquid() -> bool {
     store::settings_snapshot().glass && gpui_kit::gpui::draws_glass()
 }
 
-/// Whether the renderer can shed the film's light on the page (ambient mode).
-pub const FILM_LIGHT: bool = cfg!(any(target_os = "linux", target_os = "android"));
+/// Whether the renderer can shed the film's light on the page (ambient mode) and draw water; the
+/// Metal one can not.
+pub const FILM_LIGHT: bool = cfg!(any(target_os = "linux", target_os = "android", target_os = "windows"));
 
 /// A drop of coloured glass, or None when glass is off.
 fn drop(colour: Hsla, p: &Pal) -> Option<Glass> {
@@ -686,8 +687,26 @@ pub fn scrolled(to: Pixels) {
     SCROLLED.with(|s| s.set(to.into()));
 }
 
+/// What the page lies on. With Shorts the film's own colours fill the whole window: `room`
+/// is how much of that is there already.
+pub fn wash(room: f32, cx: &App) -> Option<Div> {
+    let ground = water(cx);
+    if room <= 0. {
+        return ground;
+    }
+    let dark = pal(cx).dark;
+    let strength = store::settings_snapshot().ambient_strength / 100. * if dark { 0.8 } else { 0.83 };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .children(ground.filter(|_| room < 1.).map(|d| d.opacity(1. - room)))
+            .child(div().absolute().inset_0().bg(Background::film_light(0., 0., strength * room, !dark))),
+    )
+}
+
 /// Light in the water behind the page: the accent colour and its neighbour.
-pub fn wash(cx: &App) -> Option<Div> {
+fn water(cx: &App) -> Option<Div> {
     let s = store::settings_snapshot();
     let strength = (s.wash / 100.).clamp(0., 1.);
     if strength <= 0. {
@@ -695,7 +714,7 @@ pub fn wash(cx: &App) -> Option<Div> {
     }
     let p = pal(cx);
     let light = p.accent.opacity(strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY });
-    if cfg!(any(target_os = "linux", target_os = "android")) {
+    if FILM_LIGHT {
         let second = Hsla { h: (p.accent.h + 0.13).fract(), ..p.accent };
         let phase = if cx.reduce_motion() { 0. } else { SCROLLED.with(|s| s.get()) * 0.0035 };
         let most = strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY };

@@ -5,8 +5,6 @@
   "A × in the top-right corner hides a video, like \"Not interested\"": "右上の × で動画を非表示にします（「興味なし」と同様）",
   "Group videos by day": "動画を日付ごとにまとめる",
   "Force IPv4 for new requests. Turn this off if YouTube flags your IPv4 connection.": "新しいリクエストで IPv4 を強制的に使用します。YouTube に IPv4 接続が疑わしいと判定された場合はオフにしてください。",
-  "YouTube-style Shorts layout": "YouTube 風の Shorts レイアウト",
-  "Place channel info outside the video (like YouTube) with customizable controls": "チャンネル情報を動画の外側に配置します（YouTube と同様）。ボタンはカスタマイズできます",
   "Edge navigation buttons": "端のナビゲーションボタン",
   "Place the up/down Short buttons on the far right edge": "Shorts の上下ボタンを右端に配置します",
   "Show Subscribe button": "チャンネル登録ボタンを表示",

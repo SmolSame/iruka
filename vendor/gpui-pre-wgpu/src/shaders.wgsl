@@ -492,16 +492,24 @@ fn film_light(at: vec2<f32>, size: vec2<f32>, beside: vec2<f32>, strength: f32) 
     let far = length(away) / film.y;
     // the film itself covers this; its round corners don't
     let inside = min(min(p.x, film.x - p.x), min(p.y, film.y - p.y));
-    if (inside > 40.0) {
+    if (inside > 40.0 && beside.x + beside.y > 0.0) {
         return vec4<f32>(0.0);
     }
-    let near = film_colour(edge / film);
-    let deep = film_colour(clamp((edge - away * 0.8) / film, vec2<f32>(0.0), vec2<f32>(1.0)));
-    var colour = sqrt(mix(near, deep, 0.75 * smoothstep(0.0, 0.45, far)));
+    // no margins: the quad is a room lit by the film, whose colours fill all of it
+    let room = beside.x + beside.y <= 0.0;
+    var colour = film_colour(edge / film);
+    if (!room) {
+        let deep = film_colour(clamp((edge - away * 0.8) / film, vec2<f32>(0.0), vec2<f32>(1.0)));
+        colour = mix(colour, deep, 0.75 * smoothstep(0.0, 0.45, far));
+    }
+    colour = sqrt(colour);
     colour = max(mix(vec3<f32>(dot(colour, GRAYSCALE_FACTORS)), colour, 1.3), vec3<f32>(0.0));
     // bright at the edge, a long tail, and nothing left where the quad ends
     let rim = min(at, size - at) / max(margin, vec2<f32>(1.0));
-    let fall = (0.62 * exp(-far * 3.2) + 0.38 * exp(-far * 9.0)) * smoothstep(0.0, 0.75, min(rim.x, rim.y));
+    var fall = (0.62 * exp(-far * 3.2) + 0.38 * exp(-far * 9.0)) * smoothstep(0.0, 0.75, min(rim.x, rim.y));
+    if (room) {
+        fall = 1.0 - 0.55 * smoothstep(0.3, 1.1, length((at / size - vec2<f32>(0.54, 0.45)) / vec2<f32>(0.62, 0.72)));
+    }
     let most = max(max(colour.r, colour.g), max(colour.b, 0.001));
     let least = min(colour.r, min(colour.g, colour.b));
     let grain = (fract(52.9829189 * fract(dot(at, vec2<f32>(0.06711056, 0.00583715)))) - 0.5) / 255.0;

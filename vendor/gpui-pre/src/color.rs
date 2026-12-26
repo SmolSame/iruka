@@ -819,7 +819,8 @@ impl Background {
 
     /// The light of the film in [`crate::film_light`] around the place it is shown in: `sides`
     /// and `ends` are how much of the quad's width and height lies beside and above (or below)
-    /// the film. `strength` is how bright it gets; on a `pale` page it dyes instead of shining.
+    /// the film; with both 0 the quad is a room the film's colours fill from wall to wall.
+    /// `strength` is how bright it gets; on a `pale` page it dyes instead of shining.
     /// Follows the light without being painted again. The Metal renderer doesn't know it.
     pub fn film_light(sides: f32, ends: f32, strength: f32, pale: bool) -> Self {
         let mark = Hsla { h: 0., s: 0., l: 1., a: 1. };

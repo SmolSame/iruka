@@ -2358,8 +2358,10 @@ mod glass_tests {
         let at = |x, y| image.get_pixel(x, y).0;
         // the film's light is red on the left and blue on the right
         assert!(at(40, 280)[0] > at(40, 280)[2] && at(280, 280)[2] > at(280, 280)[0], "{:?} {:?}", at(40, 280), at(280, 280));
+        // and fills a room that has no film in it, right to its middle
+        assert!(at(330, 370)[0] > at(330, 370)[2] && at(630, 370)[2] > at(630, 370)[0], "{:?} {:?}", at(330, 370), at(630, 370));
         // the water is no plain colour
-        assert_ne!(at(400, 30), at(600, 380));
+        assert_ne!(at(400, 30), at(600, 300));
         Ok(())
     }
 
@@ -2368,6 +2370,8 @@ mod glass_tests {
         scene.insert_primitive(quad(0., 0., 640., 400., hsla(0.63, 0.35, 0.1, 1.)));
         scene.insert_primitive(quad(320., 0., 320., 400., Background::water(hsla(0.55, 0.8, 0.6, 1.), hsla(0.78, 0.7, 0.65, 1.), 0.6, 1.)));
         scene.insert_primitive(quad(0., 180., 320., 220., Background::film_light(0.2, 0.2, 0.9, false)));
+        scene.insert_primitive(quad(320., 340., 320., 60., hsla(0.63, 0.35, 0.1, 1.)));
+        scene.insert_primitive(quad(320., 340., 320., 60., Background::film_light(0., 0., 0.9, false)));
         for n in 0..16 {
             scene.insert_primitive(quad(n as f32 * 40., 40., 20., 100., hsla(n as f32 / 16., 0.8, 0.55, 1.)));
         }

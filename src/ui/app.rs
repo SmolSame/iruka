@@ -66,6 +66,10 @@ pub struct UiState {
     pub drawer_open: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
+    /// how much of the theater's width and height the picture takes and how far down it
+    /// begins, when the page's light goes all the way to it instead of stopping at black
+    /// bars; no width is all of it
+    pub film: [f32; 3],
 }
 impl Global for UiState {}
 
@@ -5101,6 +5105,8 @@ impl Render for AppView {
             ui.drawer_open = drawer_open;
         }
         let fullscreen = ui.fullscreen && (is_watch || is_shorts);
+        let film_room = is_shorts && look::FILM_LIGHT && store::settings_snapshot().ambient_mode && !crate::player::controller::player(cx).read(cx).audio_only;
+        let film_room = look::shown("film-room", film_room, window, cx);
         let mut root = div()
             .image_cache(self.images.clone())
             .id("app-root")
@@ -5283,7 +5289,7 @@ impl Render for AppView {
                 .children(self.render_tabs(cx))
                 .children(incognito_banner);
             root = root
-                .children(look::wash(cx))
+                .children(look::wash(film_room, cx))
                 .child(
                     div()
                         .flex()

@@ -74,7 +74,7 @@ impl Region {
     }
 
     /// The same part with `trim` (fractions of the frame) taken off each side.
-    fn trimmed(self, trim: (f32, f32)) -> Region {
+    pub fn trimmed(self, trim: (f32, f32)) -> Region {
         let (l, r) = (self.x.max(trim.0), (self.x + self.w).min(1.0 - trim.0));
         let (t, b) = (self.y.max(trim.1), (self.y + self.h).min(1.0 - trim.1));
         if r <= l || b <= t {
@@ -160,6 +160,11 @@ const MAX_TRIM: f32 = 0.25;
 /// right and of its height off the top and bottom (the smaller of the two sides,
 /// so a dark edge of the picture isn't cut). None when it can't tell (a dark frame).
 pub fn detect_bars(data: &[u8], w: u32, h: u32) -> Option<(f32, f32)> {
+    dark_edges(data, w, h).map(|[l, r, t, b]| (l.min(r), t.min(b)))
+}
+
+/// How much of the frame is black at the left, right, top and bottom.
+pub fn dark_edges(data: &[u8], w: u32, h: u32) -> Option<[f32; 4]> {
     if w < 16 || h < 16 || data.len() < (w as usize * h as usize * 4) {
         return None;
     }
@@ -170,15 +175,15 @@ pub fn detect_bars(data: &[u8], w: u32, h: u32) -> Option<(f32, f32)> {
     // a line is a bar when nearly all of it is black (a channel logo can sit in a bar)
     let row_dark = |y: u32| (0..SAMPLES).filter(|&i| dark((w - 1) * i / (SAMPLES - 1), y)).count() as u32 >= SAMPLES - 2;
     let col_dark = |x: u32| (0..SAMPLES).filter(|&i| dark(x, (h - 1) * i / (SAMPLES - 1))).count() as u32 >= SAMPLES - 2;
-    let edge = |len: u32, is_dark: &dyn Fn(u32) -> bool| -> Option<u32> {
+    let edges = |len: u32, is_dark: &dyn Fn(u32) -> bool| -> Option<(f32, f32)> {
         let limit = (len as f32 * MAX_TRIM) as u32;
         let first = (0..=limit).find(|&i| !is_dark(i))?;
         let last = (0..=limit).find(|&i| !is_dark(len - 1 - i))?;
-        Some(first.min(last))
+        Some((first as f32 / len as f32, last as f32 / len as f32))
     };
-    let ty = edge(h, &row_dark)?;
-    let tx = edge(w, &col_dark)?;
-    Some((tx as f32 / w as f32, ty as f32 / h as f32))
+    let (t, b) = edges(h, &row_dark)?;
+    let (l, r) = edges(w, &col_dark)?;
+    Some([l, r, t, b])
 }
 
 /// Bars this close are the same bars.
@@ -227,6 +232,65 @@ impl AutoCrop {
             self.candidate = None;
         }
         self.trim != old
+    }
+}
+
+/// Looks in a row (a few a second) before black edges are taken for bars.
+const SURE: u16 = 20;
+
+/// Black bars that are part of the picture itself. The light around the film takes their
+/// place, and the picture stays as large as it is, so one wrong guess would paint over a
+/// dark scene: they must be alike on both sides and stay for seconds, and a film that
+/// reached into them once has to wait longer each time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Burned {
+    pub trim: (f32, f32),
+    sides: [Bar; 2],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Bar {
+    trim: f32,
+    seen: f32,
+    looks: u16,
+    broken: u8,
+}
+
+impl Bar {
+    fn feed(&mut self, a: f32, b: f32) {
+        let reach = a.min(b);
+        if reach + TOLERANCE < self.trim {
+            *self = Bar { broken: (self.broken + 1).min(4), ..Bar::default() };
+        }
+        if self.trim > 0. {
+            return;
+        }
+        if reach < 0.02 {
+            (self.seen, self.looks) = (0., 0);
+            return;
+        }
+        // the least that was ever black; a dark scene is black further in, which says nothing
+        if self.seen == 0. || reach + TOLERANCE < self.seen {
+            (self.seen, self.looks) = (reach, 0);
+        }
+        if (a - b).abs() > TOLERANCE || (reach - self.seen).abs() > TOLERANCE {
+            return;
+        }
+        self.looks += 1;
+        if self.looks >= SURE << self.broken {
+            // the line where they end is half dark
+            self.trim = a.max(b) + 0.004;
+        }
+    }
+}
+
+impl Burned {
+    /// Takes one look at the edges; a frame that is all dark says nothing.
+    pub fn feed(&mut self, edges: Option<[f32; 4]>) {
+        let Some([l, r, t, b]) = edges else { return };
+        self.sides[0].feed(l, r);
+        self.sides[1].feed(t, b);
+        self.trim = (self.sides[0].trim, self.sides[1].trim);
     }
 }
 
@@ -375,5 +439,35 @@ mod tests {
         assert_eq!(next_mode("bogus"), "original");
         assert_eq!(Mode::parse("bogus"), Mode::Original);
         assert_eq!(Mode::parse("21:9"), Mode::Ratio(2.39));
+    }
+
+    #[test]
+    fn bars_in_the_picture_need_time() {
+        let mut bars = Burned::default();
+        for _ in 0..SURE - 1 {
+            bars.feed(Some([0., 0., 0.128, 0.126]));
+        }
+        assert_eq!(bars.trim, (0., 0.));
+        // neither does a dark frame, nor one that is dark at the bottom
+        bars.feed(None);
+        bars.feed(Some([0., 0., 0.128, 0.21]));
+        bars.feed(Some([0., 0., 0.128, 0.128]));
+        assert!(bars.trim.0 == 0. && (bars.trim.1 - 0.132).abs() < 0.001, "{:?}", bars.trim);
+        // the film fills the frame after all: gone at once, and not back so soon
+        bars.feed(Some([0., 0., 0.02, 0.128]));
+        assert_eq!(bars.trim, (0., 0.));
+        for _ in 0..SURE + 2 {
+            bars.feed(Some([0., 0., 0.128, 0.128]));
+        }
+        assert_eq!(bars.trim, (0., 0.));
+    }
+
+    #[test]
+    fn a_dark_sky_is_no_bar() {
+        let mut bars = Burned::default();
+        for _ in 0..200 {
+            bars.feed(Some([0., 0., 0.2, 0.05]));
+        }
+        assert_eq!(bars.trim, (0., 0.));
     }
 }

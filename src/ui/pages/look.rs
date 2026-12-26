@@ -273,7 +273,7 @@ impl SettingsPage {
         let now = [s.glass_clear, s.glass_blur, s.glass_bend, s.glass_rim];
         let made = GLASSES.iter().position(|(_, g)| *g == now).unwrap_or(9);
         let glasses: Vec<(usize, &str)> = GLASSES.iter().enumerate().map(|(i, (name, _))| (i, *name)).collect();
-        let bends = cfg!(any(target_os = "linux", target_os = "android"));
+        let bends = look::FILM_LIGHT;
 
         let mut colours = card(cx);
         if !searching {

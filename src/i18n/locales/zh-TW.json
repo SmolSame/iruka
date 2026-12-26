@@ -5,8 +5,6 @@
   "A × in the top-right corner hides a video, like \"Not interested\"": "點選右上角的 × 可隱藏影片，與「不感興趣」類似",
   "Group videos by day": "依日期將影片分組",
   "Force IPv4 for new requests. Turn this off if YouTube flags your IPv4 connection.": "對新的要求強制使用 IPv4。如果 YouTube 將您的 IPv4 連線標記為可疑，請關閉此選項。",
-  "YouTube-style Shorts layout": "YouTube 風格的 Shorts 版面配置",
-  "Place channel info outside the video (like YouTube) with customizable controls": "將頻道資訊放在影片外（與 YouTube 相同），並可自訂控制項",
   "Edge navigation buttons": "邊緣導覽按鈕",
   "Place the up/down Short buttons on the far right edge": "將 Shorts 的上/下按鈕放在最右側邊緣",
   "Show Subscribe button": "顯示訂閱按鈕",

@@ -414,17 +414,25 @@ float4 film_light(float2 at, float2 size, float2 beside, float strength) {
     float far_away = length(away) / film.y;
     // the film itself covers this; its round corners don't
     float inside = min(min(p.x, film.x - p.x), min(p.y, film.y - p.y));
-    if (inside > 40.0) {
+    if (inside > 40.0 && beside.x + beside.y > 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float3 close_by = film_colour(edge / film);
-    float3 deep = film_colour(clamp((edge - away * 0.8) / film, float2(0.0, 0.0), float2(1.0, 1.0)));
-    float3 colour = sqrt(max(lerp(close_by, deep, 0.75 * smoothstep(0.0, 0.45, far_away)), 0.0));
+    // no margins: the quad is a room lit by the film, whose colours fill all of it
+    bool room = beside.x + beside.y <= 0.0;
+    float3 colour = film_colour(edge / film);
+    if (!room) {
+        float3 deep = film_colour(clamp((edge - away * 0.8) / film, float2(0.0, 0.0), float2(1.0, 1.0)));
+        colour = lerp(colour, deep, 0.75 * smoothstep(0.0, 0.45, far_away));
+    }
+    colour = sqrt(max(colour, 0.0));
     float grey = dot(colour, GRAYSCALE_FACTORS);
     colour = max(lerp(float3(grey, grey, grey), colour, 1.3), float3(0.0, 0.0, 0.0));
     // bright at the edge, a long tail, and nothing left where the quad ends
     float2 rim = min(at, size - at) / max(margin, float2(1.0, 1.0));
     float fall = (0.62 * exp(-far_away * 3.2) + 0.38 * exp(-far_away * 9.0)) * smoothstep(0.0, 0.75, min(rim.x, rim.y));
+    if (room) {
+        fall = 1.0 - 0.55 * smoothstep(0.3, 1.1, length((at / size - float2(0.54, 0.45)) / float2(0.62, 0.72)));
+    }
     float most = max(max(colour.r, colour.g), max(colour.b, 0.001));
     float least = min(colour.r, min(colour.g, colour.b));
     if (strength > 0.0) {

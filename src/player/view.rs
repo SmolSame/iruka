@@ -5,9 +5,8 @@ use crate::i18n::{t as translate, tf};
 use crate::api::json::format_duration;
 use crate::api::services;
 use crate::store;
-use crate::ui::app::{Route, UiState, navigate, open_menu};
-use crate::ui::cards::download_menu_items;
-use crate::ui::{icon, icon_button, pal};
+use crate::ui::app::{Route, UiState, navigate};
+use crate::ui::{icon, pal};
 use gpui_kit::*;
 use gpui_kit::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -406,6 +405,10 @@ pub struct PlayerView {
     over_dock: bool,
     /// the controls were under the film at the last render
     docked: bool,
+    /// how far a wide film is moved up from the middle of the theater
+    up: f32,
+    /// the controls are on the page under it, where they needn't go away
+    under: bool,
     _sub: Subscription,
 }
 
@@ -448,6 +451,8 @@ impl PlayerView {
             over_bar: false,
             over_dock: false,
             docked: false,
+            up: 0.,
+            under: false,
             _sub: sub,
         }
     }
@@ -626,10 +631,24 @@ pub(crate) fn mini_player_radius() -> Rems {
     rems(0.75 * crate::ui::thumbnail_corner_scale())
 }
 
+/// Room the controls need under a film.
+const BELOW: f32 = 74.;
+
+/// Where the controls are.
+#[derive(Clone, Copy, PartialEq)]
+enum Seat {
+    /// in a row of their own under the film
+    Dock,
+    /// in the black bar under a wide film, the line on the film's lower edge: where that is,
+    /// how wide the film is, and whether the bar is as light as the page
+    Bar { left: f32, edge: f32, width: f32, below: f32, page: bool },
+    /// on the film, in a bar of their own
+    Film,
+}
+
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::add(&crate::perf::VIEW_RENDERS, 1);
-        let p = pal(cx);
         let pl = self.player.read(cx);
         let mini = self.mini;
         let pip = self.pip;
@@ -658,7 +677,7 @@ impl Render for PlayerView {
         let video = pl.video.clone();
         let mpv = pl.mpv();
         let vsize = pl.video_size;
-        let show = docked || shown || mini && self.hovering;
+        let show = docked || self.under || shown || mini && self.hovering;
         // the bar over the film rises and sinks; it is gone a moment after `show`
         let bar = if docked || mini { if show { 1. } else { 0. } } else { crate::ui::look::shown_as(format!("film-bar-{}", cx.entity_id()).into(), show, window, cx) };
         let settings = store::settings_snapshot();
@@ -672,13 +691,62 @@ impl Render for PlayerView {
             };
             self.sea.borrow_mut().observe(input, f32::from(self.seek_bounds.get().size.width), show || bar > 0.01);
         }
+        let full_height = settings.theater_mode
+            && settings.theater_full_height
+            && !ui.fullscreen
+            && !ui.shorts
+            && !mini
+            && !self.pip;
+        let aspect = aspect::Mode::parse(&settings.aspect_mode);
+        let aspect = if full_height { aspect.without_zoom() } else { aspect };
+        let auto_trim = pl.auto_crop.trim;
+        let captions = pl.caption.is_some() && !audio_only;
+        let whole = ui.fullscreen || ui.windowed;
+        // the film's light goes where black bars would be
+        let lit = settings.ambient_mode && crate::ui::look::FILM_LIGHT && !mini && !pip && !full_height && !audio_only && frame.is_some();
+        // the page's own light reaches in here, or there is night around the film
+        let on_page = lit && (ui.shorts || !whole && !docked);
+        // captions may lie in bars that are part of the picture
+        let burned = if lit && (whole || on_page) && !ui.shorts && !captions && matches!(aspect, aspect::Mode::Original) { pl.burned.trim } else { (0., 0.) };
+        // the picture inside the player: left, top, width, height
+        let area = self.root_bounds.get().size;
+        let area = (f32::from(area.width), f32::from(area.height));
+        let mut film = frame.as_ref().filter(|_| !audio_only && area.0 > 0. && area.1 > 0.).map(|f| {
+            let dims = f.size(0);
+            let fsize = (i32::from(dims.width) as f32, i32::from(dims.height) as f32);
+            let (region, fit) = aspect::resolve(aspect, fsize, (vsize.0 as f32, vsize.1 as f32), auto_trim);
+            let (x, y, w, h) = region.trimmed(burned).in_frame(aspect::layout(area, fsize, region, fit));
+            let (x1, y1) = ((x + w).min(area.0), (y + h).min(area.1));
+            (x.max(0.), y.max(0.), x1 - x.max(0.), y1 - y.max(0.))
+        });
+        // a wide film goes to the top of the theater when that leaves its controls room below
+        let up = film.filter(|(_, y, _, h)| on_page && !ui.shorts && burned == (0., 0.) && area.1 - y - h < BELOW && area.1 - h >= BELOW).map_or(0., |(_, y, ..)| y);
+        // the theater's page has to know where the picture is
+        let share = film.filter(|_| on_page).map_or([0.; 3], |(_, y, w, h)| [w / area.0, h / area.1, (y - up) / area.1]);
+        let tell = !mini && !pip && !docked && !whole && !ui.shorts && crate::ui::slot::under_way().is_none() && share.iter().zip(ui.film).any(|(a, b)| (a - b).abs() > 0.002);
+        let up = if mini || pip || docked { 0. } else { crate::ui::look::running("film-up", up, window, cx).max(0.) };
+        self.up = up;
+        if let Some(film) = &mut film {
+            film.1 = (film.1 - up).max(0.);
+        }
+        let seat = match film {
+            _ if docked => Seat::Dock,
+            Some((left, y, width, h)) if !mini && !pip && !ui.shorts && !full_height && width >= 640. && area.1 - y - h >= BELOW => {
+                Seat::Bar { left, edge: y + h, width, below: area.1 - y - h, page: on_page }
+            }
+            _ => Seat::Film,
+        };
+        let under = matches!(seat, Seat::Bar { page: true, .. });
+        if std::mem::replace(&mut self.under, under) != under {
+            window.request_animation_frame();
+        }
         // like youtube.com, captions move up over the controls while they show
         // and back down when they hide
         let caption_margin = {
             let (r, s) = (self.root_bounds.get(), self.seek_bounds.get());
             let rh = f32::from(r.size.height);
             let lift = f32::from(r.origin.y + r.size.height - s.origin.y) + 10.0;
-            if show && !mini && !docked && rh > 0.0 && f32::from(s.size.height) > 0.0 && lift > 0.0 && lift < rh / 2.0 {
+            if show && !mini && seat == Seat::Film && rh > 0.0 && f32::from(s.size.height) > 0.0 && lift > 0.0 && lift < rh / 2.0 {
                 ((lift * 720.0 / rh).ceil() as u32).max(CAPTION_MARGIN)
             } else {
                 CAPTION_MARGIN
@@ -688,26 +756,16 @@ impl Render for PlayerView {
         let scale = window.scale_factor();
         let view = cx.entity().downgrade();
         let full_resolution = settings.full_resolution;
-        let aspect = aspect::Mode::parse(&settings.aspect_mode);
-        let full_height = settings.theater_mode
-            && settings.theater_full_height
-            && !ui.fullscreen
-            && !ui.shorts
-            && !mini
-            && !self.pip;
-        let aspect = if full_height { aspect.without_zoom() } else { aspect };
-        let auto_trim = pl.auto_crop.trim;
         let short_cover = video.as_ref().filter(|_| ui.shorts && !mini && !self.pip && !audio_only && (pl.loading || frame.is_none()) && error.is_none());
         let picture = frame.clone().filter(|_| !audio_only && short_cover.is_none());
-        let captions = pl.caption.is_some() && !audio_only;
 
         // ── video surface ──
         // A card's overflow_hidden clips to a rectangle in GPUI, so the player rounds its
         // own corners: all four on the watch page, the top two in the mini player (its
         // title sits below), none when it fills the window.
-        let round_all = !mini && !self.pip && !ui.fullscreen && !ui.windowed && !settings.theater_mode;
+        let round_all = !mini && !self.pip && !whole && (!settings.theater_mode || ui.shorts);
         // The mini player's video sits inside the card's one-pixel border.
-        let radius = if mini { (mini_player_radius().to_pixels(window.rem_size()) - px(1.)).max(px(0.)) } else { px(12.) };
+        let radius = if mini { (mini_player_radius().to_pixels(window.rem_size()) - px(1.)).max(px(0.)) } else if ui.shorts { px(20.) } else { px(12.) };
         let corners = if round_all {
             Corners::all(radius)
         } else if mini {
@@ -715,12 +773,21 @@ impl Render for PlayerView {
         } else {
             Corners::default()
         };
+        let shine = (lit && whole && !ui.shorts).then_some(settings.ambient_strength / 100.);
         let surface = div()
             .absolute()
             .inset_0()
             .when(mini, |d| d.rounded_t(radius))
             // the picture starts a pixel inside; no dark line may show around it
-            .map(|d| if round_all { d.child(div().absolute().inset(px(1.5)).rounded(px(11.)).bg(black())) } else { d.bg(black()) })
+            .map(|d| {
+                if on_page {
+                    d
+                } else if round_all {
+                    d.child(div().absolute().inset(px(1.5)).rounded(radius - px(1.)).bg(black()))
+                } else {
+                    d.bg(black())
+                }
+            })
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -757,7 +824,19 @@ impl Render for PlayerView {
                             let dims = f.size(0);
                             let fsize = (i32::from(dims.width) as f32, i32::from(dims.height) as f32);
                             let (region, fit) = aspect::resolve(aspect, fsize, (vsize.0 as f32, vsize.1 as f32), auto_trim);
-                            let layout = aspect::layout((f32::from(bounds.size.width), f32::from(bounds.size.height)), fsize, region, fit);
+                            let area = (f32::from(bounds.size.width), f32::from(bounds.size.height) - up * 2.);
+                            let layout = aspect::layout(area, fsize, region, fit);
+                            let region = region.trimmed(burned);
+                            if let Some(strength) = shine {
+                                // it fades to black where the screen ends
+                                let (x, y, w, h) = region.in_frame(layout);
+                                let (left, top) = ((area.0 - w) / 2., (area.1 - h) / 2.);
+                                if left > 2. || top > 2. {
+                                    let (side, end) = ((left * 1.15).max(h * 0.3), (top * 1.15).max(h * 0.3));
+                                    let around = Bounds::new(bounds.origin + point(px(x - side), px(y - end)), size(px(w + side * 2.), px(h + end * 2.)));
+                                    window.paint_quad(fill(around, Background::film_light(side / (w + side * 2.), end / (h + end * 2.), strength, false)));
+                                }
+                            }
                             let (x, y, w, h) = layout;
                             let image = Bounds::new(bounds.origin + point(px(x), px(y)), size(px(w), px(h)));
                             let clip = if full_height {
@@ -790,9 +869,13 @@ impl Render for PlayerView {
                                 )
                             };
                             let clip = snap(clip.intersect(&picture_area));
+                            // on a pale page that pixel would shine at the window's edges
+                            if on_page && !round_all && clip.size.width + px(6.) >= bounds.size.width {
+                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, clip.origin.y), size(bounds.size.width, clip.size.height)), black()));
+                            }
                             // round only where the picture reaches the film's own corners
                             let bars = clip.size.height + px(6.) < bounds.size.height || clip.size.width + px(6.) < bounds.size.width;
-                            let _ = window.paint_image(clip, image, if bars { Corners::default() } else { corners }, f, 0, false);
+                            let _ = window.paint_image(clip, image, if bars && !on_page { Corners::default() } else { corners }, f, 0, false);
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -805,7 +888,7 @@ impl Render for PlayerView {
                 .size_full(),
             )
             .when_some(short_cover, |d, v| {
-                d.child(img(SharedString::from(v.thumbnail.clone())).absolute().size_full().object_fit(ObjectFit::Cover))
+                d.child(img(SharedString::from(v.thumbnail.clone())).absolute().size_full().when(round_all, |d| d.rounded(radius)).object_fit(ObjectFit::Cover))
             })
             .when(audio_only, |d| {
                 d.when_some(video.as_ref().map(|v| v.thumbnail.clone()), |d, t| {
@@ -844,8 +927,8 @@ impl Render for PlayerView {
             .size_full()
             .when(docked, |d| d.flex().flex_col())
             .when(mini, |d| d.rounded_t(radius))
-            .when(!docked, |d| d.overflow_hidden().bg(black()))
-            .when(!docked && round_all, |d| d.rounded_xl())
+            .when(!docked, |d| d.overflow_hidden().when(!on_page, |d| d.bg(black())))
+            .when(!docked && round_all, |d| d.rounded(radius))
             // mouse wheel = volume in the mini player and picture-in-picture
             .when(mini || self.pip, |d| {
                 d.on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
@@ -956,10 +1039,10 @@ impl Render for PlayerView {
             .map(|d| if docked { d.flex_1().min_h_0() } else { d.h_full() })
             .overflow_hidden()
             .when(mini, |d| d.rounded_t(radius))
-            .when(round_all, |d| d.rounded_xl())
+            .when(round_all, |d| d.rounded(radius))
             // docked, the film brings its own ground: a black one here would show as a line
             // around the light
-            .when(!docked && !round_all, |d| d.bg(black()))
+            .when(!docked && !round_all && !on_page, |d| d.bg(black()))
             .child({
                 let cell = self.root_bounds.clone();
                 // the controls are laid out by the last frame's width: draw them again
@@ -1177,24 +1260,12 @@ impl Render for PlayerView {
             return frame_box.child(root.child(self.render_mini_controls(show, paused, time, duration, radius, cx))).into_any_element();
         }
 
-        if let Some(video) = video.filter(|v| ui.shorts && !self.pip && v.is_short) {
-            root = root.child(
-                icon_button("sh-download", "download", cx)
-                    .absolute()
-                    .top_3()
-                    .right_3()
-                    .bg(crate::ui::look::pane(&p))
-                    .occlude()
-                    .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Download")).build(window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |ev, window, cx| {
-                        cx.stop_propagation();
-                        open_menu(ev.position(), download_menu_items(&video, ev.position()), window, cx);
-                    }),
-            );
-        }
-
         // SponsorBlock prompt / highlight
+        let above = match seat {
+            Seat::Dock => 16.,
+            Seat::Bar { below, .. } => below + 26.,
+            Seat::Film => 84.,
+        };
         let pl = self.player.read(cx);
         let prompt = pl.sb_prompt.clone();
         let highlight = pl.highlight().cloned().filter(|h| pl.time < h.start && pl.time < 30.0);
@@ -1206,7 +1277,7 @@ impl Render for PlayerView {
                     .id("sb-skip")
                     .absolute()
                     .right_4()
-                    .bottom(px(if docked { 16. } else { 84. }))
+                    .bottom(px(above))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1235,7 +1306,7 @@ impl Render for PlayerView {
                     .id("sb-hl")
                     .absolute()
                     .right_4()
-                    .bottom(px(if docked { 16. } else { 84. }))
+                    .bottom(px(above))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1263,7 +1334,8 @@ impl Render for PlayerView {
             self.vol_hover = false;
         }
         if show {
-            if !docked && !self.pip && settings.show_player_title {
+            // the bar under a wide film has room for it
+            if !docked && !self.pip && settings.show_player_title && !(whole && matches!(seat, Seat::Bar { .. })) {
                 if let Some(v) = &self.player.read(cx).video {
                     root = root.child(
                         div()
@@ -1286,13 +1358,16 @@ impl Render for PlayerView {
             let motion = self.sea.borrow().motion();
             self.keep_flowing(motion, window, cx);
         }
+        if tell {
+            cx.defer(move |cx| cx.global_mut::<UiState>().film = share);
+        }
         // a playing film brings the frames its light moves on with; asking for more would draw
         // the window as often as the screen can
         if !mini && self.player.update(cx, |p, cx| p.glow.flow(cx.reduce_motion()) && (p.paused || p.eof)) {
             window.request_animation_frame();
         }
-        let controls = (show || bar > 0.01).then(|| self.render_controls(docked, bar, time, duration, ui, cx));
-        let menu = self.menu.map(|m| self.render_menu(m, docked, cx).into_any_element());
+        let controls = (show || bar > 0.01).then(|| self.render_controls(seat, bar, time, duration, ui, cx));
+        let menu = self.menu.map(|m| self.render_menu(m, seat, cx).into_any_element());
         if docked {
             // they come out from under the film as it arrives
             let there = crate::ui::slot::under_way().unwrap_or(1.);
@@ -1323,7 +1398,7 @@ impl PlayerView {
             return None;
         }
         let area = self.area.get();
-        let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
+        let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height) - self.up * 2.);
         // the picture inside the player, placed as the surface draws it (cropped or zoomed for the aspect mode)
         let video = if vsize.0 > 0.0 && vsize.1 > 0.0 { (vsize.0 as f32, vsize.1 as f32) } else { (16.0, 9.0) };
         let (fsize, trim) = {
@@ -1459,7 +1534,7 @@ impl PlayerView {
             return None;
         }
         let area = self.area.get();
-        let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
+        let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height) - self.up * 2.);
         let video = if vsize.0 > 0.0 && vsize.1 > 0.0 { (vsize.0 as f32, vsize.1 as f32) } else { (16.0, 9.0) };
         let (fsize, trim) = {
             let pl = self.player.read(cx);
@@ -2096,9 +2171,10 @@ impl PlayerView {
     }
 
     /// The controls: under the film on the watch page, where nothing lies on the picture,
-    /// or in a slim bar over it where the film has all the room (fullscreen, theater,
-    /// Shorts, picture-in-picture), which comes and goes with the pointer.
-    fn render_controls(&mut self, docked: bool, here: f32, time: f64, duration: f64, ui: UiState, cx: &mut Context<Self>) -> AnyElement {
+    /// in the black bar under it if there is one, or in a slim bar over it where the film has
+    /// all the room (fullscreen, theater, picture-in-picture). Those two come and go with
+    /// the pointer.
+    fn render_controls(&mut self, seat: Seat, here: f32, time: f64, duration: f64, ui: UiState, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let st = store::settings_snapshot();
         let pl = self.player.read(cx);
@@ -2117,10 +2193,13 @@ impl PlayerView {
         let is_live = pl.streams.as_ref().map(|s| s.is_live).unwrap_or(false);
         let hover = self.hover_frac.filter(|_| duration > 0.0 && self.hovering);
 
+        let docked = seat != Seat::Film;
+        let page = matches!(seat, Seat::Dock | Seat::Bar { page: true, .. });
+        let whole = ui.fullscreen || ui.windowed;
         // the page's colours under the film, white on a dark bar over it
-        let (ink, muted_ink, over, accent): (_, _, Background, _) = if docked { (p.text, crate::ui::mix(p.text2, p.text, if st.ambient_mode { 0.45 } else { 0. }), crate::ui::look::lit(&p), p.accent) } else { (white(), hsla(0., 0., 1., 0.72), hsla(0., 0., 1., 0.14).into(), p.on_video()) };
+        let (ink, muted_ink, over, accent): (_, _, Background, _) = if page { (p.text, crate::ui::mix(p.text2, p.text, if st.ambient_mode { 0.45 } else { 0. }), crate::ui::look::lit(&p), p.accent) } else { (white(), hsla(0., 0., 1., 0.72), hsla(0., 0., 1., 0.14).into(), p.on_video()) };
         // the width at hand; not known before the first frame
-        let room = f32::from(self.root_bounds.get().size.width);
+        let room = if let Seat::Bar { width, .. } = seat { width } else { f32::from(self.root_bounds.get().size.width) };
         let narrow = room > 0.0 && room < 560.0;
         let tiny = room > 0.0 && room < 340.0;
         let wide = room >= 900.0;
@@ -2325,10 +2404,13 @@ impl PlayerView {
                 .text_size(px(13.))
                 .text_color(muted_ink)
                 .child(div().text_color(ink).font_weight(FontWeight::MEDIUM).child(format_duration(time as u64)))
-                .child(format!("/ {}", format_duration(duration as u64)))
+                .when(room == 0. || room > 300., |d| d.child(format!("/ {}", format_duration(duration as u64))))
                 .into_any_element()
         };
-        let chapter = chapter_title.filter(|_| docked && !narrow).map(|c| {
+        let title = pl.video.as_ref().filter(|_| whole).map(|v| {
+            div().min_w_0().px_2().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(v.title.clone())
+        });
+        let chapter = chapter_title.filter(|_| docked && !narrow && !whole).map(|c| {
             div()
                 .id("c-chapter")
                 .group("c-chapter")
@@ -2361,7 +2443,7 @@ impl PlayerView {
                 .h_8()
                 .px_3()
                 .rounded_full()
-                .map(|d| if docked { d.bg(crate::ui::look::pane(&p)) } else { d.bg(ink.opacity(0.08)) })
+                .map(|d| if page { d.bg(crate::ui::look::pane(&p)) } else { d.bg(ink.opacity(0.08)) })
                 .hover(move |s| s.bg(over))
                 .cursor_pointer()
                 .text_size(px(13.))
@@ -2447,7 +2529,7 @@ impl PlayerView {
                 }
             }))
         });
-        let fuka = (docked && !is_live && crate::fuka::available()).then(|| {
+        let fuka = (seat == Seat::Dock && !ui.shorts && !is_live && crate::fuka::available()).then(|| {
             ctl_btn("c-fuka", "fuka")
                 .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Continue in Fuka (sound only)")).build(window, cx))
                 .on_click(|_, _, cx| crate::fuka::continue_there(cx))
@@ -2472,26 +2554,40 @@ impl PlayerView {
         });
 
         if docked {
-            return div()
-                .id("player-dock")
+            let row = div()
                 .flex()
-                .flex_col()
-                .flex_none()
-                .w_full()
-                .h(px(crate::ui::slot::DOCK))
+                .items_center()
+                .justify_between()
+                .gap(px(if tiny { 0. } else { 16. }))
+                .h(px(40.))
+                .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).child(div().w_1()).child(clock).children(title).children(chapter))
+                .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1().children(jump)).when(room > 200., |d| d.child(sound)).children(captions).children(fuka).child(settings).children(theater).children(full));
+            let dock = div().id("player-dock").flex().flex_col().flex_none();
+            let Seat::Bar { left, edge, width, below, .. } = seat else {
+                // the glyphs line up with the film's edges, not the round buttons
+                return dock.w_full().h(px(crate::ui::slot::DOCK)).child(line).child(row.mx(px(-6.))).into_any_element();
+            };
+            // halfway down the bar, as far as the line leaves it room
+            let line_below = super::sea::BAND - super::sea::LEVEL;
+            let down = ((below - 40.) / 2.).max(line_below);
+            return dock
+                .absolute()
+                .left(px(left))
+                .top(px(edge - super::sea::LEVEL))
+                .w(px(width))
+                .opacity(here)
+                .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                    this.over_bar = *h;
+                    if !*h {
+                        this.poke(cx);
+                    }
+                    cx.notify();
+                }))
+                // as for the bar over the film
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .child(line)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .h(px(40.))
-                        // the glyphs line up with the film's edges, not the round buttons
-                        .mx(px(-6.))
-                        .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).child(div().w_1()).child(clock).children(chapter))
-                        .child(div().flex().flex_none().items_center().gap_1().children(jump).child(sound).children(captions).children(fuka).child(settings).children(theater).children(full)),
-                )
+                .child(row.mt(px(down - line_below)).mx(px((18. - left).max(-6.))))
                 .into_any_element();
         }
         let shade = match st.controls_shade.as_str() {
@@ -2632,10 +2728,14 @@ impl PlayerView {
             .with_animation("stats-in", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
     }
 
-    fn render_menu(&mut self, menu: Menu, docked: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_menu(&mut self, menu: Menu, seat: Seat, cx: &mut Context<Self>) -> impl IntoElement {
         // above the button it opens from: the row under the film, or the bar over it
         let room = f32::from(self.root_bounds.get().size.width);
-        let (right, bottom) = if docked { (0., 46.) } else { (((room - 880.) / 2.).max(12.), 74.) };
+        let (right, bottom) = match seat {
+            Seat::Dock => (0., 46.),
+            Seat::Bar { left, width, below, .. } => ((room - left - width).max(0.) + 18., below + 8.),
+            Seat::Film => (((room - 880.) / 2.).max(12.), 74.),
+        };
         let p = pal(cx);
         let pl = self.player.read(cx);
         let row = |id: SharedString, icon_name: Option<&str>, label: String, value: Option<String>, active: bool| {
@@ -2679,7 +2779,7 @@ impl PlayerView {
         let mut panel = div()
             .id("player-menu")
             .w(px(320.))
-            .max_h((self.root_bounds.get().size.height - px(if docked { 0. } else { 90. })).clamp(px(200.), px(560.)))
+            .max_h((self.root_bounds.get().size.height - px(if seat == Seat::Dock { 0. } else { bottom + 16. })).clamp(px(200.), px(560.)))
             .relative()
             .overflow_y_scroll()
             .py_2()
