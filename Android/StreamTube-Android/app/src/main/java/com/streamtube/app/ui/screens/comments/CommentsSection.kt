@@ -149,7 +149,7 @@ fun CommentsSection(
     }
     fun startEdit(c: WebComment) { draft = Draft.Edit(c); text = c.text }
     val row = CommentRowActions(
-        onLike = { c -> if (!state.signedIn) openSignIn() else ctrl.toggleLike(c) { actions.toast(it) } },
+        onRate = { c, up -> if (!state.signedIn) openSignIn() else ctrl.rate(c, up) { actions.toast(it) } },
         onReply = ::startReply,
         onEdit = ::startEdit,
         onDelete = { deleting = it },
@@ -239,7 +239,8 @@ fun CommentsSection(
 }
 
 private class CommentRowActions(
-    val onLike: (WebComment) -> Unit,
+    /** The comment, and whether it was the thumb up. */
+    val onRate: (WebComment, Boolean) -> Unit,
     val onReply: (WebComment) -> Unit,
     val onEdit: (WebComment) -> Unit,
     val onDelete: (WebComment) -> Unit,
@@ -317,7 +318,6 @@ private fun RepliesBlock(c: WebComment, rs: RepliesUi?, ctrl: CommentsController
 private fun CommentRow(c: WebComment, row: CommentRowActions, small: Boolean = false) {
     var expanded by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var disliked by remember(c.id) { mutableStateOf(false) }
     val actions = LocalActions.current
     val context = LocalContext.current
     val mine = row.isMine(c)
@@ -357,14 +357,10 @@ private fun CommentRow(c: WebComment, row: CommentRowActions, small: Boolean = f
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                ReactButton(if (c.liked) Lucide.SolidThumbsUp else Lucide.ThumbsUp, tr("Like"), c.liked, water = true) { row.onLike(c) }
+                ReactButton(if (c.liked) Lucide.SolidThumbsUp else Lucide.ThumbsUp, tr("Like"), c.liked, water = true) { row.onRate(c, true) }
                 if (c.likes.isNotBlank()) Text(c.likes, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(4.dp))
-                ReactButton(if (disliked) Lucide.SolidThumbsDown else Lucide.ThumbsDown, tr("Dislike"), disliked) {
-                    // YouTube keeps comment dislikes private; like the official app, it only shows on your side.
-                    if (c.liked && !disliked) row.onLike(c)
-                    disliked = !disliked
-                }
+                ReactButton(if (c.disliked) Lucide.SolidThumbsDown else Lucide.ThumbsDown, tr("Dislike"), c.disliked) { row.onRate(c, false) }
                 if (c.hearted) {
                     Spacer(Modifier.width(6.dp))
                     CreatorHeartBadge(row.creatorAvatar)

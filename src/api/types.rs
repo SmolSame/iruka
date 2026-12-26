@@ -149,10 +149,26 @@ pub struct Comment {
 pub(crate) struct CommentActions {
     pub like: Vec<String>,
     pub unlike: Vec<String>,
+    pub dislike: Vec<String>,
+    pub undislike: Vec<String>,
     pub reply: Option<String>,
-    pub liked: bool,
+    /// 1 liked, -1 disliked, 0 neither
+    pub rating: i8,
     pub unliked_count: String,
     pub liked_count: String,
+}
+
+impl CommentActions {
+    /// What a click on the like (1) or dislike (-1) thumb makes of the rating, and the
+    /// commands for it. A like that becomes a dislike takes one, as on youtube.com.
+    pub fn press(&self, thumb: i8) -> (i8, &[String]) {
+        match (thumb, self.rating == thumb) {
+            (1, false) => (1, &self.like),
+            (1, true) => (0, &self.unlike),
+            (_, false) => (-1, &self.dislike),
+            (_, true) => (0, &self.undislike),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]

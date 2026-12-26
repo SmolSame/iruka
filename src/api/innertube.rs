@@ -1647,7 +1647,7 @@ fn reaction_actions(node: Option<&Value>) -> Vec<String> {
     endpoint.get("action").and_then(Value::as_str).map(str::to_owned).into_iter().collect()
 }
 
-fn parse_comments(r: &Value) -> CommentPage {
+pub(crate) fn parse_comments(r: &Value) -> CommentPage {
     let mut page = CommentPage::default();
     // entity payloads
     let mut payloads = std::collections::HashMap::new();
@@ -1720,13 +1720,19 @@ fn parse_comments(r: &Value) -> CommentPage {
                     .and_then(Value::as_str)
                     .map(|s| s.contains("HEARTED") && !s.contains("UNHEARTED"))
                     .unwrap_or(false);
-                let liked = state.and_then(|s| s.get("likeState")).and_then(Value::as_str) == Some("TOOLBAR_LIKE_STATE_LIKED");
+                let rating = match state.and_then(|s| s.get("likeState")).and_then(Value::as_str) {
+                    Some("TOOLBAR_LIKE_STATE_LIKED") => 1,
+                    Some("TOOLBAR_LIKE_STATE_DISLIKED") => -1,
+                    _ => 0,
+                };
                 let surface = vm.get("toolbarSurfaceKey").and_then(Value::as_str).and_then(|key| toolbar_surfaces.get(key));
                 let actions = CommentActions {
                     like: reaction_actions(surface.and_then(|s| s.get("likeCommand"))),
                     unlike: reaction_actions(surface.and_then(|s| s.get("unlikeCommand"))),
+                    dislike: reaction_actions(surface.and_then(|s| s.get("dislikeCommand"))),
+                    undislike: reaction_actions(surface.and_then(|s| s.get("undislikeCommand"))),
                     reply: surface.and_then(|s| s.get("replyCommand")).and_then(reply_params),
-                    liked,
+                    rating,
                     unliked_count: s(&toolbar, "/likeCountNotliked").unwrap_or_default().trim().to_string(),
                     liked_count: s(&toolbar, "/likeCountLiked").unwrap_or_default().trim().to_string(),
                 };
@@ -1742,7 +1748,7 @@ fn parse_comments(r: &Value) -> CommentPage {
                     author_avatar: s(&author, "/avatarThumbnailUrl"),
                     text: s(&props, "/content/content").unwrap_or_default(),
                     published: s(&props, "/publishedTime").unwrap_or_default(),
-                    likes: if liked { actions.liked_count.clone() } else { actions.unliked_count.clone() },
+                    likes: if rating == 1 { actions.liked_count.clone() } else { actions.unliked_count.clone() },
                     reply_count: s(&toolbar, "/replyCount").unwrap_or_default(),
                     replies_token,
                     is_creator: author.get("isCreator").and_then(Value::as_bool).unwrap_or(false),
@@ -1815,6 +1821,8 @@ mod tests {
                 { "entityKey": "actions", "payload": { "engagementToolbarSurfaceEntityPayload": {
                     "likeCommand": { "performCommentActionEndpoint": { "action": "like" } },
                     "unlikeCommand": { "performCommentActionEndpoint": { "actions": ["unlike"] } },
+                    "dislikeCommand": { "performCommentActionEndpoint": { "action": "dislike" } },
+                    "undislikeCommand": { "performCommentActionEndpoint": { "action": "undislike" } },
                     "replyCommand": { "openPopupAction": { "popup": { "commentReplyDialogRenderer": {
                         "replyButton": { "buttonRenderer": { "serviceEndpoint": {
                             "createCommentEndpoint": { "createCommentParams": "reply" }
@@ -1828,9 +1836,13 @@ mod tests {
         let comment = &page.comments[0];
         assert_eq!(comment.id, "id");
         assert_eq!(comment.likes, "2");
-        assert!(comment.actions.liked);
+        assert_eq!(comment.actions.rating, 1);
         assert_eq!(comment.actions.like, ["like"]);
-        assert_eq!(comment.actions.unlike, ["unlike"]);
+        assert_eq!(comment.actions.press(1), (0, &["unlike".to_string()][..]));
+        assert_eq!(comment.actions.press(-1), (-1, &["dislike".to_string()][..]));
+        let disliked = CommentActions { rating: -1, ..comment.actions.clone() };
+        assert_eq!(disliked.press(-1), (0, &["undislike".to_string()][..]));
+        assert_eq!(disliked.press(1), (1, &["like".to_string()][..]));
         assert_eq!(comment.actions.reply.as_deref(), Some("reply"));
         assert!(page.account.is_none());
         // youtube.com's reply dialog: its button creates a reply, not a comment

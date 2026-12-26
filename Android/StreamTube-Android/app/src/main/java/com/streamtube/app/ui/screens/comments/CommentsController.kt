@@ -259,12 +259,12 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
         _replies.update { m -> m.mapValues { (_, r) -> r.copy(items = r.items.filterNot { it.id == comment.id }) } - comment.id }
     }
 
-    /** Likes or unlikes a comment, showing the change straight away and undoing it if YouTube refuses. */
-    fun toggleLike(comment: WebComment, onError: (String) -> Unit) {
-        val liking = !comment.liked
-        val actions = if (liking) comment.likeActions else comment.unlikeActions
-        if (actions.isEmpty()) { onError(tr("Sign in to like comments")); return }
-        replace(comment.id) { it.copy(liked = liking, likes = bump(it.likes, if (liking) 1 else -1)) }
+    /** Presses a comment's thumb, up or down, showing the change straight away and undoing it if YouTube refuses. */
+    fun rate(comment: WebComment, up: Boolean, onError: (String) -> Unit) {
+        val (after, actions) = comment.pressed(up)
+        if (actions.isEmpty()) { onError(tr("Sign in to rate comments")); return }
+        val by = (if (after.liked) 1 else 0) - (if (comment.liked) 1 else 0)
+        replace(comment.id) { it.copy(liked = after.liked, disliked = after.disliked, likes = if (by == 0) it.likes else bump(it.likes, by)) }
         scope.launch {
             try {
                 YouTubeWeb.reactToComment(writer(), actions)

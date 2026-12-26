@@ -1,10 +1,12 @@
 package com.streamtube.app
 
 import com.streamtube.app.data.CallsToAction
+import com.streamtube.app.data.innertube.YouTubeWeb
 import com.streamtube.app.ui.screens.comments.CommentsController
 import com.streamtube.app.ui.screens.settings.settingIcon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -59,6 +61,33 @@ class NewFeaturesTest {
         assertEquals("1", CommentsController.bump("", 1))
         assertEquals("", CommentsController.bump("1", -1))
         assertEquals("1.2K", CommentsController.bump("1.2K", 1))
+    }
+
+    @Test fun commentThumbs() {
+        val page = YouTubeWeb.parseComments(Json.parseToJsonElement("""
+            {"onResponseReceivedEndpoints":[{"reloadContinuationItemsCommand":{"continuationItems":[
+              {"commentThreadRenderer":{"commentViewModel":{"commentViewModel":{"commentKey":"c","toolbarStateKey":"st","toolbarSurfaceKey":"su"}}}}]}}],
+             "frameworkUpdates":{"entityBatchUpdate":{"mutations":[
+              {"entityKey":"c","payload":{"commentEntityPayload":{"properties":{"commentId":"1","content":{"content":"hi"}},"author":{"displayName":"@a"},"toolbar":{"likeCountLiked":"6","likeCountNotliked":"5"}}}},
+              {"entityKey":"st","payload":{"engagementToolbarStateEntityPayload":{"likeState":"TOOLBAR_LIKE_STATE_DISLIKED"}}},
+              {"entityKey":"su","payload":{"engagementToolbarSurfaceEntityPayload":{
+                "likeCommand":{"innertubeCommand":{"performCommentActionEndpoint":{"action":"L"}}},
+                "unlikeCommand":{"innertubeCommand":{"performCommentActionEndpoint":{"action":"UL"}}},
+                "dislikeCommand":{"innertubeCommand":{"performCommentActionEndpoint":{"action":"D"}}},
+                "undislikeCommand":{"innertubeCommand":{"performCommentActionEndpoint":{"action":"UD"}}}}}}]}}}
+        """))
+        val c = page.comments.single()
+        assertTrue(c.disliked && !c.liked)
+        val (none, undo) = c.pressed(up = false)
+        assertTrue(!none.disliked && !none.liked)
+        assertEquals(listOf("UD"), undo)
+        // the other thumb takes over
+        val (up, like) = c.pressed(up = true)
+        assertTrue(up.liked && !up.disliked)
+        assertEquals(listOf("L"), like)
+        val (down, dislike) = up.pressed(up = false)
+        assertTrue(down.disliked && !down.liked)
+        assertEquals(listOf("D"), dislike)
     }
 
     @Test fun everySettingHasAnIcon() {

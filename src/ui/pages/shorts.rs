@@ -593,16 +593,17 @@ impl ShortsPage {
     }
 
     /// Shown at once; taken back if YouTube refuses.
-    fn toggle_comment_like(&mut self, comment: Comment, cx: &mut Context<Self>) {
-        let Some(account) = self.comment_account() else { return };
+    fn rate_comment(&mut self, comment: Comment, thumb: i8, cx: &mut Context<Self>) {
+        let Some(account) = self.comment_account() else { return crate::ui::app::open_web_sign_in(cx) };
         let Comment { id, likes: before, actions, .. } = comment;
-        let liked = !actions.liked;
-        let actions = if liked { actions.like } else { actions.unlike };
+        let was = actions.rating;
+        let (rating, actions) = actions.press(thumb);
+        let actions = actions.to_vec();
         if actions.is_empty() || !self.sending_reactions.insert(id.clone()) {
             return;
         }
-        self.comment_pop = Some((id.clone(), std::time::Instant::now()));
-        self.mark_comment_liked(&id, liked, None);
+        self.comment_pop = Some((id.clone(), thumb, std::time::Instant::now()));
+        self.mark_comment_rated(&id, rating, None);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = blocking(move || innertube::react_to_comment(&account, &actions)).await;
@@ -610,7 +611,7 @@ impl ShortsPage {
                 this.sending_reactions.remove(&id);
                 if result.is_err() {
                     this.comment_pop = None;
-                    this.mark_comment_liked(&id, !liked, Some(&before));
+                    this.mark_comment_rated(&id, was, Some(&before));
                     toast(cx, t("Couldn't update the reaction"));
                 }
                 cx.notify();
@@ -619,13 +620,13 @@ impl ShortsPage {
         .detach();
     }
 
-    fn mark_comment_liked(&mut self, id: &str, liked: bool, likes: Option<&str>) {
+    fn mark_comment_rated(&mut self, id: &str, rating: i8, likes: Option<&str>) {
         if let Some(Load::Ready(page)) = self.comments.as_mut() {
-            page.comments.iter_mut().filter(|c| c.id == id).for_each(|c| super::watch::mark_comment(c, liked, likes));
+            page.comments.iter_mut().filter(|c| c.id == id).for_each(|c| super::watch::mark_comment(c, rating, likes));
         }
         for replies in self.replies.values_mut() {
             if let Load::Ready((list, _)) = replies {
-                list.iter_mut().filter(|c| c.id == id).for_each(|c| super::watch::mark_comment(c, liked, likes));
+                list.iter_mut().filter(|c| c.id == id).for_each(|c| super::watch::mark_comment(c, rating, likes));
             }
         }
     }
@@ -705,19 +706,16 @@ impl ShortsPage {
                             .gap_3()
                             .text_xs()
                             .text_color(p.text2)
-                            .child({
-                                let can_react = self.comment_account().is_some()
-                                    && !self.sending_reactions.contains(&c.id)
-                                    && !(if c.actions.liked { &c.actions.unlike } else { &c.actions.like }).is_empty();
+                            .child(div().flex().items_center().gap_1().children([1, -1].map(|thumb| {
+                                let can_react = super::watch::can_rate(c, thumb, self.comment_account().is_some(), &self.sending_reactions);
                                 let comment = c.clone();
-                                super::watch::comment_like(SharedString::from(format!("sh-comment-like-{}", c.id)), c, &self.comment_pop, cx)
-                                    .when(can_react, |button| {
-                                        button
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(look::lit(&p)))
-                                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_comment_like(comment.clone(), cx)))
-                                    })
-                            })
+                                super::watch::comment_thumb(c, thumb, &self.comment_pop, cx).when(can_react, |button| {
+                                    button
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(look::lit(&p)))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.rate_comment(comment.clone(), thumb, cx)))
+                                })
+                            })))
                             .when_some(c.actions.reply.clone().filter(|_| self.comment_account().is_some()), |d, params| {
                                 let id = c.id.clone();
                                 d.child(

@@ -88,7 +88,20 @@ data class WebComment(
     val edit: CommentEdit? = null,
     /** Present on the signed-in user's own comments: the delete action. */
     val deleteActions: List<String> = emptyList(),
-)
+    val disliked: Boolean = false,
+    val dislikeActions: List<String> = emptyList(),
+    val undislikeActions: List<String> = emptyList(),
+) {
+    /** What pressing a thumb does: the comment as it then looks, and the actions that tell YouTube. */
+    fun pressed(up: Boolean): Pair<WebComment, List<String>> {
+        val on = if (up) !liked else !disliked
+        val after = copy(liked = up && on, disliked = !up && on)
+        return after to when {
+            up -> if (on) likeActions else unlikeActions
+            else -> if (on) dislikeActions else undislikeActions
+        }
+    }
+}
 
 /** An edit command as YouTube sends it with a comment: where to post, and the params to post with. */
 data class CommentEdit(val apiPath: String, val paramsKey: String, val params: String, val isReply: Boolean)
@@ -228,7 +241,7 @@ object YouTubeWeb {
     }
 
     suspend fun reactToComment(auth: InnerTubeAuth, actions: List<String>) {
-        require(actions.isNotEmpty()) { "This comment can't be liked" }
+        require(actions.isNotEmpty()) { "This comment can't be rated" }
         InnerTube.call("comment/perform_comment_action", auth = auth) { putJsonArray("actions") { actions.forEach { add(it) } } }
     }
 
@@ -281,6 +294,7 @@ object YouTubeWeb {
                     val state = states[J.str(vm["toolbarStateKey"]).orEmpty()]
                     val heart = J.str(state["heartState"]).orEmpty()
                     val liked = J.str(state["likeState"]) == "TOOLBAR_LIKE_STATE_LIKED"
+                    val disliked = J.str(state["likeState"]) == "TOOLBAR_LIKE_STATE_DISLIKED"
                     val surface = surfaces[J.str(vm["toolbarSurfaceKey"]).orEmpty()]
                     val attachment = commentSurfaces[J.str(vm["commentSurfaceKey"]).orEmpty()]
                         ?.let { J.at(it, "/imageAttachmentViewModel/commentImageAttachmentViewModel") }
@@ -319,6 +333,9 @@ object YouTubeWeb {
                         }?.takeIf { s -> s.isNotEmpty() },
                         edit = editCommand(ownNodes),
                         deleteActions = deleteActions(ownNodes),
+                        disliked = disliked,
+                        dislikeActions = actions(surface["dislikeCommand"]),
+                        undislikeActions = actions(surface["undislikeCommand"]),
                     )
                 }
             }

@@ -1462,4 +1462,18 @@ mod home_tests {
         println!("beside a video: {} items, {} of them shown to everybody, {} more", own.items.len(), ids(&own).intersection(&everybody).count(), more.items.len());
         assert!(own.items.len() > 5 && !more.items.is_empty());
     }
+
+    /// Whether comments come with the commands for both thumbs. Only looks, rates nothing.
+    #[::core::prelude::v1::test]
+    #[ignore = "needs a browser signed in to YouTube"]
+    fn comments_can_be_rated() {
+        let browser = std::env::var("IRUKA_BROWSER").expect("IRUKA_BROWSER");
+        let s = Session { cookies: firefox::cookies(&browser).unwrap(), ..Default::default() };
+        let token = crate::api::innertube::watch_next("aqz-KE-bpKQ", None).unwrap().comments_token.unwrap();
+        let answer = web_call_with_session(&s, "next", json!({ "continuation": token })).unwrap();
+        let page = crate::api::innertube::parse_comments(&answer);
+        let with = |f: fn(&crate::api::types::CommentActions) -> bool| page.comments.iter().filter(|c| f(&c.actions)).count();
+        println!("{} comments: like {}, unlike {}, dislike {}, undislike {}", page.comments.len(), with(|a| !a.like.is_empty()), with(|a| !a.unlike.is_empty()), with(|a| !a.dislike.is_empty()), with(|a| !a.undislike.is_empty()));
+        assert!(!page.comments.is_empty() && with(|a| !a.dislike.is_empty() && !a.undislike.is_empty()) == page.comments.len());
+    }
 }
