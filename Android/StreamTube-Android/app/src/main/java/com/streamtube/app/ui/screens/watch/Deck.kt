@@ -140,15 +140,16 @@ internal fun PlayButton(manager: PlayerManager, state: PlayerState, size: Dp, ic
 @Composable
 internal fun CaptionsButton(manager: PlayerManager, state: PlayerState, ink: Color, onPress: () -> Unit = {}) {
     val actions = LocalActions.current
+    val on = state.selectedCaption != null || state.translatedTo != null
     IconButton(modifier = Modifier.width(40.dp), onClick = {
         onPress()
         when {
             state.captions.isEmpty() -> actions.toast(tr("Captions aren't available for this video"))
-            state.selectedCaption != null -> manager.selectCaption(null)
+            on -> manager.selectCaption(null)
             else -> manager.selectCaption(state.captions.firstOrNull { it.language?.startsWith(java.util.Locale.getDefault().language) == true }?.id ?: state.captions.first().id)
         }
     }) {
-        Icon(if (state.selectedCaption != null) Lucide.Captions else Lucide.CaptionsOff, tr("Captions"), Modifier.size(20.dp), tint = ink.copy(alpha = if (state.captions.isEmpty()) 0.4f else 1f))
+        Icon(if (on) Lucide.Captions else Lucide.CaptionsOff, tr("Captions"), Modifier.size(20.dp), tint = ink.copy(alpha = if (state.captions.isEmpty()) 0.4f else 1f))
     }
 }
 

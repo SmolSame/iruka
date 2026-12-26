@@ -168,11 +168,13 @@ private fun PersonRow(who: RoomPerson, state: TogetherState, together: Together)
             Text(who.name.trim().take(1).uppercase(), style = MaterialTheme.typography.labelMedium, color = p.text)
         }
         Spacer(Modifier.width(12.dp))
-        Text(who.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            when { me -> tr("you"); who.id == Together.HOST -> tr("host"); else -> "" },
-            Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = p.text3,
-        )
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(who.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                when { me -> tr("you"); who.id == Together.HOST -> tr("host"); else -> "" },
+                Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = p.text3, maxLines = 1,
+            )
+        }
         // whose player the others keep to
         if (who.id == state.room.leader) Icon(Lucide.Play, null, Modifier.size(16.dp), tint = p.accent)
         if (state.hosting && !me) IconButton(onClick = { together.refuse(who.id) }) { Icon(Lucide.X, tr("Remove from the room")) }

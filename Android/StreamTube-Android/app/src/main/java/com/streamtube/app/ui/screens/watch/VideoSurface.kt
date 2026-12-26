@@ -41,8 +41,10 @@ fun VideoSurface(
                     setCues(if (caption == null) emptyList() else listOf(androidx.media3.common.text.Cue.Builder().setText(caption).build()))
                     tag = caption
                 }
-                // WebVTT lines count from the very bottom; keep them off the edge.
-                setPadding(0, 0, 0, (10 * resources.displayMetrics.density).toInt())
+                // WebVTT lines count from the very bottom, and YouTube's own automatic ones start at the
+                // very left, where the round corner would cut them; keep them off the edges.
+                val edge = (10 * resources.displayMetrics.density).toInt()
+                setPadding(edge, 0, edge, edge)
                 visibility = if (showCaptions) android.view.View.VISIBLE else android.view.View.INVISIBLE
                 setApplyEmbeddedStyles(false)
                 setApplyEmbeddedFontSizes(false)

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -379,7 +380,7 @@ fun PlaylistThumb(url: String?, count: Long, modifier: Modifier = Modifier, shap
 }
 
 @Composable
-fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean = false) {
+fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean = false, bell: ImageVector? = null) {
     val extra = StreamTubeTheme.extra
     val bg by androidx.compose.animation.animateColorAsState(if (subscribed) extra.chip else extra.subscribe, label = "subBg")
     val fg by androidx.compose.animation.animateColorAsState(if (subscribed) MaterialTheme.colorScheme.onSurface else extra.onSubscribe, label = "subFg")
@@ -405,7 +406,7 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
                 enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.4f),
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)),
             ) {
-                Icon(Lucide.Bell, null, Modifier.padding(end = 6.dp).size(if (compact) 16.dp else 18.dp))
+                Icon(bell ?: Lucide.Check, null, Modifier.padding(end = 6.dp).size(if (compact) 16.dp else 18.dp))
             }
             androidx.compose.animation.AnimatedContent(
                 subscribed,

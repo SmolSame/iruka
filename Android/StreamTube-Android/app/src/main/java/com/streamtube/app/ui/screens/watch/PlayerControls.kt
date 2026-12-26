@@ -415,6 +415,7 @@ fun PlayerControls(
 
         // Error overlay.
         state.error?.let { err ->
+            com.streamtube.app.ui.components.RetryWhenOnline { manager.retry() }
             Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Spacer(Modifier.height(12.dp))

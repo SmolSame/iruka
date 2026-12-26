@@ -93,7 +93,8 @@ import com.streamtube.app.ui.components.Avatar
 import com.streamtube.app.ui.components.ErrorState
 import com.streamtube.app.ui.components.Hairline
 import com.streamtube.app.ui.components.OnNearEnd
-import com.streamtube.app.ui.components.SubscribeButton
+import com.streamtube.app.ui.components.SubscribeBell
+import com.streamtube.app.ui.components.channelId
 import com.streamtube.app.ui.components.pressable
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.mutableStateOf
@@ -190,7 +191,7 @@ fun WatchDetails(
                 }
                 Spacer(Modifier.width(8.dp))
                 GlowBox(active = cue?.subscribe == true && !subscribed, shape = RoundedCornerShape(18.dp)) {
-                    SubscribeButton(subscribed, { vm.toggleSubscribe() })
+                    SubscribeBell((d?.channelUrl ?: v.channelUrl).channelId(), d?.channelName ?: v.channelName, subscribed, { vm.toggleSubscribe() })
                 }
             }
         }

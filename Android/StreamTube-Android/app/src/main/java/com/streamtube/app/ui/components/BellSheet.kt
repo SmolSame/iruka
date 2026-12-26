@@ -136,43 +136,73 @@ fun BellLevel.label(ofAccount: Boolean): String = when (this) {
     BellLevel.None -> tr("None")
 }
 
+/** The "UC…" of a channel's address, or nothing. */
+internal fun String.channelId(): String = substringAfter("/channel/", "").substringBefore('/').substringBefore('?')
+
+/** Whether [channelId] can have a bell here: not where the bell is off in the settings. */
+@Composable
+private fun hasBell(channelId: String) = LocalSettings.current.bell && channelId.startsWith("UC")
+
 /** The bell of one channel, with a menu of what it may tell about. Nothing where the bell is off in the settings. */
 @Composable
 fun BellButton(channelId: String, name: String, modifier: Modifier = Modifier) {
-    if (!LocalSettings.current.bell || !channelId.startsWith("UC")) return
+    if (!hasBell(channelId)) return
     val c = LocalContainer.current
-    val actions = LocalActions.current
     val levels by c.bell.levels.collectAsState()
     val now = c.bell.level(channelId, levels)
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        IconButton(onClick = {
-            open = true
-            // the account's bell may stand otherwise than it did last time
-            c.scope.launch { c.bell.learn(channelId) }
-        }) {
+        IconButton(onClick = { open = true }) {
             Icon((now ?: BellLevel.Some).icon, tr("Notifications"), tint = if (now == BellLevel.None || now == null) Iruka.pal.text3 else Iruka.pal.text)
         }
-        DropdownMenu(open, { open = false }) {
-            for (level in BellLevel.entries) DropdownMenuItem(
-                { Text(level.label(c.bell.ofAccount)) },
-                {
-                    open = false
-                    if (level != now) c.scope.launch {
-                        val said = try {
-                            c.bell.setLevel(channelId, level)
-                            if (level == BellLevel.None) tr("No notifications from {0}", name) else tr("Notifications from {0}: {1}", name, level.label(c.bell.ofAccount))
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            tr("Couldn't change the notifications: {0}", com.streamtube.app.ui.describe(e))
-                        }
-                        actions.toast(said)
+        BellMenu(channelId, name, open, { open = false })
+    }
+}
+
+/**
+ * The subscribe button of a video. Once subscribed it shows how the bell of the channel stands, and a tap opens its
+ * menu, with unsubscribing at the end: like YouTube's, so a tap on the bell never unsubscribes.
+ */
+@Composable
+fun SubscribeBell(channelId: String, name: String, subscribed: Boolean, onToggle: () -> Unit, compact: Boolean = false) {
+    if (!hasBell(channelId)) return SubscribeButton(subscribed, onToggle, compact)
+    val c = LocalContainer.current
+    val levels by c.bell.levels.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        SubscribeButton(subscribed, { if (subscribed) open = true else onToggle() }, compact, (c.bell.level(channelId, levels) ?: BellLevel.Some).icon)
+        BellMenu(channelId, name, open, { open = false }, onUnsubscribe = onToggle)
+    }
+}
+
+@Composable
+private fun BellMenu(channelId: String, name: String, open: Boolean, onClose: () -> Unit, onUnsubscribe: (() -> Unit)? = null) {
+    val c = LocalContainer.current
+    val actions = LocalActions.current
+    val levels by c.bell.levels.collectAsState()
+    val now = c.bell.level(channelId, levels)
+    // the account's bell may stand otherwise than it did last time
+    LaunchedEffect(open) { if (open) c.scope.launch { c.bell.learn(channelId) } }
+    DropdownMenu(open, onClose) {
+        for (level in BellLevel.entries) DropdownMenuItem(
+            { Text(level.label(c.bell.ofAccount)) },
+            {
+                onClose()
+                if (level != now) c.scope.launch {
+                    val said = try {
+                        c.bell.setLevel(channelId, level)
+                        if (level == BellLevel.None) tr("No notifications from {0}", name) else tr("Notifications from {0}: {1}", name, level.label(c.bell.ofAccount))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        tr("Couldn't change the notifications: {0}", com.streamtube.app.ui.describe(e))
                     }
-                },
-                leadingIcon = { Icon(level.icon, null) },
-                trailingIcon = if (level == now) ({ Icon(Lucide.Check, null, Modifier.size(18.dp)) }) else null,
-            )
-        }
+                    actions.toast(said)
+                }
+            },
+            leadingIcon = { Icon(level.icon, null) },
+            trailingIcon = if (level == now) ({ Icon(Lucide.Check, null, Modifier.size(18.dp)) }) else null,
+        )
+        if (onUnsubscribe != null) DropdownMenuItem({ Text(tr("Unsubscribe")) }, { onClose(); onUnsubscribe() }, leadingIcon = { Icon(Lucide.X, null) })
     }
 }

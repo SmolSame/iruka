@@ -1,5 +1,11 @@
 package com.streamtube.app.ui.components
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.ui.platform.LocalContext
 import com.streamtube.app.i18n.tr
 import com.streamtube.app.ui.icons.Lucide
 import androidx.compose.animation.core.LinearEasing
@@ -34,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -161,7 +168,29 @@ fun Chip(label: String, selected: Boolean, leading: ImageVector? = null, onClick
 
 @Composable
 fun ErrorState(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    if (onRetry != null) RetryWhenOnline(onRetry)
     StateMessage(Lucide.CloudOff, tr("Something went wrong"), message, modifier, if (onRetry != null) tr("Retry") else null, onRetry)
+}
+
+/** Where something failed without a connection: tries once more by itself when the connection is back. */
+@Composable
+fun RetryWhenOnline(onRetry: () -> Unit) {
+    val context = LocalContext.current
+    val retry by rememberUpdatedState(onRetry)
+    DisposableEffect(Unit) {
+        val net = context.getSystemService(ConnectivityManager::class.java)
+        fun online(caps: NetworkCapabilities?) = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        // online already: the connection is not what failed
+        if (net == null || online(net.getNetworkCapabilities(net.activeNetwork))) return@DisposableEffect onDispose { }
+        var waiting = true
+        val watch = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (waiting && online(caps)) { waiting = false; retry() }
+            }
+        }
+        net.registerDefaultNetworkCallback(watch, Handler(Looper.getMainLooper()))
+        onDispose { waiting = false; net.unregisterNetworkCallback(watch) }
+    }
 }
 
 @Composable

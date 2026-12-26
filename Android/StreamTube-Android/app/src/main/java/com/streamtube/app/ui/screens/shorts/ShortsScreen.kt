@@ -96,7 +96,8 @@ import com.streamtube.app.ui.components.Avatar
 import com.streamtube.app.ui.components.ErrorState
 import com.streamtube.app.ui.components.OnNearEnd
 import com.streamtube.app.ui.components.StateMessage
-import com.streamtube.app.ui.components.SubscribeButton
+import com.streamtube.app.ui.components.SubscribeBell
+import com.streamtube.app.ui.components.channelId
 import com.streamtube.app.ui.screens.watch.VideoSurface
 import androidx.compose.ui.platform.LocalResources
 import com.streamtube.app.ui.theme.OverVideoTheme
@@ -578,7 +579,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
                 }
                 Spacer(Modifier.width(10.dp))
                 details?.let { d ->
-                    SubscribeButton(subscribed, {
+                    SubscribeBell(d.channelUrl.channelId(), d.channelName, subscribed, {
                         scope.launch { c.engagement.subscribe(d.channelUrl, d.channelName, d.channelAvatar, !subscribed)?.let { actions.toast(it) } }
                     }, compact = true)
                 }
