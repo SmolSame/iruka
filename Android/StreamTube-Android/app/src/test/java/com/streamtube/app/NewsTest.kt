@@ -49,4 +49,12 @@ class NewsTest {
         // Notes for a version that isn't installed yet stay hidden.
         assertTrue(News.parse(text, "0.1.0").all { it.version == "0.1.0" })
     }
+
+    @Test fun anUpdateOverSeveralVersionsTellsOfAllOfThem() {
+        val file = """{"versions":[${listOf("0.3.0", "0.2.2", "0.2.1", "0.2.0").joinToString(",") { """{"version":"$it","date":"2026-12-27","items":[{"icon":"zap","on":["android"],"en":["a","b"],"vi":["a","b"]}]}""" }}]}"""
+        assertEquals(listOf("0.2.2", "0.2.1"), News.ahead(file, "0.2.0", "0.2.2").map { it.version })
+        assertEquals(listOf("0.3.0"), News.ahead(file, "0.2.2-debug", "0.3.0").map { it.version })
+        // a page from the network that is no what's new file
+        assertTrue(News.ahead("404: Not Found", "0.2.0", "0.3.0").isEmpty())
+    }
 }

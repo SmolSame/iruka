@@ -14,11 +14,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -70,6 +72,8 @@ data class AppSettings(
     val motion: String = "full",
     val waterBar: Boolean = true,
     val ambientMode: Boolean = true,
+    /** The accent colour comes from the video that is open. */
+    val filmColours: Boolean = false,
     /** How much film is fetched ahead: "short", "medium" or "long". */
     val buffer: String = "medium",
     /** Size of loaded thumbnails: "small", "medium" or "sharp". */
@@ -125,6 +129,8 @@ data class AppSettings(
     val forceOriginalAudio: Boolean = true,
     val captionsByDefault: Boolean = false,
     val captionLanguage: String = "",
+    /** Captions are translated into this where a video has none in it; "" for never. */
+    val captionTranslate: String = "",
     val captionScale: Float = 1f,
     val captionBackground: Boolean = true,
     val seekbarThumbnails: Boolean = true,
@@ -134,6 +140,13 @@ data class AppSettings(
     val controlsTimeoutSec: Int = 3,
     val showTitleInPlayer: Boolean = true,
     val miniPlayerStyle: String = "youtube",
+    // Notifications and rooms
+    /** The bell in the top bar, and the looking for new videos it needs. */
+    val bell: Boolean = true,
+    /** New ones are notifications of the phone too. */
+    val bellNotices: Boolean = true,
+    /** What the others of a room to watch together in see. */
+    val roomName: String = "",
     // Swipe controls
     val swipeBrightness: Boolean = true,
     val swipeVolume: Boolean = true,
@@ -196,6 +209,7 @@ object K {
     val motion = stringPreferencesKey("motion")
     val waterBar = booleanPreferencesKey("water_bar")
     val ambientMode = booleanPreferencesKey("ambient_mode")
+    val filmColours = booleanPreferencesKey("film_colours")
     val buffer = stringPreferencesKey("buffer")
     val thumbs = stringPreferencesKey("thumbs")
     val roundedThumbnails = booleanPreferencesKey("rounded_thumbnails")
@@ -243,7 +257,11 @@ object K {
     val forceOriginalAudio = booleanPreferencesKey("force_original_audio")
     val captionsByDefault = booleanPreferencesKey("captions_default")
     val captionLanguage = stringPreferencesKey("caption_language")
+    val captionTranslate = stringPreferencesKey("caption_translate")
     val captionScale = floatPreferencesKey("caption_scale")
+    val bell = booleanPreferencesKey("bell")
+    val bellNotices = booleanPreferencesKey("bell_notices")
+    val roomName = stringPreferencesKey("room_name")
     val captionBackground = booleanPreferencesKey("caption_background")
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
     val progressWhenHidden = booleanPreferencesKey("progress_when_hidden")
@@ -318,6 +336,7 @@ fun Preferences.toSettings(): AppSettings {
         motion = this[K.motion] ?: d.motion,
         waterBar = this[K.waterBar] ?: d.waterBar,
         ambientMode = this[K.ambientMode] ?: d.ambientMode,
+        filmColours = this[K.filmColours] ?: d.filmColours,
         buffer = this[K.buffer] ?: d.buffer,
         thumbs = this[K.thumbs] ?: d.thumbs,
         accent = this[K.accent] ?: d.accent,
@@ -366,7 +385,11 @@ fun Preferences.toSettings(): AppSettings {
         forceOriginalAudio = this[K.forceOriginalAudio] ?: d.forceOriginalAudio,
         captionsByDefault = this[K.captionsByDefault] ?: d.captionsByDefault,
         captionLanguage = this[K.captionLanguage] ?: d.captionLanguage,
+        captionTranslate = this[K.captionTranslate] ?: d.captionTranslate,
         captionScale = this[K.captionScale] ?: d.captionScale,
+        bell = this[K.bell] ?: d.bell,
+        bellNotices = this[K.bellNotices] ?: d.bellNotices,
+        roomName = this[K.roomName] ?: d.roomName,
         captionBackground = this[K.captionBackground] ?: d.captionBackground,
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,
         progressWhenHidden = this[K.progressWhenHidden] ?: d.progressWhenHidden,
@@ -420,16 +443,19 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
 
     val current: AppSettings get() = settings.value
 
+    /** Off the main thread: the store runs each change where it was asked for, and one that waits there holds up all others. */
+    private suspend fun write(change: (MutablePreferences) -> Unit) { withContext(Dispatchers.IO) { store.edit { change(it) } } }
+
     suspend fun <T> set(key: Preferences.Key<T>, value: T) {
-        store.edit { it[key] = value }
+        write { it[key] = value }
     }
 
     suspend fun edit(block: (MutablePreferences) -> Unit) {
-        store.edit { block(it) }
+        write { block(it) }
     }
 
     /** Chooses a theme, which also ends the two old switches that stood for one. */
-    suspend fun setTheme(id: String) = store.edit { it[K.theme] = id; it.remove(K.amoled); it.remove(K.dynamicColor) }.let { }
+    suspend fun setTheme(id: String) = write { it[K.theme] = id; it.remove(K.amoled); it.remove(K.dynamicColor) }.let { }
 
     suspend fun setSbAction(category: SbCategory, action: SegmentAction) {
         val m = current.sbActions.toMutableMap().apply { put(category.key, action) }
@@ -441,14 +467,14 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setChannelSpeed(channelUrl: String, speed: Float) = set(K.speedFor(channelUrl), speed)
 
     suspend fun resetAll() {
-        store.edit { it.clear() }
+        write { it.clear() }
     }
 
     /** All stored preferences, for a full backup. */
     suspend fun snapshot(): Map<String, Any> = store.data.first().asMap().mapKeys { it.key.name }
 
     suspend fun restore(values: Map<String, Any?>) {
-        store.edit { prefs ->
+        write { prefs ->
             for ((name, v) in values) {
                 when (v) {
                     is Boolean -> prefs[booleanPreferencesKey(name)] = v

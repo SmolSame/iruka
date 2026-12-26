@@ -129,6 +129,8 @@ class ScreensTest {
         override fun openAccount() { opened += "account" }
         override fun openDownloads() { opened += "downloads" }
         override fun openSubscriptionsManager() { opened += "subs" }
+        override fun openBell() { opened += "bell" }
+        override fun openRoom() { opened += "room" }
         override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) { opened += "menu:${video.id}" }
         override fun share(title: String, url: String) {}
         override fun openUrl(url: String) {}

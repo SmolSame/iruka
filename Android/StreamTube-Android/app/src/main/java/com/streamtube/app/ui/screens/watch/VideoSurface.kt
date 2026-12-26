@@ -20,6 +20,8 @@ fun VideoSurface(
     captionScale: Float = 1f,
     captionBackground: Boolean = true,
     showCaptions: Boolean = true,
+    /** A translated line, shown in place of the video's own captions. */
+    caption: String? = null,
     /** The view the film is drawn in, for a look at its colours. */
     onFilm: (android.view.TextureView?) -> Unit = {},
 ) {
@@ -35,6 +37,10 @@ fun VideoSurface(
             if (view.player !== player) view.player = player
             view.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             view.subtitleView?.apply {
+                if (caption != null || tag != null) {
+                    setCues(if (caption == null) emptyList() else listOf(androidx.media3.common.text.Cue.Builder().setText(caption).build()))
+                    tag = caption
+                }
                 // WebVTT lines count from the very bottom; keep them off the edge.
                 setPadding(0, 0, 0, (10 * resources.displayMetrics.density).toInt())
                 visibility = if (showCaptions) android.view.View.VISIBLE else android.view.View.INVISIBLE

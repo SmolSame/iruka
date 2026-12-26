@@ -108,6 +108,8 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable(chat.videoId) { mutableStateOf("") }
+    var picking by rememberSaveable(chat.videoId) { mutableStateOf(false) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     // New messages arrive at the bottom; follow them unless the user scrolled up to read.
     val newest = st.messages.lastOrNull()?.id
@@ -131,6 +133,9 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
                 }
             }
         }
+        if (picking && signedIn != null) EmojiPicker(
+            st.emojis, onLocked = { actions.toast(tr("Only members of this channel can send it")) },
+        ) { if (draft.length + it.length <= 200) draft += it }
         Row(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding().imePadding().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -149,6 +154,10 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
                         }
                     }
                 }
+                IconButton(onClick = {
+                    picking = !picking
+                    if (picking) { keyboard?.hide(); chat.askEmojis() }
+                }) { Icon(Lucide.Smile, tr("Emojis"), tint = if (picking) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current) }
                 TextField(
                     value = draft, onValueChange = { if (it.length <= 200) draft = it },
                     placeholder = { Text(tr("Chat…")) }, singleLine = true, shape = RoundedCornerShape(24.dp),

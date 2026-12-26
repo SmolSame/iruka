@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import com.streamtube.app.ui.components.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,13 +42,18 @@ import androidx.compose.ui.unit.dp
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.components.Avatar
+import com.streamtube.app.data.BellLevel
+import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.BackTopBar
+import com.streamtube.app.ui.components.BellButton
+import com.streamtube.app.ui.components.ChipRow
+import com.streamtube.app.ui.components.label
 import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.components.SubscribeButton
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.launch
 
-/** Every subscribed channel, with search, sort and unsubscribe. */
+/** Every subscribed channel, with search, sort, its bell and unsubscribe. */
 @Composable
 fun ChannelsScreen() {
     val c = LocalContainer.current
@@ -57,6 +63,10 @@ fun ChannelsScreen() {
     var sort by rememberSaveable { mutableStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val bells = LocalSettings.current.bell
+    val levels by c.bell.levels.collectAsState()
+    var only by rememberSaveable { mutableStateOf<BellLevel?>(null) }
+    LaunchedEffect(bells) { if (bells) c.bell.learnAll() }
     val sorts = listOf("A–Z", tr("Most recently subscribed"), tr("Oldest first"))
 
     Column(Modifier.fillMaxSize()) {
@@ -73,9 +83,16 @@ fun ChannelsScreen() {
         }
         SearchField(query, tr("Search subscriptions")) { query = it }
         val list = subs
-        val shown = remember(list, query, sort) {
+        if (bells && !list.isNullOrEmpty()) {
+            val choices = listOf(null) + BellLevel.entries
+            ChipRow(
+                choices.map { l -> (l?.label(c.bell.ofAccount) ?: tr("Every channel")) + "  " + list.count { l == null || c.bell.level(it.channelId, levels) == l } },
+                choices.indexOf(only), { only = choices[it] }, Modifier.padding(vertical = 4.dp),
+            )
+        }
+        val shown = remember(list, query, sort, only, if (only == null) null else levels) {
             val q = query.trim().lowercase()
-            val f = list.orEmpty().filter { q.isEmpty() || it.name.lowercase().contains(q) }
+            val f = list.orEmpty().filter { (q.isEmpty() || it.name.lowercase().contains(q)) && (only == null || c.bell.level(it.channelId, levels) == only) }
             when (sort) {
                 1 -> f.sortedByDescending { it.subscribedAt }
                 2 -> f.sortedBy { it.subscribedAt }
@@ -98,7 +115,7 @@ fun ChannelsScreen() {
                         Avatar(s.avatar, 44.dp)
                         Spacer(Modifier.width(14.dp))
                         Text(s.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(8.dp))
+                        BellButton(s.channelId, s.name)
                         SubscribeButton(true, {
                             scope.launch { c.library.unsubscribe(s.channelUrl) }
                             actions.toast(tr("Unsubscribed from {0}", s.name), tr("Undo")) {

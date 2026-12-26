@@ -90,7 +90,7 @@ data class Look(
     /** For the things that go from one place to another. */
     fun <T> glide(ms: Int = 360): AnimationSpec<T> = if (moves) tween(if (lively) ms else ms * 3 / 5, easing = GlideEasing) else snap()
 
-    fun <T> spring(stiffness: Float, damping: Float): AnimationSpec<T> =
+    fun <T> spring(stiffness: Float, damping: Float): androidx.compose.animation.core.FiniteAnimationSpec<T> =
         if (moves) spring(dampingRatio = if (lively) damping else 1f, stiffness = stiffness) else snap()
 
     companion object {

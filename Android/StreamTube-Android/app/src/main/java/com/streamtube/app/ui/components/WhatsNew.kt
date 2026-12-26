@@ -37,26 +37,31 @@ internal val NEWS_ICONS: Map<String, ImageVector> = mapOf(
     "smartphone" to Lucide.MonitorSmartphone, "sparkles" to Lucide.Sparkles, "thumbs-down" to Lucide.ThumbsDown, "tv" to Lucide.Tv, "users" to Lucide.UsersRound, "zap" to Lucide.Zap,
 )
 
-/** What the newest [count] of [versions] brought. */
+/** What the newest [count] of [versions] brought; [since], the version that was updated, makes it one list. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WhatsNewSheet(versions: List<NewsVersion>, count: Int, onAll: () -> Unit, onDismiss: () -> Unit) {
+fun WhatsNewSheet(versions: List<NewsVersion>, count: Int, since: String?, onAll: () -> Unit, onDismiss: () -> Unit) {
     val newest = versions.firstOrNull() ?: return
     val p = Iruka.pal
-    val vietnamese = LocalConfiguration.current.locales[0].language == "vi"
+    val several = since != null && count in 2..versions.size
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(
-            tr("What's new in Iruka {0}", newest.version), Modifier.padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 14.dp),
+            if (several) tr("Everything new since Iruka {0}", since.orEmpty()) else tr("What's new in Iruka {0}", newest.version), Modifier.padding(start = 22.dp, end = 22.dp, top = 6.dp),
             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
         )
+        Text(
+            if (several) tr("{0} versions, up to {1}", count, newest.version) else newest.date, Modifier.padding(start = 22.dp, end = 22.dp, top = 2.dp, bottom = 14.dp),
+            style = MaterialTheme.typography.bodySmall, color = p.text3,
+        )
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            versions.take(count).forEachIndexed { n, v ->
+            if (several) NewsList(versions.take(count))
+            else versions.take(count).forEachIndexed { n, v ->
                 // The newest one is named by the title.
                 if (n > 0) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Iruka ${v.version}", style = MaterialTheme.typography.labelLarge, color = p.text2)
                     Box(Modifier.weight(1f).height(1.dp).background(p.text.copy(alpha = 0.12f)))
                 }
-                v.items.forEach { NewsRow(it, vietnamese) }
+                NewsList(listOf(v))
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -67,8 +72,17 @@ fun WhatsNewSheet(versions: List<NewsVersion>, count: Int, onAll: () -> Unit, on
     }
 }
 
+/** What [versions] brought, one below the other. With several, each says which one it came with. */
 @Composable
-private fun NewsRow(item: NewsItem, vietnamese: Boolean) {
+fun NewsList(versions: List<NewsVersion>) {
+    val vietnamese = LocalConfiguration.current.locales[0].language == "vi"
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        for (v in versions) for (item in v.items) NewsRow(item, vietnamese, v.version.takeIf { versions.size > 1 })
+    }
+}
+
+@Composable
+private fun NewsRow(item: NewsItem, vietnamese: Boolean, version: String?) {
     val p = Iruka.pal
     val (title, text) = if (vietnamese) item.vi else item.en
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -76,7 +90,10 @@ private fun NewsRow(item: NewsItem, vietnamese: Boolean) {
             Icon(NEWS_ICONS[item.icon] ?: Lucide.Sparkles, null, Modifier.size(21.dp), tint = p.accent)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (version != null) Text(version, style = MaterialTheme.typography.labelSmall, color = p.text3)
+            }
             Text(text, style = MaterialTheme.typography.bodyMedium, color = p.text2)
         }
     }

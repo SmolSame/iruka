@@ -39,6 +39,8 @@ data class AppRelease(
     val apkUrl: String,
     val apkSize: Long,
     val sha256: String?,
+    /** What this version and those that were skipped on the way to it bring. */
+    val news: List<NewsVersion> = emptyList(),
 )
 
 sealed interface UpdateState {
@@ -180,8 +182,15 @@ class AppUpdater(
         }
         newestRelease(body, BuildConfig.VERSION_NAME)?.let { (release, sumsUrl) ->
             if (release.sha256 == null && sumsUrl != null) release.copy(sha256 = fetchSha256FromSums(sumsUrl, release.apkName)) else release
-        }
+        }?.let { it.copy(news = fetchNews(it)) }
     }
+
+    /** The changes as that version tells them, in the interface's language. */
+    private fun fetchNews(release: AppRelease): List<NewsVersion> = runCatching {
+        val req = Request.Builder().url("https://raw.githubusercontent.com/$REPO/${release.tag}/whats-new/whats-new.json").header("User-Agent", Http.BROWSER_UA).build()
+        val text = Http.client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body.string() else "" }
+        News.ahead(text, BuildConfig.VERSION_NAME, release.version)
+    }.getOrDefault(emptyList())
 
     private fun fetchSha256FromSums(sumsUrl: String, targetName: String): String? = runCatching {
         val req = Request.Builder().url(sumsUrl).header("User-Agent", Http.BROWSER_UA).build()

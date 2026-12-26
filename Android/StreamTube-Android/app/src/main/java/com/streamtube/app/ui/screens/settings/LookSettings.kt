@@ -63,6 +63,7 @@ internal fun lookItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
             val own = paletteOf(s.copy(accent = 0L), isSystemInDarkTheme(), LocalContext.current).accent
             AccentPicker(ACCENTS, s.accent, own) { e.set(K.accent, it) }
         })
+        add(PrefItem.Toggle("Colors from the video", "The accent color follows the video you watch", "The accent color stays the one you chose", s.filmColours, icon = Lucide.Palette) { e.set(K.filmColours, it) })
         add(PrefItem.Slide("Water behind the page", "Soft colours and swells behind everything, for the glass to bend", s.wash, 100, "%", Lucide.WavesHorizontal) { e.set(K.wash, it) })
         add(PrefItem.Group("Glass"))
         add(PrefItem.Toggle("Liquid glass", if (DRAWS_GLASS) "Bars, buttons, boxes and menus are glass that bends what lies behind it" else "Bars, buttons, boxes and menus look like glass. Bending needs Android 13", "Bars, buttons, boxes and menus are plain", s.glass, icon = Lucide.Droplets) { e.set(K.glass, it) })
@@ -93,7 +94,7 @@ internal fun lookItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
 }
 
 private val LOOK = listOf(
-    K.accent, K.glass, K.glassClear, K.glassBlur, K.glassBend, K.glassRim, K.glassRainbow, K.wash, K.motion, K.waterBar, K.ambientMode, K.corners,
+    K.accent, K.filmColours, K.glass, K.glassClear, K.glassBlur, K.glassBend, K.glassRim, K.glassRainbow, K.wash, K.motion, K.waterBar, K.ambientMode, K.corners,
 )
 
 /** Glass, motion, water bar, ambient light, buffer, thumbnails and previews of the three presets. */

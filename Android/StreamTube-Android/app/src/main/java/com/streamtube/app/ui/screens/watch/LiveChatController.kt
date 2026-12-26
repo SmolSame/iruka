@@ -4,6 +4,7 @@ import com.streamtube.app.i18n.tr
 import com.streamtube.app.AppContainer
 import com.streamtube.app.data.innertube.ChatMessage
 import com.streamtube.app.data.innertube.ChatTokens
+import com.streamtube.app.data.innertube.EmojiGroup
 import com.streamtube.app.data.innertube.LiveChat
 import com.streamtube.app.ui.describe
 import kotlinx.coroutines.CancellationException
@@ -23,6 +24,8 @@ data class LiveChatState(
     val unavailable: Boolean = false,
     val error: String? = null,
     val sending: Boolean = false,
+    /** The channel's emojis and YouTube's; null until they were asked for. */
+    val emojis: List<EmojiGroup>? = null,
 )
 
 /** Reads a live stream's chat while it is open on the watch page, and sends to it. */
@@ -100,6 +103,23 @@ class LiveChatController(
 
     fun stop() { job?.cancel() }
 
+    private var asking: Job? = null
+
+    /** Asks for the emojis of this chat, once. They come only with a browser sign-in. */
+    fun askEmojis() {
+        if (_state.value.emojis != null || asking?.isActive == true) return
+        asking = scope.launch {
+            val groups = try {
+                c.account.webAuth()?.let { auth -> (tokens ?: LiveChat.tokens(videoId, auth))?.let { LiveChat.emojis(it.top, auth) } }.orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            _state.update { it.copy(emojis = groups) }
+        }
+    }
+
     /** Sends [text]; returns an error message, or null when YouTube took it. */
     suspend fun send(text: String): String? {
         _state.update { it.copy(sending = true) }
@@ -115,7 +135,7 @@ class LiveChatController(
                     ?: fresh?.let { f -> runCatching { LiveChat.poll(f.top, web).sendParams }.getOrNull() }
             }
             val channelId = channelId() ?: return "Couldn't find the stream's channel"
-            c.account.sendLiveChat(channelId, videoId, text.trim(), sendParams); null
+            c.account.sendLiveChat(channelId, videoId, text.trim(), sendParams, _state.value.emojis.orEmpty().flatMap { it.emojis }); null
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             e.message?.takeIf { it.length < 200 } ?: describe(e)
         } finally {

@@ -215,6 +215,13 @@ private fun generalItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
             context.getString(R.string.settings_rounded), context.getString(R.string.settings_rounded_on), context.getString(R.string.settings_rounded_off),
             s.roundedThumbnails, icon = Lucide.SquareRoundCorner,
         ) { e.set(K.roundedThumbnails, it) },
+        PrefItem.Group("Notifications"),
+        PrefItem.Toggle("Notifications", "A bell in the top bar for the channels you follow", "No bell in the top bar", s.bell, icon = Lucide.Bell) { e.set(K.bell, it) },
+        PrefItem.Action("Who may notify you", "All, some or nothing, for each channel you subscribe to", Lucide.BellRing, enabled = s.bell) { e.actions.openSubscriptionsManager() },
+        PrefItem.Toggle(
+            "Show them on the phone", "Iruka looks every half hour while it is closed. YouTube then counts them as seen on your other devices too", "New ones wait in the bell",
+            s.bellNotices, enabled = s.bell, icon = Lucide.MonitorSmartphone,
+        ) { e.set(K.bellNotices, it) },
         PrefItem.Group(context.getString(R.string.settings_language_group)),
         PrefItem.Action(
             context.getString(R.string.settings_app_language),
@@ -346,6 +353,11 @@ private fun gestureItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
 private fun captionItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listOf(
     PrefItem.Toggle("Captions on by default", "Captions turn on when a video has them", "Turn captions on from the player", s.captionsByDefault) { e.set(K.captionsByDefault, it) },
     PrefItem.Choice("Preferred language", LANGUAGES.map { if (it.first.isEmpty()) "Same as the app" else it.second }, idx(LANGUAGES, s.captionLanguage), description = "Used when captions turn on automatically. Auto-generated captions are used if no others exist.") { e.set(K.captionLanguage, LANGUAGES[it].first) },
+    run {
+        val last = s.captionTranslate
+        val languages = listOf("" to "Don't translate") + com.streamtube.app.ui.screens.watch.captionLanguages(last)
+        PrefItem.Choice("Translate captions into", languages.map { it.second }, idx(languages, last), description = "Captions in another language are translated by Google as you watch", icon = Lucide.Languages) { e.set(K.captionTranslate, languages[it].first) }
+    },
     floatChoice("Caption size", CAPTION_SIZES, s.captionScale, { if (it == 1f) "100% (default)" else tr("{0}%", (it * 100).toInt()) }) { e.set(K.captionScale, it) },
     PrefItem.Toggle("Caption background", "Captions sit on a dark box", "Captions have an outline and no box", s.captionBackground) { e.set(K.captionBackground, it) },
     PrefItem.Custom("Preview", "") { CaptionPreview(s) },

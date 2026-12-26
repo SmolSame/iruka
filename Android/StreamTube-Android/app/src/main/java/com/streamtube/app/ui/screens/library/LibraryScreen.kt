@@ -156,6 +156,7 @@ fun LibraryScreen() {
                     LibraryLink(Lucide.ThumbsUp, tr("Liked videos"), playlists.firstOrNull { it.id == AppDatabase.LIKED }?.count?.let { Format.videos(LocalResources.current, it.toLong()) }) { actions.openLocalPlaylist(AppDatabase.LIKED) }
                     LibraryLink(Lucide.Download, tr("Downloads"), downloads.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "file" else "files"}" }) { actions.openDownloads() }
                     LibraryLink(Lucide.Tv, tr("Subscriptions"), subs.size.takeIf { it > 0 }?.let { tr("{0} channels", it) }) { actions.openSubscriptionsManager() }
+                    LibraryLink(Lucide.UsersRound, tr("Watch together"), null) { actions.openRoom() }
                     LibraryLink(Lucide.Settings, tr("Settings"), null) { actions.openSettings() }
                 }
             }

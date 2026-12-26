@@ -304,8 +304,9 @@ private fun ChannelHeader(d: ChannelDetails, subscribed: Boolean, blocked: Boole
             }
         }
         Box(Modifier.fillMaxWidth().padding(16.dp)) {
-            Box(Modifier.fillMaxWidth()) {
-                SubscribeButtonWide(subscribed, onSubscribe)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SubscribeButtonWide(subscribed, onSubscribe) }
+                if (subscribed) com.streamtube.app.ui.components.BellButton(d.id, d.name, Modifier.padding(start = 6.dp))
             }
         }
         if (blocked) Text(

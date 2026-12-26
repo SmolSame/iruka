@@ -235,7 +235,7 @@ class AccountRepository(private val store: SecureStore) {
      * first, as youtube.com does, then the TV sign-in, because YouTube answers a sign-in it won't
      * take for chat with "Precondition check failed".
      */
-    suspend fun sendLiveChat(channelId: String, videoId: String, text: String, params: String? = null) {
+    suspend fun sendLiveChat(channelId: String, videoId: String, text: String, params: String? = null, emojis: List<com.streamtube.app.data.innertube.ChatEmoji> = emptyList()) {
         val built = com.streamtube.app.data.innertube.LiveChat.sendParams(channelId, videoId)
         val attempts = buildList<Triple<InnerTube.Client, InnerTubeAuth, String>> {
             webAuth()?.let { w ->
@@ -251,7 +251,7 @@ class AccountRepository(private val store: SecureStore) {
                 InnerTube.call("live_chat/send_message", client, auth) {
                     put("params", p)
                     put("clientMessageId", "st" + System.nanoTime().toString(16))
-                    putJsonObject("richMessage") { putJsonArray("textSegments") { add(buildJsonObject { put("text", text) }) } }
+                    putJsonObject("richMessage") { put("textSegments", com.streamtube.app.data.innertube.LiveChat.segments(text, emojis)) }
                 }
             } catch (e: InnerTube.ApiException) {
                 if (e.status in 400..403) { last = e; continue }

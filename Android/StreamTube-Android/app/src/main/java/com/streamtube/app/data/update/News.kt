@@ -36,7 +36,11 @@ class News(private val context: Context) {
     /** How many versions the open page tells about; 0 while it is closed. */
     val shown: StateFlow<Int> = _shown.asStateFlow()
 
-    fun open(count: Int = 1) { _shown.value = count }
+    /** The version that was here before the last update. */
+    val before: String? get() = kept.getString(HAD, null)
+
+    /** The page about the last update, or about this version where there was none. */
+    fun open(count: Int = before?.let { since(versions, it) }?.coerceAtLeast(1) ?: 1) { _shown.value = count }
     fun close() { _shown.value = 0 }
 
     /** Opens the page if the app was updated since the last start. */
@@ -45,7 +49,7 @@ class News(private val context: Context) {
         val seen = kept.getString(SEEN, null) ?: if (updatedBefore()) BEFORE else now
         if (kept.getString(SEEN, null) != now) kept.edit().putString(SEEN, now).apply()
         val count = since(versions, seen)
-        if (count > 0) open(count)
+        if (count > 0) { kept.edit().putString(HAD, seen).apply(); open(count) }
     }
 
     /** Versions before this page left no note; Android knows whether this is their update. */
@@ -55,6 +59,7 @@ class News(private val context: Context) {
 
     companion object {
         private const val SEEN = "seen"
+        private const val HAD = "had"
         /** The last version without this page. */
         private const val BEFORE = "0.1.0"
         private val json = Json { ignoreUnknownKeys = true }
@@ -64,6 +69,10 @@ class News(private val context: Context) {
         internal fun parse(text: String, current: String): List<NewsVersion> = json.decodeFromString<NewsFile>(text).versions
             .map { v -> v.copy(items = v.items.filter { "android" in it.platforms }) }
             .filter { it.items.isNotEmpty() && !AppUpdater.isNewer(it.version, plain(current)) }
+
+        /** What the versions after [had] bring, up to [newest], from the what's new file of that one. */
+        internal fun ahead(text: String, had: String, newest: String): List<NewsVersion> =
+            runCatching { parse(text, newest).filter { AppUpdater.isNewer(it.version, plain(had)) } }.getOrDefault(emptyList())
 
         /** How many of [versions] came after [seen]. */
         internal fun since(versions: List<NewsVersion>, seen: String): Int = versions.takeWhile { AppUpdater.isNewer(it.version, seen) }.size

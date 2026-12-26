@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         if (!link.isNullOrBlank()) lifecycleScope.launch { links.emit(link) }
         if (intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)) lifecycleScope.launch { openPlayer.emit(Unit) }
         if (intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)) container.updater.openFromNotice()
+        if (intent.getBooleanExtra(EXTRA_OPEN_BELL, false)) container.panel.value = AppPanel.Bell
         if (intent.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false)) lifecycleScope.launch { openDownloads.emit(Unit) }
     }
 
@@ -296,6 +297,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         const val EXTRA_OPEN_PLAYER = "open_player"
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
         const val EXTRA_OPEN_UPDATE = "open_update"
+        const val EXTRA_OPEN_BELL = "open_bell"
         private const val ACTION_PIP = "com.streamtube.app.PIP_CONTROL"
         private const val EXTRA_PIP_CONTROL = "control"
     }

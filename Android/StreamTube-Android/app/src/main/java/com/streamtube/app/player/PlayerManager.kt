@@ -75,6 +75,8 @@ data class PlayerState(
     val selectedAudio: String? = null,
     val captions: List<TrackOption> = emptyList(),
     val selectedCaption: String? = null,
+    /** The language the captions on screen are translated into, instead of [selectedCaption]. */
+    val translatedTo: String? = null,
     val segments: List<Segment> = emptyList(),
     val skipPrompt: Segment? = null,
     val aspectRatio: Float = 16f / 9f,
@@ -145,11 +147,42 @@ class PlayerManager(
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
 
+    private val _caption = MutableStateFlow<String?>(null)
+    /** The translated line to show now; the video's own captions are the player's. */
+    val caption: StateFlow<String?> = _caption.asStateFlow()
+    private var translateJob: Job? = null
+    private var translated: List<CaptionLine> = emptyList()
+    /** The captions of a film that was just opened are still to be chosen. */
+    private var pendingTranslation = false
+
     private val _events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<PlayerEvent> = _events
 
     /** Set by the activity: while in picture-in-picture the app counts as visible. */
     @Volatile var inPictureInPicture = false
+
+    /** Counts what was done to the film by hand: started, stopped, moved, changed. A room to watch together in goes by it. */
+    var moves = 0L
+        private set
+    /** Above 0 while the app itself moves the player. */
+    private var quiet = 0
+    /** Paused by the phone (a call, headphones pulled out, the sleep timer), not by hand. */
+    var rests = false
+        private set
+    /** Another player leads: nothing skips or follows a film by itself then. */
+    var led = false
+    /** A little faster or slower than the chosen speed, to come level with the others of a room. */
+    private var pace = 1f
+    /** Faster for as long as a finger rests on the film. */
+    private var heldSpeed: Float? = null
+
+    /** What [block] does to the player was not done by hand. */
+    fun <T> quietly(block: () -> T): T {
+        quiet++
+        try { return block() } finally { quiet-- }
+    }
+
+    private fun moved() { if (quiet == 0) moves++ }
 
     private var loadJob: Job? = null
     /** Counts loads, so a slow answer for a video that was left can't replace the one playing now. */
@@ -173,7 +206,13 @@ class PlayerManager(
                 }
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) moved()
+                rests = !playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+            }
+
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) moved()
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) reporter?.seeked(seconds(newPosition.positionMs))
             }
 
@@ -210,7 +249,7 @@ class PlayerManager(
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-                _state.update { it.copy(speed = playbackParameters.speed) }
+                if (pace == 1f && heldSpeed == null) _state.update { it.copy(speed = playbackParameters.speed) }
             }
 
             override fun onPlayerError(error: PlaybackException) = handleError(error)
@@ -229,7 +268,7 @@ class PlayerManager(
                 savePosition()
                 val s = settings.current
                 if (!inPictureInPicture && !s.backgroundPlay && player.isPlaying) {
-                    player.pause()
+                    rest()
                 } else if (!inPictureInPicture && s.backgroundPlay) {
                     // Drop video decoding while playing in the background so audio stays smooth and saves battery.
                     trackSelector.parameters = trackSelector.buildUponParameters()
@@ -283,6 +322,8 @@ class PlayerManager(
 
     /** Plays a downloaded file. Details (comments, related) still load from YouTube when online. */
     fun playOffline(video: VideoItem, uri: android.net.Uri) {
+        moved()
+        pace = 1f
         cancelAutoplay()
         savePosition()
         finishReport()
@@ -291,6 +332,8 @@ class PlayerManager(
         skippedThisView = mutableSetOf()
         recordedHistory = false
         pendingQualityApply = false
+        pendingTranslation = false
+        stopTranslation()
         errorRetries = 0
         val stub = VideoDetails(
             id = video.id, title = video.title, description = "", descriptionIsHtml = false,
@@ -318,10 +361,10 @@ class PlayerManager(
         player.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(uri).setMediaId(video.id).setMediaMetadata(meta).build())
         applyRepeat()
         player.prepare()
-        player.playWhenReady = true
+        quietly { player.playWhenReady = true }
         loadJob = scope.launch {
             val start = library.resumePosition(video.id).takeIf { it > 5_000 }
-            if (start != null) player.seekTo(start)
+            if (start != null) quietly { player.seekTo(start) }
             // Fill in description, chapters and comments when the network allows it.
             runCatching { yt.video(video.id) }.onSuccess { d ->
                 if (_state.value.current?.id == video.id) _state.update {
@@ -332,6 +375,8 @@ class PlayerManager(
     }
 
     private fun load(video: VideoItem, startMs: Long?) {
+        moved()
+        pace = 1f
         cancelAutoplay()
         savePosition()
         // A retry of the same video goes on with the same report.
@@ -342,7 +387,9 @@ class PlayerManager(
         recordedHistory = false
         errorRetries = 0
         pendingQualityApply = true
+        stopTranslation()
         val s = settings.current
+        pendingTranslation = s.captionsByDefault && s.captionTranslate.isNotEmpty()
         _state.update {
             it.copy(
                 current = video, details = null, loading = true, error = null, ended = false, offline = false,
@@ -391,7 +438,7 @@ class PlayerManager(
         player.setMediaSource(source, startMs)
         applyRepeat()
         player.prepare()
-        player.playWhenReady = true
+        quietly { player.playWhenReady = true }
         _state.update { it.copy(loading = false) }
     }
 
@@ -408,7 +455,34 @@ class PlayerManager(
     private suspend fun applySpeed(channelUrl: String) {
         val s = settings.current
         val speed = (if (s.rememberSpeedPerChannel) settings.channelSpeed(channelUrl) else null) ?: s.defaultSpeed
-        player.setPlaybackSpeed(speed)
+        speedTo(speed)
+    }
+
+    private fun speedTo(speed: Float) {
+        _state.update { it.copy(speed = speed) }
+        if (heldSpeed == null) player.setPlaybackSpeed(speed * pace)
+    }
+
+    /** Plays at [by] times the chosen speed, in steps too small to hear. */
+    fun nudge(by: Float) {
+        val to = Math.round(by * 50) / 50f
+        if (to == pace || heldSpeed != null) return
+        pace = to
+        player.setPlaybackSpeed(_state.value.speed * to)
+    }
+
+    /** Plays at [speed] until it is called with null. */
+    fun holdSpeed(speed: Float?) {
+        heldSpeed = speed
+        player.setPlaybackSpeed(speed ?: (_state.value.speed * pace))
+    }
+
+    /** As the room has it: nobody chose this speed for the channel. */
+    fun setRoomSpeed(speed: Float) { if (heldSpeed == null) speedTo(speed) }
+
+    private fun rest() {
+        quietly { player.pause() }
+        rests = true
     }
 
     fun retry() {
@@ -506,7 +580,7 @@ class PlayerManager(
             applyRepeat()
             return
         }
-        if (s.loop) return
+        if (s.loop || led) return
         // A queue or playlist goes straight on; Up next counts down first, like YouTube, and can be cancelled.
         if (s.queueIndex < s.queue.lastIndex) { next(); return }
         if (!settings.current.autoplayNext || s.upNext == null) return
@@ -537,7 +611,8 @@ class PlayerManager(
     }
 
     fun setSpeed(speed: Float) {
-        player.setPlaybackSpeed(speed)
+        moved()
+        speedTo(speed)
         val ch = _state.value.details?.channelUrl
         if (settings.current.rememberSpeedPerChannel && !ch.isNullOrBlank()) scope.launch { settings.setChannelSpeed(ch, speed) }
     }
@@ -560,8 +635,10 @@ class PlayerManager(
         val playing = player.playWhenReady
         _state.update { it.copy(audioOnly = audioOnly) }
         pendingQualityApply = true
-        prepare(d, pos)
-        player.playWhenReady = playing
+        quietly {
+            prepare(d, pos)
+            player.playWhenReady = playing
+        }
     }
 
     fun setSleepTimer(minutes: Int) {
@@ -571,6 +648,9 @@ class PlayerManager(
     }
 
     fun stop() {
+        moved()
+        pace = 1f
+        stopTranslation()
         cancelAutoplay()
         savePosition()
         finishReport()
@@ -664,6 +744,10 @@ class PlayerManager(
             pendingQualityApply = false
             applyQuality(_state.value.selectedQuality, remember = false)
         }
+        if (pendingTranslation && audio.isNotEmpty()) {
+            pendingTranslation = false
+            translateCaptions(settings.current.captionTranslate, remember = false)
+        }
     }
 
     private fun audioLabel(f: Format): String {
@@ -702,8 +786,47 @@ class PlayerManager(
         )
     }
 
+    /** Shows captions in [to]: the video's own where it has some, else translated. */
+    fun translateCaptions(to: String, remember: Boolean = true) {
+        val d = _state.value.details ?: return
+        if (remember) scope.launch { settings.set(K.captionTranslate, to) }
+        if (d.isLive) return
+        Translate.own(d.captions, to)?.let { own ->
+            val track = _state.value.captions.let { all -> all.firstOrNull { it.label == own.label } ?: all.firstOrNull { it.language.equals(own.language, ignoreCase = true) } }
+            if (track != null) { selectCaption(track.id); return }
+        }
+        val from = Translate.source(d.captions) ?: return
+        selectCaption(null)
+        _state.update { it.copy(translatedTo = to) }
+        translateJob = scope.launch {
+            val shower = launch {
+                while (true) {
+                    val line = Translate.at(translated, player.currentPosition)
+                    if (_caption.value != line) _caption.value = line
+                    delay(if (player.isPlaying) 100 else 400)
+                }
+            }
+            try {
+                Translate.run(d.id, from, to, player.currentPosition) { translated = it }
+            } catch (e: java.io.IOException) {
+                shower.cancel()
+                stopTranslation()
+                _events.tryEmit(PlayerEvent.Message(tr("Couldn't translate the subtitles")))
+            }
+        }
+    }
+
+    private fun stopTranslation() {
+        translateJob?.cancel()
+        translateJob = null
+        translated = emptyList()
+        _caption.value = null
+        if (_state.value.translatedTo != null) _state.update { it.copy(translatedTo = null) }
+    }
+
     /** [id] null turns captions off. */
     fun selectCaption(id: String?) {
+        stopTranslation()
         val p = trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (id == null) {
             p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -752,11 +875,11 @@ class PlayerManager(
             if (pos < seg.startMs || pos >= seg.endMs - 300) continue
             if (seg.uuid in skippedThisView) continue
             when (action) {
-                SegmentAction.Skip -> {
+                SegmentAction.Skip -> if (!led) {
                     skippedThisView += seg.uuid
                     val dur = player.duration
                     val target = if (dur != C.TIME_UNSET && seg.endMs >= dur - 500) dur else seg.endMs
-                    player.seekTo(target)
+                    quietly { player.seekTo(target) }
                     if (s.sbShowToast) _events.tryEmit(PlayerEvent.Skipped(seg, pos))
                     scope.launch { sponsorBlock.reportSkip(s.sbServer, seg.uuid) }
                     return
@@ -782,7 +905,7 @@ class PlayerManager(
                     if (System.currentTimeMillis() - lastSavedAt > 5_000) savePosition()
                 }
                 if (st.sleepAt in 1..System.currentTimeMillis()) {
-                    player.pause()
+                    rest()
                     _state.update { it.copy(sleepAt = 0) }
                     _events.tryEmit(PlayerEvent.Message(tr("Sleep timer: playback paused")))
                 }

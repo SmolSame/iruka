@@ -24,6 +24,8 @@ interface AppActions {
     fun openAccount()
     fun openDownloads()
     fun openSubscriptionsManager()
+    fun openBell()
+    fun openRoom()
     fun showVideoMenu(video: VideoItem, playlistId: Long? = null, fromHistory: Boolean = false)
     fun share(title: String, url: String)
     fun openUrl(url: String)

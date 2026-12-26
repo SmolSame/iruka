@@ -37,8 +37,8 @@ android {
         applicationId = "io.github.smolsame.iruka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.2.3"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -46,6 +46,8 @@ android {
     sourceSets["main"].assets.srcDir(rootProject.file("../../whats-new"))
     // Words common in titles, for telling what a blocked keyword stands for; shared as well.
     sourceSets["main"].assets.srcDir(rootProject.file("../../topics"))
+    // The ordinary emojis by group, for writing in a live chat; shared as well.
+    sourceSets["main"].assets.srcDir(rootProject.file("../../emoji"))
 
     signingConfigs {
         create("release") {
@@ -117,6 +119,8 @@ android {
             }
         }
     }
+    // the rooms' library for every kind of phone, packed small
+    packaging { jniLibs { useLegacyPackaging = true } }
     lint {
         abortOnError = false
         checkReleaseBuilds = true

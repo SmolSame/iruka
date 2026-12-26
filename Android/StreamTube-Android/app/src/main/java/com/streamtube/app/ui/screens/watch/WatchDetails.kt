@@ -83,6 +83,7 @@ import com.streamtube.app.data.model.VideoDetails
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
+import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.look.Iruka
 import com.streamtube.app.ui.look.slab
@@ -212,6 +213,11 @@ fun WatchDetails(
                     }
                 }
                 item { ActionPill(Lucide.Share2, tr("Share")) { actions.share(v.title, v.url) } }
+                item {
+                    val room by LocalContainer.current.together.state.collectAsState()
+                    val inside = room.stage != com.streamtube.app.data.together.RoomStage.Out
+                    ActionPill(Lucide.UsersRound, if (inside && room.room.people.isNotEmpty()) tr("Room of {0}", room.room.people.size) else tr("Watch together"), selected = inside) { actions.openRoom() }
+                }
                 if (!v.isLive) item { ActionPill(Lucide.Download, tr("Download"), onClick = onDownload) }
                 item { ActionPill(Lucide.ListPlus, tr("Save"), onClick = onSave) }
                 item {

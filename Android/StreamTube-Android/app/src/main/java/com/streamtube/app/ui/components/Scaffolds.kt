@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -149,16 +150,17 @@ val LocalBottomSpace = staticCompositionLocalOf { 0.dp }
 
 /** "Iruka" as the desktop app writes it. */
 @Composable
-fun AppLogo(modifier: Modifier = Modifier, size: Int = 26) {
+fun AppLogo(modifier: Modifier = Modifier, size: Int = 26, name: Boolean = true) {
     val p = Iruka.pal
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.ic_logo_mark), null, Modifier.size(size.dp))
+        if (!name) return@Row
         Spacer(Modifier.width(8.dp))
-        val name = stringResource(R.string.app_name)
+        val word = stringResource(R.string.app_name)
         Text(
             buildAnnotatedString {
-                append(name.dropLast(2))
-                withStyle(SpanStyle(color = p.accent)) { append(name.takeLast(2)) }
+                append(word.dropLast(2))
+                withStyle(SpanStyle(color = p.accent)) { append(word.takeLast(2)) }
             },
             fontSize = (size * 0.7f).sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.3).sp, color = p.text, maxLines = 1,
         )
@@ -174,16 +176,41 @@ fun BarButton(icon: ImageVector, name: String, modifier: Modifier = Modifier, ti
     ) { Icon(icon, name, Modifier.size(21.dp), tint = tint) }
 }
 
+/** A small number on the corner of a button, while there is something to count. */
+@Composable
+fun Badged(count: Int, content: @Composable () -> Unit) {
+    val p = Iruka.pal
+    Box {
+        content()
+        androidx.compose.animation.AnimatedVisibility(
+            count > 0, Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 3.dp),
+            enter = androidx.compose.animation.scaleIn(Iruka.look.spring(420f, 0.5f)) + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut(),
+        ) {
+            // the number stays while it shrinks away
+            val shown = remember { mutableIntStateOf(count) }
+            if (count > 0) shown.intValue = count
+            Box(Modifier.drawBehind { drawRoundRect(p.accent, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2)) }.height(16.dp).widthIn(min = 16.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                Text(if (shown.intValue > 9) "9+" else "${shown.intValue}", color = p.onAccent, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
 /** Top bar of the four main tabs, the desktop's three pieces of glass: the name, search and settings. */
 @Composable
 fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
     val actions = LocalActions.current
     val p = Iruka.pal
+    val c = LocalContainer.current
+    val room by c.together.state.collectAsState()
+    val inRoom = room.stage != com.streamtube.app.data.together.RoomStage.Out
+    // the search box keeps its room on a narrow phone
+    val crowded = inRoom && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 420
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp).height(44.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.fillMaxHeight().glass().padding(start = 11.dp, end = 15.dp), contentAlignment = Alignment.Center) { AppLogo() }
+        Box(Modifier.fillMaxHeight().glass().padding(start = 11.dp, end = if (crowded) 11.dp else 15.dp), contentAlignment = Alignment.Center) { AppLogo(name = !crowded) }
         Row(
             Modifier.weight(1f).fillMaxHeight().glass().pressable(onClick = { actions.openSearch() }, sink = 0.97f, corner = 22.dp).padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +220,12 @@ fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
         }
         Row(Modifier.fillMaxHeight().glass(), verticalAlignment = Alignment.CenterVertically) {
             extraActions()
-            val updater = LocalContainer.current.updater
+            if (inRoom) Badged(if (room.waiting.isNotEmpty()) room.waiting.size else 0) { BarButton(Lucide.UsersRound, tr("Watch together"), tint = p.accent) { actions.openRoom() } }
+            if (com.streamtube.app.ui.LocalSettings.current.bell) {
+                val bell by c.bell.state.collectAsState()
+                Badged(bell.unseen) { BarButton(Lucide.Bell, tr("Notifications")) { actions.openBell() } }
+            }
+            val updater = c.updater
             val update by updater.state.collectAsState()
             if (update is UpdateState.Available || update is UpdateState.ReadyToInstall) BarButton(Lucide.Sparkles, tr("New update available"), tint = p.accent) { updater.openDialog() }
             BarButton(Lucide.Settings, stringResource(R.string.action_settings)) { actions.openSettings() }

@@ -184,6 +184,7 @@ fun PlayerSheet(
     val vm: WatchViewModel = viewModel { WatchViewModel(c) }
     val state by manager.state.collectAsState()
     val current = state.current ?: return
+    val caption by manager.caption.collectAsState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     var showSettings by remember { mutableStateOf(false) }
@@ -522,7 +523,7 @@ fun PlayerSheet(
                                 },
                                 zoom = zoom,
                                 captionScale = settings.captionScale, captionBackground = settings.captionBackground,
-                                showCaptions = p > 0.5f,
+                                showCaptions = p > 0.5f, caption = caption,
                                 onFilm = { film[0] = it },
                             )
                         }

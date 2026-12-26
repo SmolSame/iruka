@@ -40,6 +40,7 @@ import com.streamtube.app.ui.look.Shallows
 import com.streamtube.app.ui.look.inkOn
 import com.streamtube.app.ui.look.mix
 import com.streamtube.app.ui.look.themeOf
+import com.streamtube.app.ui.look.wearing
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.Font
@@ -163,7 +164,7 @@ private val NavBarDarkScrim = 0x661B1B1B
 
 @Composable
 @Suppress("DEPRECATION")
-fun StreamTubeTheme(settings: AppSettings, content: @Composable () -> Unit) {
+fun StreamTubeTheme(settings: AppSettings, film: Color? = null, content: @Composable () -> Unit) = CompositionLocalProvider(LocalFilm provides film) {
     val dark = isAppDark(settings)
     // The app theme can differ from the system one (for example Dark in a light
     // system), so the status and navigation bar icons and the navigation bar scrim
@@ -211,15 +212,20 @@ fun StatusBarOverVideo(settings: AppSettings, overVideo: Boolean, navBarToo: Boo
     }
 }
 
+/** The colour of the video that is open, where the accent is to come from it. */
+private val LocalFilm = androidx.compose.runtime.compositionLocalOf<Color?> { null }
+
 @Composable
 private fun AppColors(settings: AppSettings, dark: Boolean, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     // Over a video the colours are dark whatever the theme is.
-    val palette = remember(settings.theme, settings.accent, systemDark, dark) {
+    val film = LocalFilm.current
+    val palette = remember(settings.theme, settings.accent, systemDark, dark, film) {
         val own = paletteOf(settings, systemDark, context)
-        if (own.dark == dark) own
+        val fits = if (own.dark == dark) own
         else paletteOf(settings.copy(theme = if (settings.theme in listOf("wallpaper", "sea")) settings.theme else if (dark) "deep-sea" else "shallows"), dark, context)
+        if (film == null) fits else fits.wearing(film)
     }
     val still = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     val look = remember(settings, still) { Look.of(settings, still) }

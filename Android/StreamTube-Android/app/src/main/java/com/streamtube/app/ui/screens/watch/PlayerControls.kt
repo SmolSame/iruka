@@ -195,11 +195,11 @@ fun PlayerControls(
                                 pendingTap?.cancel()
                                 latestHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                 holding = true
-                                manager.player.setPlaybackSpeed(s.holdSpeed)
+                                manager.holdSpeed(s.holdSpeed)
                                 visible = false
                                 waitForUpOrCancellation()
                                 holding = false
-                                manager.player.setPlaybackSpeed(latestState.speed.takeIf { it != s.holdSpeed } ?: 1f)
+                                manager.holdSpeed(null)
                             }
                             return@awaitEachGesture
                         }

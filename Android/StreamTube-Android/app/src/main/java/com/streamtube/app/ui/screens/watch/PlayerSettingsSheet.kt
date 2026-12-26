@@ -47,7 +47,7 @@ import com.streamtube.app.i18n.tr
 import com.streamtube.app.ui.components.pressable
 import com.streamtube.app.util.speed
 
-private enum class Page { Main, Quality, Speed, Captions, Audio, Sleep }
+private enum class Page { Main, Quality, Speed, Captions, Translate, Audio, Sleep }
 
 /** The player's gear menu: quality, speed, captions, audio track, loop, sleep timer... */
 @Composable
@@ -88,7 +88,7 @@ fun PlayerSettingsSheet(
                         }
                         if (!state.audioOnly && state.qualities.isNotEmpty()) MenuRow(Lucide.SlidersHorizontal, tr("Quality"), qualityLabel, isLandscape) { page = Page.Quality }
                         if (state.current?.isLive != true) MenuRow(Lucide.Gauge, tr("Playback speed"), if (state.speed == 1f) tr("Normal") else Format.speed(state.speed), isLandscape) { page = Page.Speed }
-                        MenuRow(Lucide.Captions, tr("Captions"), state.captions.firstOrNull { it.id == state.selectedCaption }?.label ?: if (state.captions.isEmpty()) tr("Unavailable") else tr("Off"), isLandscape) {
+                        MenuRow(Lucide.Captions, tr("Captions"), state.translatedTo?.let { captionLanguageName(it) } ?: state.captions.firstOrNull { it.id == state.selectedCaption }?.label ?: if (state.captions.isEmpty()) tr("Unavailable") else tr("Off"), isLandscape) {
                             if (state.captions.isNotEmpty()) page = Page.Captions
                         }
                         if (state.audioTracks.size > 1) MenuRow(Lucide.Volume2, tr("Audio track"), state.audioTracks.firstOrNull { it.id == state.selectedAudio }?.label ?: tr("Default"), isLandscape) { page = Page.Audio }
@@ -125,8 +125,15 @@ fun PlayerSettingsSheet(
                     }
                     Page.Captions -> {
                         Header(tr("Captions"), isLandscape) { page = Page.Main }
-                        Choice(tr("Off"), null, state.selectedCaption == null, isLandscape) { manager.selectCaption(null); onDismiss() }
+                        Choice(tr("Off"), null, state.selectedCaption == null && state.translatedTo == null, isLandscape) { manager.selectCaption(null); onDismiss() }
                         state.captions.forEach { c -> Choice(c.label, null, state.selectedCaption == c.id, isLandscape) { manager.selectCaption(c.id); onDismiss() } }
+                        if (state.current?.isLive != true && !state.offline) MenuRow(Lucide.Languages, tr("Translate into"), state.translatedTo?.let { captionLanguageName(it) }.orEmpty(), isLandscape) { page = Page.Translate }
+                    }
+                    Page.Translate -> {
+                        Header(tr("Translate into"), isLandscape) { page = Page.Captions }
+                        val last = com.streamtube.app.ui.LocalSettings.current.captionTranslate
+                        val languages = remember { captionLanguages(last) }
+                        languages.forEach { (code, name) -> Choice(name, null, state.translatedTo == code, isLandscape) { manager.translateCaptions(code); onDismiss() } }
                     }
                     Page.Audio -> {
                         Header(tr("Audio track"), isLandscape) { page = Page.Main }
@@ -143,6 +150,20 @@ fun PlayerSettingsSheet(
         }
     }
 }
+
+/** Languages captions can be translated into: the last one chosen and the phone's own first, the rest by name. */
+internal fun captionLanguages(last: String): List<Pair<String, String>> {
+    val own = java.util.Locale.getDefault().language
+    val first = listOf(last, own, "en").filter { it.isNotEmpty() }.distinct()
+    return (first + (TRANSLATED - first.toSet()).sortedBy { captionLanguageName(it).lowercase() }).map { it to captionLanguageName(it) }
+}
+
+internal fun captionLanguageName(code: String): String = java.util.Locale.forLanguageTag(code).let { l -> l.getDisplayName(l).replaceFirstChar { it.titlecase(l) } }
+
+private val TRANSLATED = listOf(
+    "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fil", "fr", "he", "hi", "hr", "hu", "id", "it", "ja", "ko", "ms",
+    "nl", "no", "pl", "pt", "ro", "ru", "sk", "sr", "sv", "ta", "te", "th", "tr", "uk", "ur", "vi", "zh-CN", "zh-TW",
+)
 
 @Composable
 private fun Header(title: String, compact: Boolean = false, onBack: () -> Unit) {

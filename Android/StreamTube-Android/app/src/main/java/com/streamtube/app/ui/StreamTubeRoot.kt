@@ -78,6 +78,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.streamtube.app.AppContainer
+import com.streamtube.app.AppPanel
+import com.streamtube.app.data.together.RoomEvent
+import com.streamtube.app.ui.components.BellSheet
+import com.streamtube.app.ui.components.RoomSheet
 import com.streamtube.app.data.ResolvedLink
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerEvent
@@ -145,7 +149,8 @@ private data class Tab(val route: Any, val label: Int, val icon: ImageVector)
 @Composable
 fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<String>, openPlayer: Flow<Unit>, openDownloads: Flow<Unit>) {
     val settings by container.settings.settings.collectAsState()
-    StreamTubeTheme(settings) {
+    val filmColour by container.filmColour.colour.collectAsState()
+    StreamTubeTheme(settings, filmColour) {
         val context = LocalContext.current
         val nav = rememberNavController()
         val screenWidth = LocalConfiguration.current.screenWidthDp
@@ -201,6 +206,8 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 override fun openHistory() { nav.navigate(HistoryRoute) }
                 override fun openAccount() { collapsePlayer(); nav.navigate(AccountRoute) { launchSingleTop = true } }
                 override fun openDownloads() { collapsePlayer(); nav.navigate(DownloadsRoute) }
+                override fun openBell() { container.panel.value = AppPanel.Bell }
+                override fun openRoom() { container.panel.value = AppPanel.Room }
                 override fun openSubscriptionsManager() { nav.navigate(ChannelsRoute) }
                 override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) { menuFor = MenuTarget(video, playlistId, fromHistory) }
                 override fun share(title: String, url: String) {
@@ -248,6 +255,19 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 }
             }
         }
+        LaunchedEffect(Unit) {
+            container.together.events.collect { e ->
+                when (e) {
+                    is RoomEvent.Message -> actions.toast(e.text)
+                    is RoomEvent.Knock -> launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        val r = snackbar.showSnackbar(tr("{0} wants to watch with you", e.person.name), tr("Let in"), duration = SnackbarDuration.Long)
+                        if (r == SnackbarResult.ActionPerformed) container.together.admit(e.person.id)
+                    }
+                    RoomEvent.Opened -> { sheet.panel = null; launch { sheet.expand() } }
+                }
+            }
+        }
         val hasPlayer = playerState.current != null
         LaunchedEffect(hasPlayer) {
             if (hasPlayer) {
@@ -277,7 +297,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         CompositionLocalProvider(LocalContainer provides container, LocalSettings provides settings, LocalActions provides actions, LocalTabReselect provides reselect) {
             if (hooks.isInPictureInPicture && hasPlayer) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    VideoSurface(manager.player, Modifier.fillMaxSize(), captionScale = settings.captionScale * 0.8f, captionBackground = settings.captionBackground)
+                    VideoSurface(manager.player, Modifier.fillMaxSize(), captionScale = settings.captionScale * 0.8f, captionBackground = settings.captionBackground, caption = manager.caption.collectAsState().value)
                 }
                 return@CompositionLocalProvider
             }
@@ -437,7 +457,14 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             saveFor?.let { v -> SaveToPlaylistSheet(v) { saveFor = null } }
             downloadFor?.let { v -> DownloadDialog(v) { downloadFor = null } }
 
-            if (news > 0) WhatsNewSheet(container.news.versions, news, onAll = { container.news.open(Int.MAX_VALUE) }, onDismiss = { container.news.close() })
+            val panel by container.panel.collectAsState()
+            when (panel) {
+                AppPanel.Bell -> BellSheet { container.panel.value = null }
+                AppPanel.Room -> RoomSheet { container.panel.value = null }
+                null -> Unit
+            }
+
+            if (news > 0) WhatsNewSheet(container.news.versions, news, container.news.before, onAll = { container.news.open(Int.MAX_VALUE) }, onDismiss = { container.news.close() })
             else if (showUpdateDialog) {
                 AppUpdateDialog(
                     state = updateState,
@@ -478,7 +505,11 @@ private fun AppUpdateDialog(
             Column {
                 if (release != null) {
                     Text(tr("Iruka {0} is available.", release.version), style = MaterialTheme.typography.bodyMedium)
-                    if (release.notes.isNotBlank()) {
+                    if (release.news.isNotEmpty()) {
+                        if (release.news.size > 1) Text(tr("Everything new since Iruka {0}", com.streamtube.app.BuildConfig.VERSION_NAME.removeSuffix("-debug")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(14.dp))
+                        com.streamtube.app.ui.components.NewsList(release.news)
+                    } else if (release.notes.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             com.streamtube.app.data.update.AppUpdater.plainNotes(release.notes),
