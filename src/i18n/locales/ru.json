@@ -1223,5 +1223,19 @@
   "No channel here": "Здесь нет каналов",
   "Asking YouTube…": "Запрашиваем YouTube…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "Это колокольчики вашего аккаунта YouTube, поэтому изменения действуют и на телефоне",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka сама следит за этими каналами, пока работает, максимум за 40"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka сама следит за этими каналами, пока работает, максимум за 40",
+  "{0} seconds back or forward": "На {0} секунд назад или вперёд",
+  "Jump to a tenth of the video": "Перейти к десятой части видео",
+  "Hold for {0}x speed": "Удерживайте для скорости {0}x",
+  "Subtitles on or off": "Включить или выключить субтитры",
+  "Fullscreen": "Полный экран",
+  "Repeat between two points": "Повтор между двумя точками",
+  "Next or previous video": "Следующее или предыдущее видео",
+  "Everywhere": "Везде",
+  "Open a copied YouTube link": "Открыть скопированную ссылку YouTube",
+  "Reopen closed tab": "Открыть закрытую вкладку",
+  "Switch tabs": "Переключение вкладок",
+  "Keyboard shortcuts": "Горячие клавиши",
+  "There is no YouTube link in the clipboard": "В буфере обмена нет ссылки YouTube",
+  "Press ? to see them at any time": "Нажмите ?, чтобы увидеть их в любой момент"
 }

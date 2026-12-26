@@ -1223,5 +1223,19 @@
   "No channel here": "Burada kanal yok",
   "Asking YouTube…": "YouTube'a soruluyor…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "Bunlar YouTube hesabınızın zilleri, buradaki değişiklik telefonunuzda da geçerli olur",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka açıkken bu kanallara kendisi bakar, en çok 40 kanal"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka açıkken bu kanallara kendisi bakar, en çok 40 kanal",
+  "{0} seconds back or forward": "{0} saniye geri veya ileri",
+  "Jump to a tenth of the video": "Videonun onda birine atla",
+  "Hold for {0}x speed": "{0}x hız için basılı tut",
+  "Subtitles on or off": "Altyazıları aç veya kapat",
+  "Fullscreen": "Tam ekran",
+  "Repeat between two points": "İki nokta arasında tekrarla",
+  "Next or previous video": "Sonraki veya önceki video",
+  "Everywhere": "Her yerde",
+  "Open a copied YouTube link": "Kopyalanan YouTube bağlantısını aç",
+  "Reopen closed tab": "Kapatılan sekmeyi yeniden aç",
+  "Switch tabs": "Sekme değiştir",
+  "Keyboard shortcuts": "Klavye kısayolları",
+  "There is no YouTube link in the clipboard": "Panoda YouTube bağlantısı yok",
+  "Press ? to see them at any time": "Dilediğiniz zaman görmek için ? tuşuna basın"
 }

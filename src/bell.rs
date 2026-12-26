@@ -130,7 +130,16 @@ async fn look_at_account(cx: &mut AsyncApp) {
     if new == 0 || !popups {
         return;
     }
-    let Ok(notes) = blocking(account_notes).await else { return };
+    let Ok(notes) = blocking(account_notes).await else {
+        // the next look tells about them
+        cx.update(|cx| {
+            let bell = cx.default_global::<Bell>();
+            if bell.turn == turn {
+                bell.counted = Some(count - new);
+            }
+        });
+        return;
+    };
     cx.update(|cx| {
         let hide_shorts = store::settings_snapshot().hide_shorts;
         let bell = cx.default_global::<Bell>();

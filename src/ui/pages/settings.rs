@@ -1715,6 +1715,7 @@ impl SettingsPage {
             .child(row("What's new", "What changed in each version", pill("whats-new", Some("sparkles"), "Open", cx).on_click(|_, window, cx| {
                 crate::ui::app::open_dialog(crate::ui::app::whats_new(), window, cx)
             }), cx))
+            .child(row("Keyboard shortcuts", "Press ? to see them at any time", pill("keys", Some("keyboard"), "Open", cx).on_click(|_, window, cx| crate::ui::app::open_keys(window, cx)), cx))
             .child(row("Tell me about new versions", "Looks at startup and every few hours while Iruka is open", switch("upd-auto", s.check_updates, |s, v| s.check_updates = v, cx), cx))
             .child(row("Delete downloaded installer after update", "Frees disk space once the update finishes installing", switch("upd-del", s.delete_installer_after_update, |s, v| s.delete_installer_after_update = v, cx), cx))
             .child(row("Releases", "Changelog and downloads on GitHub", pill("upd-page", Some("external-link"), "Open", cx).on_click(|_, _, _| {

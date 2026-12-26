@@ -18,6 +18,7 @@ Thumbs.db
 
 # Android build outputs and signing keys (stored in GitHub Secrets for CI)
 Android/StreamTube-Android/.gradle/
+Android/StreamTube-Android/.kotlin/
 Android/StreamTube-Android/**/build/
 Android/StreamTube-Android/local.properties
 Android/StreamTube-Android/keystore/

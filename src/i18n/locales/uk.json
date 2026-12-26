@@ -1223,5 +1223,19 @@
   "No channel here": "Тут немає каналів",
   "Asking YouTube…": "Запитуємо YouTube…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "Це дзвіночки вашого облікового запису YouTube, тож зміна діє й на телефоні",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka сама стежить за цими каналами, поки працює, щонайбільше за 40"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka сама стежить за цими каналами, поки працює, щонайбільше за 40",
+  "{0} seconds back or forward": "На {0} секунд назад або вперед",
+  "Jump to a tenth of the video": "Перейти до десятої частини відео",
+  "Hold for {0}x speed": "Утримуйте для швидкості {0}x",
+  "Subtitles on or off": "Увімкнути або вимкнути субтитри",
+  "Fullscreen": "На весь екран",
+  "Repeat between two points": "Повтор між двома точками",
+  "Next or previous video": "Наступне або попереднє відео",
+  "Everywhere": "Усюди",
+  "Open a copied YouTube link": "Відкрити скопійоване посилання YouTube",
+  "Reopen closed tab": "Відкрити закриту вкладку",
+  "Switch tabs": "Перемикання вкладок",
+  "Keyboard shortcuts": "Гарячі клавіші",
+  "There is no YouTube link in the clipboard": "У буфері обміну немає посилання YouTube",
+  "Press ? to see them at any time": "Натисніть ?, щоб побачити їх будь-коли"
 }

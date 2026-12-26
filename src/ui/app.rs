@@ -11,8 +11,10 @@ use crate::store;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 mod bell;
+mod keys;
 mod together;
 pub use bell::{open_bell, open_bells};
+pub use keys::open_keys;
 
 // ───────────────────────── routes ─────────────────────────
 
@@ -582,6 +584,8 @@ pub enum Dialog {
     WhatsNew { count: usize, since: Option<String> },
     /// which of the channels tell of what they do
     Bells,
+    /// the keyboard shortcuts
+    Keys,
 }
 
 /// State of the TV device-code sign-in shown in the sign-in dialog.
@@ -1455,6 +1459,8 @@ pub struct AppView {
     /// Tabs opened in the background from the current tab, so the next one goes
     /// after them, in the order they were opened, like a browser: (tab id, count)
     bg_opened: (u64, usize),
+    /// Where the tabs that were closed were, the last one at the end
+    closed: Vec<Route>,
     independent_tab_playback: bool,
     pub route: Route,
     /// space is down: released quickly it toggles pause, held it plays at 2x
@@ -1885,6 +1891,7 @@ impl AppView {
             active_tab,
             next_tab_id,
             bg_opened: (0, 0),
+            closed: Vec::new(),
             independent_tab_playback,
             had_mini_video: false,
             route: start,
@@ -2668,6 +2675,7 @@ impl AppView {
             self.switch_tab(to, window, cx);
         }
         let tab = self.tabs.remove(index);
+        self.keep_closed(&tab, cx);
         let closed_video = tab.playback.as_ref().map(|(id, ..)| id.clone());
         let had_own_player = tab.player.is_some();
         if let Some(player) = tab.player {
@@ -3436,6 +3444,10 @@ impl AppView {
                     self.new_tab(Route::Home, true, window, cx);
                     return;
                 }
+                "t" if m.shift => {
+                    self.reopen_tab(window, cx);
+                    return;
+                }
                 "w" if !m.shift && self.tabs.len() > 1 => {
                     self.close_tab(self.active_tab, window, cx);
                     return;
@@ -3535,7 +3547,22 @@ impl AppView {
             self.forward(window, cx);
             return;
         }
-        if m.control && (k == "l" || k == "k") || k == "/" {
+        // typing in a text field (chat, filters, channel search...) isn't a shortcut
+        let typing = window.focused(cx).is_some_and(|f| f != self.focus);
+        if !typing && (k == "?" || ev.keystroke.key_char.as_deref() == Some("?")) {
+            // later: the dialog updates this view again
+            window.defer(cx, open_keys);
+            return;
+        }
+        if m.control && !m.alt && !typing && k == "v" && !m.shift {
+            self.paste_link(window, cx);
+            return;
+        }
+        if m.control && !m.alt && !typing && k == "c" && m.shift {
+            self.copy_link_here(cx);
+            return;
+        }
+        if m.control && (k == "l" || k == "k") || k == "/" && !typing {
             let fh = self.search.read(cx).focus_handle(cx);
             window.focus(&fh, cx);
             return;
@@ -3563,8 +3590,7 @@ impl AppView {
                 }
             }
         }
-        // typing in a text field (chat, filters, channel search...) isn't a shortcut
-        if window.focused(cx).map(|f| f != self.focus).unwrap_or(false) {
+        if typing {
             return;
         }
         // scrolling from the keyboard: PageUp/PageDown everywhere; the arrows,
@@ -3679,6 +3705,10 @@ impl AppView {
                 }
                 ("x", true) => {
                     pl.ab_clear(cx);
+                    true
+                }
+                ("s", false) if !held => {
+                    pl.screenshot(cx);
                     true
                 }
                 // aspect ratio: Original, Auto, Zoom to fill, Stretch, 21:9...
@@ -4770,7 +4800,7 @@ impl AppView {
         let p = pal(cx);
         let d = self.dialog.as_ref()?;
         let wide = matches!(d, Dialog::SignIn | Dialog::WebSignIn);
-        let hero = matches!(d, Dialog::Update | Dialog::WhatsNew { .. } | Dialog::Bells);
+        let hero = matches!(d, Dialog::Update | Dialog::WhatsNew { .. } | Dialog::Bells | Dialog::Keys);
         let body: AnyElement = match d {
             Dialog::SignIn => self.render_sign_in(cx),
             Dialog::WebSignIn => self.render_web_sign_in(cx),
@@ -4965,6 +4995,7 @@ impl AppView {
             Dialog::Update => self.render_update(cx),
             Dialog::WhatsNew { count, since } => self.render_whats_new(*count, since.as_deref(), cx),
             Dialog::Bells => self.render_bells(cx),
+            Dialog::Keys => self.render_keys(cx),
             Dialog::Confirm { title, body, confirm, .. } => div()
                 .flex()
                 .flex_col()

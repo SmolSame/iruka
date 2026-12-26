@@ -1223,5 +1223,19 @@
   "No channel here": "Không có kênh nào ở đây",
   "Asking YouTube…": "Đang hỏi YouTube…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "Đây là chuông của tài khoản YouTube của bạn, nên đổi ở đây thì điện thoại cũng đổi theo",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka tự theo dõi các kênh này khi đang mở, nhiều nhất 40 kênh"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka tự theo dõi các kênh này khi đang mở, nhiều nhất 40 kênh",
+  "{0} seconds back or forward": "Lùi hoặc tới {0} giây",
+  "Jump to a tenth of the video": "Nhảy tới từng phần mười của video",
+  "Hold for {0}x speed": "Giữ để chạy tốc độ {0}x",
+  "Subtitles on or off": "Bật hoặc tắt phụ đề",
+  "Fullscreen": "Toàn màn hình",
+  "Repeat between two points": "Lặp lại giữa hai điểm",
+  "Next or previous video": "Video sau hoặc video trước",
+  "Everywhere": "Ở mọi nơi",
+  "Open a copied YouTube link": "Mở link YouTube vừa copy",
+  "Reopen closed tab": "Mở lại thẻ vừa đóng",
+  "Switch tabs": "Chuyển thẻ",
+  "Keyboard shortcuts": "Phím tắt",
+  "There is no YouTube link in the clipboard": "Chưa copy link YouTube nào",
+  "Press ? to see them at any time": "Bấm ? để xem bất cứ lúc nào"
 }

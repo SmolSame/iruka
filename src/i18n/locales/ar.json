@@ -1223,5 +1223,19 @@
   "No channel here": "لا توجد قنوات هنا",
   "Asking YouTube…": "جارٍ سؤال YouTube…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "هذه أجراس حسابك على YouTube، لذا يسري أي تغيير هنا على هاتفك أيضًا",
-  "Iruka looks after these channels itself while it runs, 40 at most": "يتابع Iruka هذه القنوات بنفسه أثناء تشغيله، بحد أقصى 40 قناة"
+  "Iruka looks after these channels itself while it runs, 40 at most": "يتابع Iruka هذه القنوات بنفسه أثناء تشغيله، بحد أقصى 40 قناة",
+  "{0} seconds back or forward": "{0} ثوانٍ للخلف أو للأمام",
+  "Jump to a tenth of the video": "الانتقال إلى عُشر من الفيديو",
+  "Hold for {0}x speed": "اضغط مطولاً لسرعة {0}x",
+  "Subtitles on or off": "تشغيل الترجمة أو إيقافها",
+  "Fullscreen": "ملء الشاشة",
+  "Repeat between two points": "التكرار بين نقطتين",
+  "Next or previous video": "الفيديو التالي أو السابق",
+  "Everywhere": "في كل مكان",
+  "Open a copied YouTube link": "فتح رابط YouTube منسوخ",
+  "Reopen closed tab": "إعادة فتح علامة التبويب المغلقة",
+  "Switch tabs": "التبديل بين علامات التبويب",
+  "Keyboard shortcuts": "اختصارات لوحة المفاتيح",
+  "There is no YouTube link in the clipboard": "لا يوجد رابط YouTube في الحافظة",
+  "Press ? to see them at any time": "اضغط ? لعرضها في أي وقت"
 }

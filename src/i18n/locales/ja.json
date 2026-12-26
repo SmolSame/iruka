@@ -1223,5 +1223,19 @@
   "No channel here": "ここにチャンネルはありません",
   "Asking YouTube…": "YouTube に問い合わせ中…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "これは YouTube アカウントのベルなので、ここでの変更はスマートフォンにも反映されます",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka の起動中は、これらのチャンネルを Iruka が自分で確認します(最大 40)"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka の起動中は、これらのチャンネルを Iruka が自分で確認します(最大 40)",
+  "{0} seconds back or forward": "{0}秒戻る・進む",
+  "Jump to a tenth of the video": "動画の10分の1ごとに移動",
+  "Hold for {0}x speed": "長押しで{0}倍速",
+  "Subtitles on or off": "字幕のオン・オフ",
+  "Fullscreen": "全画面",
+  "Repeat between two points": "2点間をリピート",
+  "Next or previous video": "次の動画・前の動画",
+  "Everywhere": "どこでも",
+  "Open a copied YouTube link": "コピーしたYouTubeリンクを開く",
+  "Reopen closed tab": "閉じたタブを開き直す",
+  "Switch tabs": "タブを切り替える",
+  "Keyboard shortcuts": "キーボードショートカット",
+  "There is no YouTube link in the clipboard": "クリップボードにYouTubeのリンクがありません",
+  "Press ? to see them at any time": "? を押すといつでも表示できます"
 }

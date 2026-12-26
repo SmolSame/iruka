@@ -1223,5 +1223,19 @@
   "No channel here": "Мұнда арна жоқ",
   "Asking YouTube…": "YouTube-тан сұралуда…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "Бұл — YouTube аккаунтыңыздың қоңыраулары, мұндағы өзгеріс телефоныңызда да күшіне енеді",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka ашық тұрғанда бұл арналарды өзі қарап отырады, ең көбі 40 арна"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka ашық тұрғанда бұл арналарды өзі қарап отырады, ең көбі 40 арна",
+  "{0} seconds back or forward": "{0} секунд артқа немесе алға",
+  "Jump to a tenth of the video": "Бейненің оннан бір бөлігіне өту",
+  "Hold for {0}x speed": "{0}x жылдамдық үшін басып тұрыңыз",
+  "Subtitles on or off": "Субтитрлерді қосу немесе өшіру",
+  "Fullscreen": "Толық экран",
+  "Repeat between two points": "Екі нүкте арасында қайталау",
+  "Next or previous video": "Келесі немесе алдыңғы бейне",
+  "Everywhere": "Барлық жерде",
+  "Open a copied YouTube link": "Көшірілген YouTube сілтемесін ашу",
+  "Reopen closed tab": "Жабылған қойындыны қайта ашу",
+  "Switch tabs": "Қойындыларды ауыстыру",
+  "Keyboard shortcuts": "Пернелер тіркесімдері",
+  "There is no YouTube link in the clipboard": "Алмасу буферінде YouTube сілтемесі жоқ",
+  "Press ? to see them at any time": "Кез келген уақытта көру үшін ? басыңыз"
 }

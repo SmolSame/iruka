@@ -1223,5 +1223,19 @@
   "No channel here": "这里没有频道",
   "Asking YouTube…": "正在询问 YouTube…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "这些是你 YouTube 账号的铃铛，在这里更改后手机上也会生效",
-  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka 运行时会自行查看这些频道，最多 40 个"
+  "Iruka looks after these channels itself while it runs, 40 at most": "Iruka 运行时会自行查看这些频道，最多 40 个",
+  "{0} seconds back or forward": "后退或前进 {0} 秒",
+  "Jump to a tenth of the video": "跳到视频的十分之几处",
+  "Hold for {0}x speed": "按住以 {0} 倍速播放",
+  "Subtitles on or off": "打开或关闭字幕",
+  "Fullscreen": "全屏",
+  "Repeat between two points": "在两点之间循环",
+  "Next or previous video": "下一个或上一个视频",
+  "Everywhere": "任何地方",
+  "Open a copied YouTube link": "打开已复制的 YouTube 链接",
+  "Reopen closed tab": "重新打开关闭的标签页",
+  "Switch tabs": "切换标签页",
+  "Keyboard shortcuts": "键盘快捷键",
+  "There is no YouTube link in the clipboard": "剪贴板中没有 YouTube 链接",
+  "Press ? to see them at any time": "随时按 ? 查看"
 }

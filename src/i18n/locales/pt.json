@@ -1223,5 +1223,19 @@
   "No channel here": "Nenhum canal aqui",
   "Asking YouTube…": "Consultando o YouTube…",
   "These are the bells of your YouTube account, so a change here counts on your phone too": "Estes são os sinos da sua conta do YouTube, então uma mudança aqui também vale no celular",
-  "Iruka looks after these channels itself while it runs, 40 at most": "O Iruka acompanha estes canais por conta própria enquanto está aberto, no máximo 40"
+  "Iruka looks after these channels itself while it runs, 40 at most": "O Iruka acompanha estes canais por conta própria enquanto está aberto, no máximo 40",
+  "{0} seconds back or forward": "{0} segundos para trás ou para a frente",
+  "Jump to a tenth of the video": "Ir para um décimo do vídeo",
+  "Hold for {0}x speed": "Segurar para velocidade {0}x",
+  "Subtitles on or off": "Ativar ou desativar legendas",
+  "Fullscreen": "Tela cheia",
+  "Repeat between two points": "Repetir entre dois pontos",
+  "Next or previous video": "Vídeo seguinte ou anterior",
+  "Everywhere": "Em qualquer lugar",
+  "Open a copied YouTube link": "Abrir um link do YouTube copiado",
+  "Reopen closed tab": "Reabrir a aba fechada",
+  "Switch tabs": "Trocar de aba",
+  "Keyboard shortcuts": "Atalhos de teclado",
+  "There is no YouTube link in the clipboard": "Não há link do YouTube na área de transferência",
+  "Press ? to see them at any time": "Pressione ? para vê-los a qualquer momento"
 }
