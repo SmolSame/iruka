@@ -66,7 +66,8 @@ Android. Trên Linux còn lấy được màu theo [Caelestia](https://github.co
 đã giải mã đi thẳng ra màn hình, không chép qua RAM.
 
 **Trang chủ của chính bạn.** Khi đăng nhập, các tab ở trang chủ là tab YouTube làm cho tài khoản của bạn. Trên máy tính,
-Iruka còn dùng được phiên đăng nhập YouTube có sẵn trong Firefox, Floorp, Zen hoặc LibreWolf. Chưa bấm nút thì nó
+Iruka còn dùng được phiên đăng nhập YouTube có sẵn trong Firefox, Floorp, Zen hoặc LibreWolf. Khi đó trang chủ và
+cột video gợi ý là đúng những gì youtube.com chọn cho bạn. Chưa bấm nút thì nó
 không đụng gì tới trình duyệt.
 
 **Link YouTube mở thẳng ở đây.** Trên Linux, bật *Cài đặt → Chung → Mở link YouTube bằng Iruka*: link bấm trong app chat

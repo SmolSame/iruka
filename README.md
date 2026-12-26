@@ -75,7 +75,8 @@ being copied through memory.
 
 **Your own Home.** Signed in, the tabs over Home are the ones YouTube makes for your account.
 On the computer you can also let Iruka use the YouTube sign-in of a Firefox-family browser
-(Firefox, Floorp, Zen, LibreWolf). It asks nothing of the browser until you press the button.
+(Firefox, Floorp, Zen, LibreWolf). Home and the videos beside a film are then the ones youtube.com
+picks for you. It asks nothing of the browser until you press the button.
 
 **YouTube links open here.** On Linux, *Settings → General → Open YouTube links in Iruka* takes
 links clicked in chats and terminals and passes all others on to your browser. For links inside
@@ -118,7 +119,7 @@ update they show what it brought. Both are in *Settings → About*, where the no
   &nbsp;
   <img src="docs/screenshots/android-search.png" alt="Searching on Android" width="230">
   &nbsp;
-  <img src="docs/screenshots/android-settings.png" alt="Settings on Android" width="230">
+  <img src="docs/screenshots/android-settings.png" alt="Choosing a look on Android" width="230">
 </p>
 
 ## Keyboard
