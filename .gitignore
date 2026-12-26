@@ -21,3 +21,7 @@ Android/StreamTube-Android/.gradle/
 Android/StreamTube-Android/**/build/
 Android/StreamTube-Android/local.properties
 Android/StreamTube-Android/keystore/
+
+# the rooms' library for the phone app (Android/room/build.sh)
+Android/room/target/
+Android/StreamTube-Android/app/src/main/jniLibs/

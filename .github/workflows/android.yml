@@ -10,9 +10,9 @@ on:
         default: false
   push:
     branches: ["main"]
-    paths: ["Android/**", "whats-new/**", "topics/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "whats-new/**", "topics/**", "emoji/**", "src/together/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["Android/**", "whats-new/**", "topics/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "whats-new/**", "topics/**", "emoji/**", "src/together/**", ".github/workflows/android.yml"]
 
 jobs:
   android:
@@ -27,9 +27,25 @@ jobs:
 
       - uses: android-actions/setup-android@v4
         with:
-          packages: platform-tools platforms;android-36 build-tools;36.0.0
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358
 
       - uses: gradle/actions/setup-gradle@v5
+
+      # watching together: the same Rust code as the desktop app
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Android/room
+
+      - name: Build the rooms' library
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          (cd Android/room && cargo test --locked)
+          bash Android/room/build.sh arm64-v8a armeabi-v7a x86_64
 
       - name: Run Android unit tests
         working-directory: Android/StreamTube-Android
@@ -37,7 +53,7 @@ jobs:
           LIVE_SCREENS: ${{ inputs.live_screens || 'false' }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.streamtube.app.AppUpdaterTest" --tests "com.streamtube.app.LibraryDbTest" --tests "com.streamtube.app.LogicTest" --tests "com.streamtube.app.NewFeaturesTest" --tests "com.streamtube.app.ScreensTest" --tests "com.streamtube.app.AccountSyncTest" --tests "com.streamtube.app.LiveChatTest" --tests "com.streamtube.app.EndScreenTest" --tests "com.streamtube.app.LocaleParseTest" --tests "com.streamtube.app.RotationExitTest" --tests "com.streamtube.app.VideoMetadataLocaleTest" --tests "com.streamtube.app.WatchReporterTest" --tests "com.streamtube.app.NewsTest" --tests "com.streamtube.app.TopicsTest" -PliveScreens=$LIVE_SCREENS --no-daemon
+          ./gradlew testDebugUnitTest --tests "com.streamtube.app.AppUpdaterTest" --tests "com.streamtube.app.LibraryDbTest" --tests "com.streamtube.app.LogicTest" --tests "com.streamtube.app.NewFeaturesTest" --tests "com.streamtube.app.ScreensTest" --tests "com.streamtube.app.AccountSyncTest" --tests "com.streamtube.app.LiveChatTest" --tests "com.streamtube.app.EndScreenTest" --tests "com.streamtube.app.LocaleParseTest" --tests "com.streamtube.app.RotationExitTest" --tests "com.streamtube.app.VideoMetadataLocaleTest" --tests "com.streamtube.app.WatchReporterTest" --tests "com.streamtube.app.NewsTest" --tests "com.streamtube.app.TopicsTest" --tests "com.streamtube.app.BellTest" --tests "com.streamtube.app.TogetherTest" --tests "com.streamtube.app.TranslateTest" -PliveScreens=$LIVE_SCREENS --no-daemon
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request'

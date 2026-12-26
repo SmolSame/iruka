@@ -2,6 +2,7 @@
 //! one, where it is and whether it runs. One player leads, the one that was last paused, moved
 //! or changed by hand; the others keep to it, a little faster or slower where that is enough.
 pub mod net;
+mod state;
 
 use crate::i18n::{t, tf};
 use crate::player::controller::player;
@@ -11,72 +12,19 @@ use crate::ui::{toast, toast_with_actions_for};
 use futures::StreamExt;
 use gpui_kit::*;
 use net::{End, Line, News, Order, Word};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+use state::short;
+pub use state::{Person, Room, State};
 
 const TICK: Duration = Duration::from_millis(400);
 /// The host says how things are this often, also when nothing happened.
 const REMIND: Duration = Duration::from_secs(4);
 /// The host is number 0 in its room.
 const HOST: u64 = 0;
-
-/// What plays, as the leader has it. `when` is the host's time.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct State {
-    pub video: String,
-    pub title: String,
-    pub live: bool,
-    /// seconds into the film; of a live stream, seconds behind its newest picture
-    pub at: f64,
-    pub when: i64,
-    pub playing: bool,
-    pub speed: f64,
-}
-
-impl State {
-    /// Where the film should be by now.
-    fn at(&self, now: i64) -> f64 {
-        let gone = (now - self.when) as f64 / 1000.;
-        match (self.live, self.playing) {
-            (false, true) => self.at + gone * self.speed,
-            (true, false) => self.at + gone,
-            _ => self.at,
-        }
-    }
-
-    /// What came over the line, if it can be played.
-    fn checked(mut self) -> Option<Self> {
-        let id = self.video.len() == 11 && self.video.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        if !id || !self.at.is_finite() || !self.speed.is_finite() {
-            return None;
-        }
-        self.at = self.at.clamp(0., 1e6);
-        self.speed = self.speed.clamp(0.1, 5.);
-        self.title = short(&self.title, 200);
-        Some(self)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Person {
-    pub id: u64,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Room {
-    pub state: State,
-    /// whose player the others keep to
-    pub leader: u64,
-    /// everybody may pause and move the film, not only the host
-    pub everyone: bool,
-    pub people: Vec<Person>,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Stage {
@@ -166,10 +114,6 @@ static LED: AtomicBool = AtomicBool::new(false);
 
 pub fn led() -> bool {
     LED.load(Ordering::Relaxed)
-}
-
-fn short(text: &str, most: usize) -> String {
-    text.chars().filter(|c| !c.is_control()).take(most).collect::<String>().trim().to_string()
 }
 
 fn named(name: &str) -> String {
