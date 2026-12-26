@@ -68,6 +68,10 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 
 - Search, Shorts, live streams with chat, playlists, comments, chapters, captions
 - Up to 4K, 0.25× to 4× speed, audio only, picture-in-picture, tabs
+- Watch together: open a room, give friends its six-digit code, and everyone sees the same second
+- A bell for new videos, for the channels you pick
+- Captions translated into your language when a video has none in it (by Google Translate)
+- A sleep timer that fades the sound out
 - Skips sponsor reads with [SponsorBlock](https://sponsor.ajay.app). [DeArrow](https://dearrow.ajay.app) titles and
   [Return YouTube Dislike](https://returnyoutubedislike.com) are built in too
 - Downloads video, audio, subtitles and transcripts. Above 360p this needs yt-dlp and FFmpeg, which Iruka offers to fetch
@@ -77,6 +81,17 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 - Imports from YouTube Takeout, NewPipe, FreeTube, OPML and Stream Tube, and exports it all again
 - Proxy, incognito, portable mode, start with the computer
 - 16 languages on the computer. Android has English and Vietnamese, and some Russian
+
+<p align="center">
+  <img src="docs/screenshots/together.png" alt="Two people watching in one room" width="700">
+</p>
+
+In a room everybody's Iruka plays the video itself, so nobody streams their screen and the quality is your own. Whoever
+pauses, seeks or picks another video does it for all, unless the host switches that off. The host lets each person in, and
+a room holds 25. Watching together is new: so far it has only been tried on one Linux computer with two copies of Iruka,
+and in a room nobody can chat, so keep your call open.
+
+Rooms, the bell, translated captions and the sleep timer are only on the computer for now.
 
 On a computer, Iruka can use the YouTube sign-in you already have in Firefox, Floorp, Zen or LibreWolf. Home and
 Up next are then the same as on youtube.com. It doesn't touch the browser until you press the button for it.
@@ -117,13 +132,19 @@ what's behind it on Android 13 and newer. Older phones get a plain see-through v
 - YouTube sometimes answers *"Sign in to confirm you're not a bot"*. Signing in helps, and so does a newer yt-dlp.
 - On Ubuntu 22.04 without a graphics card the window stayed black. With one it hasn't been tried. The Linux packages
   did run on Debian 13, Fedora and Ubuntu 24.04.
+- Rooms don't work through a proxy, and some networks (schools, offices) may block them.
 - There is no macOS version.
 
 ## Privacy
 
 Iruka has no telemetry and no server of its own. It talks to YouTube, to GitHub to look for updates (you can turn the
-notices off), and to SponsorBlock, DeArrow and Return YouTube Dislike when they are on. Sign-ins stay in your profile
-folder and go only to YouTube and Google.
+notices off), and to SponsorBlock, DeArrow and Return YouTube Dislike when they are on. If you have captions translated,
+their words go to Google Translate. Sign-ins stay in your profile folder and go only to YouTube and Google.
+
+While you are in a room, the computers in it connect to each other, so the people there can see each other's IP address,
+name and what is playing. They find each other through the public servers of [iroh](https://www.iroh.computer), which also
+pass the data on, encrypted, when two networks can't connect directly. Give the code only to friends. Outside a room none
+of this runs.
 
 Your data is in `~/.local/share/Iruka` on Linux and `%APPDATA%\Iruka` on Windows, or wherever `IRUKA_DATA_DIR` points.
 Put a `portable.txt` beside the program to keep it in a `Data` folder there.
@@ -172,7 +193,7 @@ Most of this code comes from [Stream Tube](https://github.com/Avaneesh-Inamdar/S
 [Avaneesh Inamdar](https://github.com/Avaneesh-Inamdar) and its
 [contributors](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/graphs/contributors). It also relies on
 [mpv](https://mpv.io), [FFmpeg](https://ffmpeg.org), [yt-dlp](https://github.com/yt-dlp/yt-dlp),
-[GPUI](https://www.gpui.rs), [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor), SponsorBlock, DeArrow and
+[GPUI](https://www.gpui.rs), [iroh](https://github.com/n0-computer/iroh), [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor), SponsorBlock, DeArrow and
 Return YouTube Dislike. The Android app carries the font [Inter](https://rsms.me/inter) (SIL Open Font License) and the
 [Lucide](https://lucide.dev) icons (ISC).
 

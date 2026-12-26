@@ -1,6 +1,102 @@
 {
   "versions": [
     {
+      "version": "0.2.2",
+      "date": "2026-12-26",
+      "items": [
+        {
+          "icon": "users",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Watch together",
+            "The new button with two people in the top bar opens a room and gives you a code of six digits. Friends who type it see the same second as you, each playing the video on their own computer."
+          ],
+          "vi": [
+            "Xem chung",
+            "Nút hình hai người ở thanh trên cùng tạo một phòng và đưa bạn mã 6 số. Ai nhập mã đó thì xem cùng giây với bạn, mỗi người tự phát video trên máy mình."
+          ]
+        },
+        {
+          "icon": "bell",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Notifications",
+            "A bell in the top bar lists what's new, and a channel's own bell decides whether you hear from it. You can turn all of it off in Settings."
+          ],
+          "vi": [
+            "Thông báo",
+            "Chuông ở thanh trên cùng liệt kê những gì mới, còn chuông ở từng kênh để chọn có báo kênh đó không. Tắt hết được trong Cài đặt."
+          ]
+        },
+        {
+          "icon": "languages",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Translated captions",
+            "If a video has no captions in your language, Iruka can translate the ones it has. The words go to Google Translate."
+          ],
+          "vi": [
+            "Phụ đề dịch",
+            "Video không có phụ đề tiếng bạn cần thì Iruka dịch từ phụ đề có sẵn. Lời phụ đề được gửi tới Google Dịch."
+          ]
+        },
+        {
+          "icon": "sparkles",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Emojis in live chat",
+            "A channel's own emojis show as pictures now, and there is a list to pick from when you write."
+          ],
+          "vi": [
+            "Emoji trong chat trực tiếp",
+            "Emoji riêng của kênh giờ hiện thành hình, và lúc gõ có bảng để chọn."
+          ]
+        },
+        {
+          "icon": "timer",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Sleep timer",
+            "Stops the video after 15 to 90 minutes, or when it ends. The sound fades out first."
+          ],
+          "vi": [
+            "Hẹn giờ tắt",
+            "Dừng video sau 15 tới 90 phút, hoặc khi hết video. Tiếng nhỏ dần rồi mới tắt."
+          ]
+        },
+        {
+          "icon": "palette",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Colors from the video, and the volume moved",
+            "The app can take its accent color from the video that plays (Settings, off at first). The volume button is on the left now."
+          ],
+          "vi": [
+            "Màu theo video, và nút âm lượng đổi chỗ",
+            "App lấy được màu nhấn từ video đang phát (trong Cài đặt, lúc đầu tắt). Nút âm lượng giờ nằm bên trái."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.1",
       "date": "2026-12-26",
       "items": [

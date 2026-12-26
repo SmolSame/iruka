@@ -13,8 +13,9 @@ import java.io.File
 class NewsTest {
     private val text = File("../../../whats-new/whats-new.json").readText()
 
-    @Test fun thisVersionHasSomethingToTell() {
-        assertEquals(BuildConfig.VERSION_NAME.removeSuffix("-debug"), News.parse(text, BuildConfig.VERSION_NAME).first().version)
+    /** Not always about Android: a version that only changed the desktop app opens no page here. */
+    @Test fun thisVersionHasItsNotes() {
+        assertTrue("\"version\": \"${BuildConfig.VERSION_NAME.removeSuffix("-debug")}\"" in text)
     }
 
     @Test fun everyChangeHasItsWordsAndAnIconTheAppKnows() {

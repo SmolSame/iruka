@@ -67,6 +67,10 @@ Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo v
 
 - Tìm kiếm, Shorts, phát trực tiếp kèm chat, danh sách phát, bình luận, chương, phụ đề
 - Tới 4K, tốc độ 0,25× tới 4×, chỉ nghe tiếng, cửa sổ nổi, nhiều tab
+- Xem chung: tạo phòng, đưa bạn bè mã 6 số, ai cũng xem cùng một giây
+- Chuông báo video mới của những kênh bạn chọn
+- Dịch phụ đề khi video không có tiếng bạn cần (qua Google Dịch)
+- Hẹn giờ tắt, tiếng nhỏ dần rồi mới dừng
 - Tự bỏ qua đoạn tài trợ bằng [SponsorBlock](https://sponsor.ajay.app). Có sẵn [DeArrow](https://dearrow.ajay.app) và
   [Return YouTube Dislike](https://returnyoutubedislike.com)
 - Tải video, tiếng, phụ đề. Trên 360p thì cần yt-dlp và FFmpeg, Iruka sẽ hỏi để tải giúp
@@ -76,6 +80,16 @@ Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo v
 - Nhập từ YouTube Takeout, NewPipe, FreeTube, OPML, Stream Tube, và xuất ra lại được hết
 - Proxy, ẩn danh, mang theo USB, tự mở cùng máy
 - 16 thứ tiếng trên máy tính. Android có tiếng Anh, tiếng Việt và một phần tiếng Nga
+
+<p align="center">
+  <img src="docs/screenshots/together.png" alt="Hai người xem chung một phòng" width="700">
+</p>
+
+Trong phòng, Iruka của mỗi người tự phát video, không ai phải chia sẻ màn hình nên hình nét theo mạng của bạn. Ai dừng, tua hay
+đổi video thì cả phòng theo, trừ khi chủ phòng tắt chuyện đó đi. Chủ phòng cho từng người vào, mỗi phòng tối đa 25 người. Tính năng
+này còn mới: tới giờ chỉ mới thử hai Iruka trên cùng một máy Linux. Trong phòng cũng chưa có chat, nên bạn cứ gọi điện kèm theo.
+
+Phòng xem chung, chuông, dịch phụ đề và hẹn giờ tắt hiện chỉ có trên máy tính.
 
 Trên máy tính, Iruka dùng được luôn phiên đăng nhập YouTube có sẵn trong Firefox, Floorp, Zen hoặc LibreWolf. Khi đó trang chủ và
 cột gợi ý giống hệt trên youtube.com. Bạn chưa bấm nút thì nó không đụng gì tới trình duyệt.
@@ -104,13 +118,18 @@ Android 13 trở lên, máy cũ hơn thì kính trong suốt bình thường.
 - YouTube đôi khi báo *"Đăng nhập để xác nhận bạn không phải là bot"*. Đăng nhập hoặc cập nhật yt-dlp thường là hết.
 - Trên Ubuntu 22.04 không có card đồ hoạ, cửa sổ bị đen. Máy 22.04 có card thì chưa thử. Debian 13, Fedora và Ubuntu 24.04
   thì chạy được.
+- Phòng xem chung không chạy được qua proxy, và mạng ở trường hay công ty có thể chặn nó.
 - Chưa có bản macOS.
 
 ## Riêng tư
 
 Iruka không thu thập gì và không có máy chủ riêng. Nó nói chuyện với YouTube, với GitHub để xem có bản mới không (tắt thông báo
-được), và với SponsorBlock, DeArrow, Return YouTube Dislike khi bạn bật chúng. Đăng nhập nằm trong máy bạn, chỉ gửi tới YouTube
-và Google.
+được), và với SponsorBlock, DeArrow, Return YouTube Dislike khi bạn bật chúng. Nếu bạn cho dịch phụ đề
+thì lời phụ đề được gửi tới Google Dịch. Đăng nhập nằm trong máy bạn, chỉ gửi tới YouTube và Google.
+
+Lúc bạn ở trong phòng xem chung, máy của mọi người nối thẳng với nhau, nên người trong phòng thấy được địa chỉ IP, tên và video đang
+phát của nhau. Các máy tìm nhau qua máy chủ công cộng của [iroh](https://www.iroh.computer), nơi này cũng chuyển hộ dữ liệu (đã mã
+hoá) khi hai mạng không nối thẳng được. Chỉ đưa mã cho bạn bè thôi nhé. Không ở trong phòng thì mấy thứ này không chạy.
 
 Phím tắt, cách tự build và cách kiểm tra file tải về nằm trong [README tiếng Anh](README.md).
 

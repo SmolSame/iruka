@@ -190,8 +190,8 @@ impl AppView {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(line("You are watching something else"))
-                        .child(pill("room-back", None, t("Back to the room"), cx).on_click(|_, _, cx| together::come_back(cx))),
+                        .child(line("You are watching something else").flex_1().min_w_0())
+                        .child(pill("room-back", None, t("Back to the room"), cx).flex_none().on_click(|_, _, cx| together::come_back(cx))),
                 )
             })
             .children(waiting.into_iter().map(|w| {
@@ -233,7 +233,7 @@ impl AppView {
                         .justify_between()
                         .gap_3()
                         .cursor_pointer()
-                        .child(div().text_sm().text_color(p.text).child(t("Everybody may pause, seek and change the video")))
+                        .child(div().flex_1().min_w_0().text_sm().text_color(p.text).child(t("Everybody may pause, seek and change the video")))
                         .child(div().flex_none().w(px(40.)).h(px(22.)).child(look::toggle("room-everyone", everyone, cx)))
                         .on_click(move |_, _, cx| together::set_everyone(!everyone, cx)),
                 )
