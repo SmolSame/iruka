@@ -34,7 +34,7 @@ import com.streamtube.app.ui.look.Iruka
 internal val NEWS_ICONS: Map<String, ImageVector> = mapOf(
     "bell" to Lucide.Bell, "droplets" to Lucide.Droplets, "gauge" to Lucide.Gauge, "globe" to Lucide.Globe, "house" to Lucide.House,
     "languages" to Lucide.Languages, "list-video" to Lucide.ListVideo, "palette" to Lucide.Palette, "play" to Lucide.Play,
-    "smartphone" to Lucide.MonitorSmartphone, "sparkles" to Lucide.Sparkles, "tv" to Lucide.Tv, "users" to Lucide.UsersRound, "zap" to Lucide.Zap,
+    "smartphone" to Lucide.MonitorSmartphone, "sparkles" to Lucide.Sparkles, "thumbs-down" to Lucide.ThumbsDown, "tv" to Lucide.Tv, "users" to Lucide.UsersRound, "zap" to Lucide.Zap,
 )
 
 /** What the newest [count] of [versions] brought. */

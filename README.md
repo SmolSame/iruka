@@ -53,8 +53,8 @@ and leaves Stream Tube alone. On Android, export a full backup in Stream Tube an
 </p>
 
 The controls sit under the video so they never cover it, and the seek bar is a line of water that ripples while
-something plays. The page picks up colour from the edges of the video. That last part is missing from Windows in
-0.2.0 and comes with the next version.
+something plays. The page picks up colour from the edges of the video. On a computer that light also fills the space
+where theater mode and fullscreen would have black bars, and the whole page around a Short.
 
 There are 14 colour themes, plus plain light and dark. Accent colour, font, corners and the glass can all be changed, and
 on Linux Iruka can follow the colours of a [Caelestia](https://github.com/caelestia-dots) desktop. If your computer

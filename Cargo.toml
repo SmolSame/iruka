@@ -1,6 +1,6 @@
 [package]
 name = "iruka"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "A light YouTube client with a water seek bar, based on Stream Tube"
 repository = "https://github.com/SmolSame/iruka"

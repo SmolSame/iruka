@@ -53,7 +53,8 @@ vẫn giữ nguyên. Trên Android thì xuất bản sao lưu đầy đủ ở S
 </p>
 
 Nút điều khiển nằm dưới video nên không che hình, còn thanh tua là một vệt nước, gợn sóng khi video đang chạy. Màu ở rìa video
-hắt ra trang xung quanh. Riêng phần này bản Windows 0.2.0 chưa có, bản sau sẽ có.
+hắt ra trang xung quanh. Trên máy tính, ánh đó còn lấp luôn chỗ viền đen ở chế độ rạp và toàn màn hình, và cả trang quanh video
+Shorts.
 
 Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo và kính đều chỉnh được, trên Linux còn theo được màu của
 [Caelestia](https://github.com/caelestia-dots). Máy nóng hay chậm thì vào *Cài đặt → Hiệu năng*, bấm một cái là giảm hiệu ứng.

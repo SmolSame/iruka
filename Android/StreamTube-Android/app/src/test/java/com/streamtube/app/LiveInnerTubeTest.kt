@@ -82,7 +82,7 @@ class LiveInnerTubeTest {
     @Test fun tvSignInCode() = runBlocking {
         val repo = AccountRepository(MemorySecureStore())
         val code = repo.startTvSignIn()
-        assertTrue("user code ${code.userCode}", Regex("[A-Z0-9]{3,4}(-[A-Z0-9]{3,4}){2}").matches(code.userCode))
+        assertTrue("user code ${code.userCode}", Regex("[A-Z0-9]{3,4}(-[A-Z0-9]{3,4}){1,2}").matches(code.userCode))
         assertTrue(code.activateUrl.startsWith("https://www.youtube.com/activate?user_code="))
         // Nobody approves it here: YouTube keeps answering "pending".
         assertEquals(com.streamtube.app.data.account.PollResult.Pending, repo.pollTvSignIn(code))

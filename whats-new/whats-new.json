@@ -1,6 +1,72 @@
 {
   "versions": [
     {
+      "version": "0.2.1",
+      "date": "2026-12-26",
+      "items": [
+        {
+          "icon": "play",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "A new look for Shorts",
+            "The page around a Short takes the colours of its video, and the buttons stand beside it instead of on top."
+          ],
+          "vi": [
+            "Shorts trông khác hẳn",
+            "Trang quanh video Shorts lấy màu của chính video đó, còn các nút đứng bên cạnh chứ không đè lên hình."
+          ]
+        },
+        {
+          "icon": "sparkles",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Light instead of black bars",
+            "In theater mode and fullscreen, the video's own light fills the space where the black bars were. It goes off with Ambient mode in Settings."
+          ],
+          "vi": [
+            "Ánh phim thay viền đen",
+            "Khi xem ở chế độ rạp hoặc toàn màn hình, chỗ viền đen giờ là ánh sáng từ chính video. Tắt Ánh sáng nền trong Cài đặt thì nó cũng tắt."
+          ]
+        },
+        {
+          "icon": "thumbs-down",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "Dislike a comment",
+            "The thumb down under a comment never reached YouTube. Now it does, and pressing again takes it back."
+          ],
+          "vi": [
+            "Dislike được bình luận",
+            "Nút không thích dưới bình luận trước giờ bấm không tới YouTube. Giờ thì tới, bấm lần nữa là bỏ."
+          ]
+        },
+        {
+          "icon": "droplets",
+          "on": [
+            "windows"
+          ],
+          "en": [
+            "Light around the video on Windows",
+            "0.2.0 was meant to bring it, together with the moving water behind the pages, but both were left switched off by mistake."
+          ],
+          "vi": [
+            "Ánh sáng quanh video trên Windows",
+            "Bản 0.2.0 đáng ra đã có, cùng với nền nước chuyển động, nhưng cả hai bị tắt nhầm."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.0",
       "date": "2026-12-26",
       "items": [
