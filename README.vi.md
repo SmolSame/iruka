@@ -24,22 +24,21 @@ Iruka (イルカ, *cá heo*) là một app riêng để xem YouTube. Giao diện
 [Stream Tube](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop) của Avaneesh Inamdar và giữ đủ
 tính năng của app đó.
 
-> Đây là bản phát hành đầu tiên. Tới giờ nó chủ yếu chạy trên một máy Linux, còn Windows và Android được thử
-> ít hơn nhiều. Gặp lỗi thì [báo ở đây](https://github.com/SmolSame/iruka/issues) giúp nhé.
+> Iruka còn mới. Tới giờ nó chủ yếu chạy trên một máy Linux, còn Windows và Android được thử ít hơn nhiều. Gặp lỗi thì [báo ở đây](https://github.com/SmolSame/iruka/issues) giúp nhé.
 
 ## Tải về
 
-Lấy file ở [bản mới nhất](https://github.com/SmolSame/iruka/releases/latest).
+Lấy file ở [bản mới nhất](https://github.com/SmolSame/iruka/releases/latest); chỗ `…` là số phiên bản.
 
 | Máy | File | Cách cài |
 | --- | --- | --- |
-| **Windows 10/11** (64-bit) | `Iruka-0.1.0-setup.exe` | Mở lên là cài, không cần quyền quản trị |
-| Windows, không cài | `Iruka-0.1.0-windows-x64.zip` | Giải nén hết ra rồi mở `iruka.exe` |
-| **Linux bất kỳ** (x86_64) | `Iruka-0.1.0-x86_64.AppImage` | `chmod +x` rồi chạy, không cần cài thêm gì |
-| Debian, Ubuntu, Mint | `iruka_0.1.0_amd64.deb` | `sudo apt install ./iruka_0.1.0_amd64.deb` |
-| Fedora, openSUSE | `iruka-0.1.0.x86_64.rpm` | `sudo dnf install ./iruka-0.1.0.x86_64.rpm` |
-| Arch và máy khác | `Iruka-0.1.0-linux-x86_64.tar.gz` | Cài `mpv`, giải nén, chạy `./install.sh` |
-| **Android 8.0 trở lên** | `Iruka-Android-0.1.0.apk` | Mở trên điện thoại, cho phép cài từ app đang dùng |
+| **Windows 10/11** (64-bit) | `Iruka-…-setup.exe` | Mở lên là cài, không cần quyền quản trị |
+| Windows, không cài | `Iruka-…-windows-x64.zip` | Giải nén hết ra rồi mở `iruka.exe` |
+| **Linux bất kỳ** (x86_64) | `Iruka-…-x86_64.AppImage` | `chmod +x` rồi chạy, không cần cài thêm gì |
+| Debian, Ubuntu, Mint | `iruka_…_amd64.deb` | `sudo apt install ./iruka_*_amd64.deb` |
+| Fedora, openSUSE | `iruka-….x86_64.rpm` | `sudo dnf install ./iruka-*.x86_64.rpm` |
+| Arch và máy khác | `Iruka-…-linux-x86_64.tar.gz` | Cài `mpv`, giải nén, chạy `./install.sh` |
+| **Android 8.0 trở lên** | `Iruka-Android-….apk` | Mở trên điện thoại, cho phép cài từ app đang dùng |
 
 - **Windows có thể báo "nhà phát hành không xác định"**, vì bộ cài chưa có chữ ký trả phí. Chọn
   *Thông tin thêm → Vẫn chạy*. Muốn chắc file đúng là của repo này thì [kiểm tra trước](README.md#checking-a-download).
@@ -55,9 +54,9 @@ Lấy file ở [bản mới nhất](https://github.com/SmolSame/iruka/releases/l
 **Mọi thứ chuyển động.** Phim bay qua lại giữa trang xem, chế độ rạp, toàn màn hình và khung nhỏ. Trang và tab
 trượt vào từ đúng phía của nó. Muốn ít lại hoặc tắt hẳn đều được.
 
-**Nhiều kiểu giao diện.** 14 theme sáng và tối, màu nhấn và font tuỳ chọn, góc bo tuỳ chỉnh. Trên Linux còn có
-liquid glass chỉnh được độ mờ, độ cong, cầu vồng, ánh sáng từ rìa phim loang ra trang, và lấy màu theo
-[Caelestia](https://github.com/caelestia-dots). Windows thì dùng nền phẳng, chưa có mấy thứ này.
+**Nhiều kiểu giao diện.** 14 theme sáng và tối, màu nhấn và font tuỳ chọn, góc bo tuỳ chỉnh. Liquid glass
+chỉnh được độ mờ, độ cong, cầu vồng, và ánh sáng từ rìa phim loang ra trang, có trên cả Linux, Windows và
+Android. Trên Linux còn lấy được màu theo [Caelestia](https://github.com/caelestia-dots).
 
 <p align="center">
   <img src="docs/screenshots/look.png" alt="Chọn giao diện" width="780">
@@ -72,7 +71,8 @@ không đụng gì tới trình duyệt.
 
 **Link YouTube mở thẳng ở đây.** Trên Linux, bật *Cài đặt → Chung → Mở link YouTube bằng Iruka*: link bấm trong app chat
 hay terminal sẽ mở bằng Iruka, link khác vẫn mở bằng trình duyệt. Link ngay trong trình duyệt thì dùng
-[userscript](userscript/iruka.user.js) nhỏ, cài từ cùng trang đó.
+[userscript](userscript/iruka.user.js) nhỏ, cài từ cùng trang đó theo ba bước, trên cả Windows lẫn Linux. Chrome và Edge
+bắt phải bật thêm *Allow user scripts* cho Violentmonkey thì script mới chạy; bước 3 cho biết đã được chưa.
 
 **Nhường tiếng với [Fuka](https://github.com/SmolSame/fuka-music)**, app nghe nhạc: mở video thì nhạc dừng, và ngược lại.
 
@@ -84,14 +84,19 @@ hay terminal sẽ mở bằng Iruka, link khác vẫn mở bằng trình duyệt
 - Tìm kiếm, Shorts, phát trực tiếp kèm chat, danh sách phát, kênh, bình luận, chương, phụ đề chỉnh kiểu được
 - Tới 4K, tốc độ 0,25× tới 4×, chỉ nghe tiếng, cửa sổ nổi, nhiều tab
 - Tải video, tải tiếng, tải phụ đề
-- Ẩn Shorts, bình luận, video đã xem, kênh hoặc từ khoá không muốn thấy
+- Ẩn Shorts, bình luận, video đã xem, kênh không muốn thấy
+- Chặn cả chủ đề, không chỉ từ khoá: chặn "kpop" thì BLACKPINK cũng biến mất. Iruka tra từ khoá trên YouTube,
+  không dùng tài khoản của bạn, rồi liệt kê các tên tìm được để bạn bỏ tên sai. Nó không bắt được hết mọi video
 - Nhập từ YouTube Takeout, NewPipe, FreeTube, OPML, Stream Tube; xuất ra được hết
-- Proxy, ẩn danh, chế độ mang theo USB
+- Proxy, ẩn danh, chế độ mang theo USB, tự mở cùng máy
 - Tiếng Việt, English và 14 thứ tiếng khác
 
-**Trên Android**, app là Stream Tube cho Android mang tên và màu của Iruka: đủ tính năng xem, phát nền, cửa sổ nổi, cử chỉ, tải về,
-nhưng chưa có thanh tua nước, glass và theme như bản máy tính.
-Menu bản Android mới chỉ có tiếng Anh và tiếng Nga.
+**Trên Android**, app trông như bản máy tính: kính lỏng, nền nước, thanh tua mặt nước, ánh sáng quanh video, cùng các theme và ba mức
+hiệu năng. Có phát nền, cửa sổ nổi, cử chỉ và tải về. Kính bẻ cong được những gì phía sau từ Android 13 trở lên; máy cũ hơn thì
+kính chỉ trong suốt bình thường. Menu có tiếng Anh và tiếng Việt, tiếng Nga thì mới một phần.
+
+**Có gì mới.** Cả ba bản đều báo khi có bản mới, và cập nhật xong thì kể cho bạn những gì vừa thay đổi. Hai thứ này nằm trong
+*Cài đặt → Giới thiệu*, không thích thì tắt thông báo ở đó.
 
 ## Nên biết
 
