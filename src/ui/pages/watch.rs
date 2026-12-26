@@ -27,7 +27,19 @@ struct LiveChat {
     sending: bool,
     input: Entity<InputState>,
     scroll: ScrollHandle,
+    /// keeps to the newest message until the user scrolls up
+    follow: bool,
+    /// how far the list could scroll when it was last drawn
+    reach: f32,
     _input_sub: Subscription,
+}
+
+/// Whether the chat still keeps to the newest message, given how far it is scrolled
+/// (`off`) and could be (`reach` at the last look, `max` now). Messages with emojis get
+/// their height a moment after they are added, so being short of the end only means the
+/// user scrolled up when the list itself stayed as it was.
+fn follows(was: bool, off: f32, reach: f32, max: f32) -> bool {
+    off >= max - 1. || (was && (max - reach).abs() > 0.5)
 }
 
 const CHAT_KEEP: usize = 250;
@@ -314,6 +326,8 @@ impl WatchPage {
             sending: false,
             input,
             scroll: ScrollHandle::new(),
+            follow: true,
+            reach: 0.,
             _input_sub: sub,
         });
     }
@@ -324,6 +338,7 @@ impl WatchPage {
         let Some(chat) = &mut self.chat else { return };
         chat.generation += 1;
         chat.messages.clear();
+        chat.follow = true;
         chat.error = None;
         let generation = chat.generation;
         let mut token = if chat.top { top_tok } else { all_tok };
@@ -371,9 +386,7 @@ impl WatchPage {
                                 true
                             }
                         };
-                        if at_bottom {
-                            chat.scroll.scroll_to_bottom();
-                        }
+                        chat.follow |= at_bottom;
                         cx.notify();
                         go
                     })
@@ -423,10 +436,17 @@ impl WatchPage {
     fn render_chat(&mut self, height: Option<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let live = self.info.ready().map(|w| w.live_chat.is_some()).unwrap_or(false);
         let p = pal(cx);
-        let chat = self.chat.as_ref()?;
+        let chat = self.chat.as_mut()?;
         if !live {
             return None;
         }
+        let (off, max) = (-f32::from(chat.scroll.offset().y), f32::from(chat.scroll.max_offset().y));
+        chat.follow = follows(chat.follow, off, chat.reach, max);
+        chat.reach = max;
+        if chat.follow {
+            chat.scroll.scroll_to_bottom();
+        }
+        let chat = self.chat.as_ref()?;
         let header = div()
             .flex()
             .items_center()
@@ -519,7 +539,14 @@ impl WatchPage {
                                 .when(m.verified, |d| d.child(icon("circle-check").size_3().text_color(p.text2)))
                                 .when_some(m.paid.clone(), |d, a| d.child(div().px_1p5().rounded_md().bg(rgb(0xe62117)).text_color(white()).text_xs().font_weight(FontWeight::BOLD).child(a))),
                         )
-                        .child(selectable_text(SharedString::from(format!("chat-m-{msg_key}")), m.text.clone()).text_color(p.text)),
+                        .child({
+                            let id = SharedString::from(format!("chat-m-{msg_key}"));
+                            if m.emojis.is_empty() {
+                                selectable_text(id, m.text.clone()).text_color(p.text).into_any_element()
+                            } else {
+                                div().text_color(p.text).child(rich_text_with(id, m.text.clone(), &m.emojis, cx)).into_any_element()
+                            }
+                        }),
                 );
             if m.paid.is_some() {
                 row = row.px_2().rounded_lg().bg(p.hover);
@@ -2880,5 +2907,22 @@ mod queue_merge_tests {
                 .collect::<Vec<_>>(),
             vec![&*translate("Copy channel name")],
         );
+    }
+}
+
+#[cfg(test)]
+mod chat_scroll_tests {
+    use super::follows;
+
+    #[::core::prelude::v1::test]
+    fn chat_keeps_to_the_end_until_the_user_scrolls_up() {
+        assert!(follows(true, 0., 0., 0.), "an empty list");
+        assert!(follows(true, 100., 100., 100.));
+        // emojis drawn late made the list longer, by more than a few lines
+        assert!(follows(true, 100., 100., 400.));
+        // the list is as it was, so the user scrolled
+        assert!(!follows(true, 90., 100., 100.));
+        assert!(!follows(false, 90., 100., 400.), "new messages don't pull the user back");
+        assert!(follows(false, 400., 400., 400.), "back at the end");
     }
 }

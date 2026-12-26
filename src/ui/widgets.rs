@@ -702,7 +702,7 @@ fn render_rich_text(
         for (i, (code, url)) in emojis.iter().enumerate() {
             let alt: String = code.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
             let src: String = url.chars().filter(|c| !matches!(c, '<' | '>' | '"' | ' ')).collect();
-            md = md.replace(&format!("\u{E000}{i}\u{E001}"), &format!(r#"<img src="{src}" alt="{alt}" width="18" height="18" />"#));
+            md = md.replace(&format!("\u{E000}{i}\u{E001}"), &format!(r#"<img src="{src}" alt="{alt}" width="22" height="22" />"#));
         }
         md
     };

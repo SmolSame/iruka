@@ -353,6 +353,8 @@ pub struct ChatMessage {
     pub author: String,
     pub author_photo: Option<String>,
     pub text: String,
+    /// Channel emojis in the text, as in [`Comment::emojis`]
+    pub emojis: Vec<(String, String)>,
     pub role: ChatRole,
     pub verified: bool,
     /// Super Chat amount ("₹100.00")

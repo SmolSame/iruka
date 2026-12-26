@@ -1566,14 +1566,17 @@ fn comment_emojis(props: &Value) -> Vec<(String, String)> {
         if code.trim().is_empty() || out.iter().any(|(c, _)| *c == code) {
             continue;
         }
-        // sharper than the 16px default, drawn at text size
-        let url = match url.rsplit_once('=') {
-            Some((base, _)) if url.contains("googleusercontent.com") || url.contains("ggpht.com") => format!("{base}=w40-h40-c-k-nd"),
-            _ => url.to_string(),
-        };
-        out.push((code, url));
+        out.push((code, emoji_picture(url)));
     }
     out
+}
+
+/// A channel emoji sharper than the size YouTube hands out, which is drawn at text size.
+fn emoji_picture(url: &str) -> String {
+    match url.rsplit_once('=') {
+        Some((base, _)) if url.contains("googleusercontent.com") || url.contains("ggpht.com") => format!("{base}=w48-h48-c-k-nd"),
+        _ => url.to_string(),
+    }
 }
 
 pub fn comments(token: &str) -> Result<CommentPage> {
@@ -2115,9 +2118,11 @@ mod tv_parse_tests {
 
 // ───────────────────────── live chat ─────────────────────────
 
-fn chat_text(msg: Option<&Value>) -> String {
+/// A chat message's text, and the channel emojis in it: (shortcut, picture).
+fn chat_text(msg: Option<&Value>) -> (String, Vec<(String, String)>) {
+    let mut emojis: Vec<(String, String)> = Vec::new();
     let Some(runs) = msg.and_then(|m| m.get("runs")).and_then(Value::as_array) else {
-        return msg.map(text).unwrap_or_default();
+        return (msg.map(text).unwrap_or_default(), emojis);
     };
     let mut out = String::new();
     for r in runs {
@@ -2130,10 +2135,38 @@ fn chat_text(msg: Option<&Value>) -> String {
             } else {
                 e.get("emojiId").and_then(Value::as_str)
             };
-            out.push_str(s.unwrap_or(""));
+            let s = s.unwrap_or("");
+            out.push_str(s);
+            if custom && !s.is_empty() && !emojis.iter().any(|(c, _)| c == s) {
+                if let Some(url) = e.get("image").and_then(small_thumb) {
+                    emojis.push((s.to_string(), emoji_picture(&url)));
+                }
+            }
         }
     }
-    out
+    (out, emojis)
+}
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn channel_emojis_come_with_their_pictures() {
+        let emoji = |code: &str, id: &str| json!({ "emoji": {
+            "emojiId": format!("UC/{id}"), "shortcuts": [code], "isCustomEmoji": true,
+            "image": { "thumbnails": [{ "url": format!("https://yt3.ggpht.com/{id}=w24-h24-c-k-nd"), "width": 24, "height": 24 }] }
+        }});
+        let m = chat_message(&json!({ "liveChatTextMessageRenderer": {
+            "id": "1", "authorName": { "simpleText": "@a" },
+            "message": { "runs": [{ "text": "hi " }, emoji(":_wave:", "w"), emoji(":_wave:", "w"), emoji(":_star:", "s"), { "emoji": { "emojiId": "😀" } }] }
+        }})).unwrap();
+        assert_eq!(m.text, "hi :_wave::_wave::_star:😀");
+        assert_eq!(m.emojis, [
+            (":_wave:".to_string(), "https://yt3.ggpht.com/w=w48-h48-c-k-nd".to_string()),
+            (":_star:".to_string(), "https://yt3.ggpht.com/s=w48-h48-c-k-nd".to_string()),
+        ]);
+    }
 }
 
 fn chat_message(item: &Value) -> Option<ChatMessage> {
@@ -2156,11 +2189,13 @@ fn chat_message(item: &Value) -> Option<ChatMessage> {
             _ => {}
         }
     }
+    let (text, emojis) = chat_text(r.get("message"));
     Some(ChatMessage {
         id: r.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
         author: opt_text(r.get("authorName")).unwrap_or_default(),
         author_photo: r.get("authorPhoto").and_then(best_thumb),
-        text: chat_text(r.get("message")),
+        text,
+        emojis,
         role,
         verified,
         paid,
