@@ -87,7 +87,8 @@ Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo v
 
 Trong phòng, Iruka của mỗi người tự phát video, không ai phải chia sẻ màn hình nên hình nét theo mạng của bạn. Ai dừng, tua hay
 đổi video thì cả phòng theo, trừ khi chủ phòng tắt chuyện đó đi. Chủ phòng cho từng người vào, mỗi phòng tối đa 25 người. Tính năng
-này còn mới: tới giờ chỉ mới thử hai Iruka trên cùng một máy Linux. Trong phòng cũng chưa có chat, nên bạn cứ gọi điện kèm theo.
+này còn mới, chưa ai thử giữa hai nhà khác nhau, có gì trục trặc thì báo giúp nhé. Trong phòng chưa có chat, nên bạn cứ gọi điện
+kèm theo.
 
 Phòng xem chung, chuông, dịch phụ đề và hẹn giờ tắt hiện chỉ có trên máy tính.
 

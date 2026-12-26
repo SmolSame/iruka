@@ -88,8 +88,8 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 
 In a room everybody's Iruka plays the video itself, so nobody streams their screen and the quality is your own. Whoever
 pauses, seeks or picks another video does it for all, unless the host switches that off. The host lets each person in, and
-a room holds 25. Watching together is new: so far it has only been tried on one Linux computer with two copies of Iruka,
-and in a room nobody can chat, so keep your call open.
+a room holds 25. Watching together is new and hasn't been tried between two homes yet, so please report what goes wrong.
+There is no chat in a room, so keep your call open.
 
 Rooms, the bell, translated captions and the sleep timer are only on the computer for now.
 
