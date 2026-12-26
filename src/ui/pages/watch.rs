@@ -26,20 +26,69 @@ struct LiveChat {
     generation: u64,
     sending: bool,
     input: Entity<InputState>,
-    scroll: ScrollHandle,
-    /// keeps to the newest message until the user scrolls up
-    follow: bool,
-    /// how far the list could scroll when it was last drawn
-    reach: f32,
+    /// only the messages in sight are laid out; keeps to the newest one until the user
+    /// scrolls up
+    scroll: ListState,
     _input_sub: Subscription,
 }
 
-/// Whether the chat still keeps to the newest message, given how far it is scrolled
-/// (`off`) and could be (`reach` at the last look, `max` now). Messages with emojis get
-/// their height a moment after they are added, so being short of the end only means the
-/// user scrolled up when the list itself stayed as it was.
-fn follows(was: bool, off: f32, reach: f32, max: f32) -> bool {
-    off >= max - 1. || (was && (max - reach).abs() > 0.5)
+/// One message of the live chat.
+fn chat_row(i: usize, m: &ChatMessage, cx: &App) -> AnyElement {
+    let p = pal(cx);
+    let name_color = match m.role {
+        ChatRole::Owner => rgb(0xffd600).into(),
+        ChatRole::Moderator => rgb(0x5e84f1).into(),
+        ChatRole::Member => rgb(0x2ba640).into(),
+        ChatRole::Viewer => p.text2,
+    };
+    let msg_key = if m.id.is_empty() { i.to_string() } else { m.id.clone() };
+    let row = div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .py_1()
+        .child(avatar(m.author_photo.as_deref(), px(24.), &m.author, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .items_center()
+                        .child(selectable_text(SharedString::from(format!("chat-a-{msg_key}")), m.author.clone()).text_color(name_color).font_weight(FontWeight::MEDIUM))
+                        .when(m.role == ChatRole::Moderator, |d| d.child(icon("wrench").size_3().text_color(name_color)))
+                        .when(m.verified, |d| d.child(icon("circle-check").size_3().text_color(p.text2)))
+                        .when_some(m.paid.clone(), |d, a| d.child(div().px_1p5().rounded_md().bg(rgb(0xe62117)).text_color(white()).text_xs().font_weight(FontWeight::BOLD).child(a))),
+                )
+                .child({
+                    let id = SharedString::from(format!("chat-m-{msg_key}"));
+                    if m.emojis.is_empty() {
+                        selectable_text(id, m.text.clone()).text_color(p.text).into_any_element()
+                    } else {
+                        // its text is there a moment later: most are one line, so the rows
+                        // below don't have to move for it
+                        div().min_h(px(22.)).text_color(p.text).child(rich_text_with(id, m.text.clone(), &m.emojis, cx)).into_any_element()
+                    }
+                }),
+        )
+        .when(m.paid.is_some(), |d| d.px_2().rounded_lg().bg(p.hover));
+    div().pb_1().child(row).into_any_element()
+}
+
+/// Adds what is new and lets go of the oldest beyond `CHAT_KEEP`: how many were dropped at
+/// the front, and how many came to the end of what was left.
+fn add_messages(messages: &mut Vec<ChatMessage>, new: Vec<ChatMessage>) -> (usize, usize) {
+    let seen: std::collections::HashSet<String> = messages.iter().rev().take(300).map(|m| m.id.clone()).collect();
+    let before = messages.len();
+    messages.extend(new.into_iter().filter(|m| m.id.is_empty() || !seen.contains(&m.id)));
+    let cut = messages.len().saturating_sub(CHAT_KEEP);
+    messages.drain(..cut);
+    let dropped = cut.min(before);
+    (dropped, messages.len() - (before - dropped))
 }
 
 const CHAT_KEEP: usize = 250;
@@ -193,7 +242,7 @@ impl WatchPage {
     #[cfg(test)]
     pub(crate) fn chat_layout(&self) -> Option<(Bounds<Pixels>, Point<Pixels>, usize, Pixels)> {
         let chat = self.chat.as_ref()?;
-        (!chat.messages.is_empty()).then(|| (chat.scroll.bounds(), chat.scroll.max_offset(), chat.messages.len(), chat.scroll.offset().y))
+        (!chat.messages.is_empty()).then(|| (chat.scroll.viewport_bounds(), chat.scroll.max_offset_for_scrollbar(), chat.messages.len(), chat.scroll.scroll_px_offset_for_scrollbar().y))
     }
 
     pub fn new(id: String, playlist_id: Option<String>, start: Option<f64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -325,9 +374,11 @@ impl WatchPage {
             generation: 0,
             sending: false,
             input,
-            scroll: ScrollHandle::new(),
-            follow: true,
-            reach: 0.,
+            scroll: {
+                let scroll = ListState::new(0, ListAlignment::Top, px(160.));
+                scroll.set_follow_mode(FollowMode::Tail);
+                scroll
+            },
             _input_sub: sub,
         });
     }
@@ -338,7 +389,8 @@ impl WatchPage {
         let Some(chat) = &mut self.chat else { return };
         chat.generation += 1;
         chat.messages.clear();
-        chat.follow = true;
+        chat.scroll.reset(0);
+        chat.scroll.set_follow_mode(FollowMode::Tail);
         chat.error = None;
         let generation = chat.generation;
         let mut token = if chat.top { top_tok } else { all_tok };
@@ -353,20 +405,13 @@ impl WatchPage {
                         if chat.generation != generation {
                             return false;
                         }
-                        let at_bottom = {
-                            let off: f32 = (-chat.scroll.offset().y).into();
-                            let max: f32 = chat.scroll.max_offset().y.into();
-                            max <= 0.0 || off >= max - 40.0
-                        };
                         let go = match res {
                             Ok(b) => {
                                 chat.error = None;
-                                let seen: std::collections::HashSet<String> = chat.messages.iter().rev().take(300).map(|m| m.id.clone()).collect();
-                                chat.messages.extend(b.messages.into_iter().filter(|m| m.id.is_empty() || !seen.contains(&m.id)));
-                                if chat.messages.len() > CHAT_KEEP {
-                                    let cut = chat.messages.len() - CHAT_KEEP;
-                                    chat.messages.drain(..cut);
-                                }
+                                let (dropped, added) = add_messages(&mut chat.messages, b.messages);
+                                chat.scroll.splice(0..dropped, 0);
+                                let end = chat.scroll.item_count();
+                                chat.scroll.splice(end..end, added);
                                 wait = b.timeout_ms.clamp(1000, 10000);
                                 match b.next {
                                     Some(n) => {
@@ -386,7 +431,6 @@ impl WatchPage {
                                 true
                             }
                         };
-                        chat.follow |= at_bottom;
                         cx.notify();
                         go
                     })
@@ -436,17 +480,10 @@ impl WatchPage {
     fn render_chat(&mut self, height: Option<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let live = self.info.ready().map(|w| w.live_chat.is_some()).unwrap_or(false);
         let p = pal(cx);
-        let chat = self.chat.as_mut()?;
+        let chat = self.chat.as_ref()?;
         if !live {
             return None;
         }
-        let (off, max) = (-f32::from(chat.scroll.offset().y), f32::from(chat.scroll.max_offset().y));
-        chat.follow = follows(chat.follow, off, chat.reach, max);
-        chat.reach = max;
-        if chat.follow {
-            chat.scroll.scroll_to_bottom();
-        }
-        let chat = self.chat.as_ref()?;
         let header = div()
             .flex()
             .items_center()
@@ -494,67 +531,28 @@ impl WatchPage {
         if chat.hidden {
             return Some(panel.into_any_element());
         }
+        let view = cx.entity().downgrade();
+        let messages = list(chat.scroll.clone(), move |i, _, cx| {
+            let Some(view) = view.upgrade() else { return div().into_any_element() };
+            match view.read(cx).chat.as_ref().and_then(|chat| chat.messages.get(i)) {
+                Some(m) => chat_row(i, m, cx),
+                None => div().into_any_element(),
+            }
+        });
         let mut list = div()
             .id("chat-list")
             .when(height.is_some(), |d| d.flex_1().min_h_0())
             .when(height.is_none(), |d| d.h(px(440.)))
-            .overflow_y_scroll()
-            .track_scroll(&chat.scroll)
             .flex()
-            .flex_col()
-            .gap_1()
-            .px_3()
-            .py_2();
+            .flex_col();
         if chat.messages.is_empty() {
             let status = chat.error.as_deref().unwrap_or("Loading chat…");
-            list = list.child(div().py_6().flex().justify_center().text_sm().text_color(p.text2).child(translate(status).to_string()));
-        }
-        for (i, m) in chat.messages.iter().enumerate() {
-            let name_color = match m.role {
-                ChatRole::Owner => rgb(0xffd600).into(),
-                ChatRole::Moderator => rgb(0x5e84f1).into(),
-                ChatRole::Member => rgb(0x2ba640).into(),
-                ChatRole::Viewer => p.text2,
-            };
-            let msg_key = if m.id.is_empty() { i.to_string() } else { m.id.clone() };
-            let mut row = div()
-                .flex()
-                .items_start()
-                .gap_2()
-                .py_1()
-                .child(avatar(m.author_photo.as_deref(), px(24.), &m.author, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1()
-                                .items_center()
-                                .child(selectable_text(SharedString::from(format!("chat-a-{msg_key}")), m.author.clone()).text_color(name_color).font_weight(FontWeight::MEDIUM))
-                                .when(m.role == ChatRole::Moderator, |d| d.child(icon("wrench").size_3().text_color(name_color)))
-                                .when(m.verified, |d| d.child(icon("circle-check").size_3().text_color(p.text2)))
-                                .when_some(m.paid.clone(), |d, a| d.child(div().px_1p5().rounded_md().bg(rgb(0xe62117)).text_color(white()).text_xs().font_weight(FontWeight::BOLD).child(a))),
-                        )
-                        .child({
-                            let id = SharedString::from(format!("chat-m-{msg_key}"));
-                            if m.emojis.is_empty() {
-                                selectable_text(id, m.text.clone()).text_color(p.text).into_any_element()
-                            } else {
-                                div().text_color(p.text).child(rich_text_with(id, m.text.clone(), &m.emojis, cx)).into_any_element()
-                            }
-                        }),
-                );
-            if m.paid.is_some() {
-                row = row.px_2().rounded_lg().bg(p.hover);
+            list = list.child(div().py_8().flex().justify_center().text_sm().text_color(p.text2).child(translate(status).to_string()));
+        } else {
+            list = list.child(messages.flex_1().min_h_0().px_3().py_2());
+            if let Some(e) = &chat.error {
+                list = list.child(div().flex_none().px_3().py_2().text_xs().text_color(p.text3).child(translate(e).to_string()));
             }
-            list = list.child(row);
-        }
-        if let (Some(e), false) = (&chat.error, chat.messages.is_empty()) {
-            list = list.child(div().py_2().text_xs().text_color(p.text3).child(translate(e).to_string()));
         }
         let signed_in = crate::api::auth::signed_in() || crate::api::web::connected();
         let chat_placeholder = if crate::incognito::active() {
@@ -585,7 +583,22 @@ impl WatchPage {
         // Beside the player the panel is as tall as it, so the wrapper must take the room
         // left between the header and the input (flex, shrinkable): as a plain block it
         // grew to every message, the list never scrolled and pushed the input away (#529).
-        let wrap = nested_scroll("chat-wrap", list).when(height.is_some(), |d| d.flex().flex_col().flex_1().min_h_0());
+        let wrap = div()
+            .id("chat-wrap")
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                // the page stays where it is
+                cx.stop_propagation();
+                // scrolled down to the newest messages, or nearly: some just came, and are
+                // not laid out yet
+                let Some(chat) = this.chat.as_ref().filter(|chat| !chat.scroll.is_following_tail()) else { return };
+                let left = chat.scroll.max_offset_for_scrollbar().y + chat.scroll.scroll_px_offset_for_scrollbar().y;
+                if event.delta.pixel_delta(px(20.)).y < px(0.) && left < px(30.) {
+                    chat.scroll.set_follow_mode(FollowMode::Tail);
+                    cx.notify();
+                }
+            }))
+            .child(list)
+            .when(height.is_some(), |d| d.flex().flex_col().flex_1().min_h_0());
         panel = panel.child(wrap).child(input_row);
         Some(panel.into_any_element())
     }
@@ -2911,18 +2924,23 @@ mod queue_merge_tests {
 }
 
 #[cfg(test)]
-mod chat_scroll_tests {
-    use super::follows;
+mod chat_tests {
+    use super::{CHAT_KEEP, ChatMessage, add_messages};
+
+    fn some(ids: std::ops::Range<usize>) -> Vec<ChatMessage> {
+        ids.map(|i| ChatMessage { id: format!("m{i}"), ..Default::default() }).collect()
+    }
 
     #[::core::prelude::v1::test]
-    fn chat_keeps_to_the_end_until_the_user_scrolls_up() {
-        assert!(follows(true, 0., 0., 0.), "an empty list");
-        assert!(follows(true, 100., 100., 100.));
-        // emojis drawn late made the list longer, by more than a few lines
-        assert!(follows(true, 100., 100., 400.));
-        // the list is as it was, so the user scrolled
-        assert!(!follows(true, 90., 100., 100.));
-        assert!(!follows(false, 90., 100., 400.), "new messages don't pull the user back");
-        assert!(follows(false, 400., 400., 400.), "back at the end");
+    fn the_list_hears_of_every_message_that_comes_and_goes() {
+        let mut messages = Vec::new();
+        let mut rows = 0;
+        // the third one repeats some, the last brings more than are kept
+        for (batch, change) in [(0..100, (0, 100)), (100..240, (0, 140)), (200..260, (10, 20)), (260..900, (CHAT_KEEP, CHAT_KEEP))] {
+            assert_eq!(add_messages(&mut messages, some(batch)), change);
+            rows = rows - change.0 + change.1;
+            assert_eq!(rows, messages.len());
+        }
+        assert_eq!((messages[0].id.as_str(), messages.last().unwrap().id.as_str()), ("m650", "m899"));
     }
 }

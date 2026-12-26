@@ -42,6 +42,7 @@ pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
+    stamp: u64,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -54,7 +55,14 @@ pub struct Scene {
 
 #[expect(missing_docs)]
 impl Scene {
+    /// Tells finished scenes apart. It stays the same while only pictures and paths are
+    /// exchanged in one, so a renderer can keep what it made of everything else.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
     pub fn clear(&mut self) {
+        self.stamp = 0;
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
@@ -148,7 +156,86 @@ impl Scene {
         }
     }
 
+    fn next_stamp() -> u64 {
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    /// Puts newly painted things in the place of `range` in a finished scene. Each takes
+    /// over the order of the one it replaces; when they don't match one for one, or that
+    /// order would stack them wrongly, nothing is changed.
+    pub(crate) fn exchange(&mut self, range: Range<usize>, painted: Scene) -> bool {
+        let mut new = painted.paint_operations;
+        let Some(old) = self.paint_operations.get(range.clone()) else {
+            return false;
+        };
+        if old.len() != new.len() {
+            return false;
+        }
+        fn at<T>(sorted: &[T], order: DrawOrder, of: impl Fn(&T) -> DrawOrder, is: impl Fn(&T) -> bool) -> Option<usize> {
+            let start = sorted.partition_point(|item| of(item) < order);
+            sorted[start..].iter().take_while(|item| of(item) == order).position(is).map(|i| start + i)
+        }
+        let mut places = Vec::with_capacity(new.len());
+        for (old, new) in old.iter().zip(&mut new) {
+            let place = match (old, new) {
+                (PaintOperation::Primitive(Primitive::Path(old)), PaintOperation::Primitive(Primitive::Path(new))) => {
+                    (new.order, new.id) = (old.order, old.id);
+                    at(&self.paths, old.order, |p| p.order, |p| p.id == old.id)
+                }
+                (PaintOperation::Primitive(Primitive::PolychromeSprite(old)), PaintOperation::Primitive(Primitive::PolychromeSprite(new))) => {
+                    new.order = old.order;
+                    at(&self.polychrome_sprites, old.order, |s| s.order, |s| s.tile == old.tile && s.bounds == old.bounds)
+                }
+                (PaintOperation::Primitive(Primitive::Quad(old)), PaintOperation::Primitive(Primitive::Quad(new))) => {
+                    new.order = old.order;
+                    at(&self.quads, old.order, |q| q.order, |q| q.bounds == old.bounds)
+                }
+                _ => None,
+            };
+            let Some(place) = place else {
+                return false;
+            };
+            places.push(place);
+        }
+        // what lies over another has to stay over it
+        let laid: Vec<_> = new
+            .iter()
+            .filter_map(|operation| match operation {
+                PaintOperation::Primitive(p) => {
+                    let order = match p {
+                        Primitive::Path(p) => p.order,
+                        Primitive::Quad(q) => q.order,
+                        Primitive::PolychromeSprite(s) => s.order,
+                        _ => return None,
+                    };
+                    Some((order, p.bounds().intersect(&p.content_mask().bounds)))
+                }
+                _ => None,
+            })
+            .collect();
+        for (i, (order, bounds)) in laid.iter().enumerate() {
+            if laid[i + 1..].iter().any(|(above, other)| above <= order && bounds.intersects(other)) {
+                return false;
+            }
+        }
+        for ((slot, new), place) in self.paint_operations[range].iter_mut().zip(new).zip(places) {
+            match &new {
+                PaintOperation::Primitive(Primitive::Path(path)) => self.paths[place] = path.clone(),
+                PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) => self.polychrome_sprites[place] = *sprite,
+                PaintOperation::Primitive(Primitive::Quad(quad)) => {
+                    self.quads[place] = *quad;
+                    self.stamp = Self::next_stamp();
+                }
+                _ => {}
+            }
+            *slot = new;
+        }
+        true
+    }
+
     pub fn finish(&mut self) {
+        self.stamp = Self::next_stamp();
         self.shadows.sort_by_key(|shadow| shadow.order);
         self.quads.sort_by_key(|quad| quad.order);
         self.paths.sort_by_key(|path| path.order);

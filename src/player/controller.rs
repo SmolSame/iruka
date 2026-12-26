@@ -30,6 +30,8 @@ pub enum PlayerEvent {
     PlaybackReadyChanged,
     QueueChanged,
     Feedback,
+    /// the film's next picture, and nothing else, has changed
+    Picture,
 }
 
 /// What a key (or a click on the video) just did, shown over the video the way
@@ -159,6 +161,7 @@ pub struct Player {
     history_report: Option<crate::api::web::PlaybackReport>,
     pub storyboard: Option<Storyboard>,
     last_prop_notify: std::time::Instant,
+    late_notify: bool,
     fallback_tried: bool,
     /// times a live stream reached its end and was joined again (#264)
     live_rejoins: u32,
@@ -410,6 +413,7 @@ impl Player {
             last_progress_save: 0.0,
             storyboard: None,
             last_prop_notify: std::time::Instant::now(),
+            late_notify: false,
             fallback_tried: false,
             live_rejoins: 0,
             streams_fetched_at: None,
@@ -771,6 +775,7 @@ impl Player {
                         }
                         self.hold_picture = None;
                         self.ambient_tick += 1;
+                        let trims = (self.burned.trim, self.auto_crop.trim);
                         if (f.sample.is_some() || self.ambient_tick % 8 == 1) && store::settings_snapshot().ambient_mode {
                             self.glow.look(f.pixels());
                             self.burned.feed(f.pixels().and_then(|(d, w, h)| super::aspect::dark_edges(d, w, h)));
@@ -783,6 +788,11 @@ impl Player {
                         }
                         if let Some(img) = f.into_image() {
                             let img = Arc::new(img);
+                            let next = !self.paused
+                                && !self.seeking
+                                && !self.loading
+                                && trims == (self.burned.trim, self.auto_crop.trim)
+                                && self.frame.as_ref().is_some_and(|old| old.size(0) == img.size(0));
                             if let Some(old) = self.frame.replace(img) {
                                 self.old_frames.push(old);
                             }
@@ -791,7 +801,8 @@ impl Player {
                                 let o = self.old_frames.remove(0);
                                 cx.drop_image(o, None);
                             }
-                            cx.notify();
+                            // the views exchange only the picture then (`PlayerView::touch_up`)
+                            if next { cx.emit(PlayerEvent::Picture) } else { cx.notify() }
                         }
                     }
                 }
@@ -842,8 +853,8 @@ impl Player {
                 // While frames are flowing, the frame event already redraws the player;
                 // only redraw for clock/cache updates when no video frames arrive.
                 // A hidden window shows no clock either: a couple of updates a second do.
-                let quiet = matches!(name, "time-pos" | "demuxer-cache-time" | "demuxer-cache-state")
-                    && !self.paused
+                // A stream that is live gets longer all the time.
+                let quiet = (name == "time-pos" && !self.paused || name == "duration" && self.duration > 0. || matches!(name, "demuxer-cache-time" | "demuxer-cache-state"))
                     && ((!self.audio_only && self.frame.is_some()) || self.window_hidden)
                     && self.last_prop_notify.elapsed() < std::time::Duration::from_millis(500);
                 match (name, val) {
@@ -914,6 +925,17 @@ impl Player {
                 if !quiet {
                     self.last_prop_notify = std::time::Instant::now();
                     cx.notify();
+                } else if self.paused && !std::mem::replace(&mut self.late_notify, true) {
+                    // no picture follows that would show it
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                        let _ = this.update(cx, |p, cx| {
+                            p.late_notify = false;
+                            p.last_prop_notify = std::time::Instant::now();
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                 }
             }
             MpvEvent::Shutdown => self.mpv = None,

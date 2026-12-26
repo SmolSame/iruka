@@ -409,12 +409,42 @@ pub struct PlayerView {
     up: f32,
     /// the controls are on the page under it, where they needn't go away
     under: bool,
-    _sub: Subscription,
+    /// the window this was drawn in, and what in it can be painted again by itself
+    window: Option<AnyWindowHandle>,
+    film: Rc<RefCell<Film>>,
+    line: Rc<RefCell<Line>>,
+    /// the seek bar is in the drawn window (not the mini player's thin line)
+    line_shown: bool,
+    /// the position the controls were drawn with
+    drawn_at: f64,
+    _subs: [Subscription; 2],
+}
+
+/// The picture in the drawn window: the next one of the same size only has to take its place.
+#[derive(Default)]
+struct Film {
+    live: Live,
+    size: Size<DevicePixels>,
+    paint: Option<Rc<dyn Fn(std::sync::Arc<RenderImage>, &mut Window)>>,
+}
+
+/// The seek bar in the drawn window.
+#[derive(Default)]
+struct Line {
+    live: Live,
+    paint: Option<Rc<dyn Fn(&mut Window)>>,
 }
 
 impl PlayerView {
     pub fn new(player: Entity<Player>, mini: bool, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&player, |_, _, cx| cx.notify());
+        let subs = [
+            cx.observe(&player, |_, _, cx| cx.notify()),
+            cx.subscribe(&player, |this: &mut Self, _, event: &crate::player::controller::PlayerEvent, cx| {
+                if matches!(event, crate::player::controller::PlayerEvent::Picture) && !this.touch_up(true, cx) {
+                    cx.notify();
+                }
+            }),
+        ];
         Self {
             stats_tick: None,
             player,
@@ -453,7 +483,12 @@ impl PlayerView {
             docked: false,
             up: 0.,
             under: false,
-            _sub: sub,
+            window: None,
+            film: Default::default(),
+            line: Default::default(),
+            line_shown: false,
+            drawn_at: 0.,
+            _subs: subs,
         }
     }
 
@@ -478,30 +513,38 @@ impl PlayerView {
         .detach();
     }
 
-    /// Asks for the seek bar's next frame: every one while the water answers to something,
-    /// some 30 a second for the slow swell of a playing video. A video redraws the view
-    /// by itself, so that mostly only fills in for a slow one.
+    /// Asks for the seek bar's next frame. While something answers to the pointer that is
+    /// the whole window's; for the water alone only the line is painted again (`touch_up`),
+    /// some 60 times a second for waves. The slow swell of a playing film moves on with its
+    /// pictures, and by itself only when those are few.
     fn keep_flowing(&mut self, motion: super::sea::Motion, window: &mut Window, cx: &mut Context<Self>) {
         use super::sea::Motion;
         match motion {
             Motion::Still => return,
             Motion::Lively => return window.request_animation_frame(),
-            Motion::Calm => {}
+            Motion::Calm | Motion::Waves => {}
         }
         if std::mem::replace(&mut self.sea.borrow_mut().ticking, true) {
             return;
         }
         cx.spawn(async move |this, cx| {
+            let mut waves = motion == Motion::Waves;
             loop {
-                cx.background_executor().timer(Duration::from_millis(33)).await;
+                cx.background_executor().timer(Duration::from_millis(if waves { 16 } else { 33 })).await;
                 let again = this.update(cx, |v, cx| {
-                    if v.sea.borrow().idle_for() < Duration::from_millis(28) {
-                        // redrawn just now for another reason
-                        return true;
-                    }
-                    v.sea.borrow_mut().ticking = false;
-                    cx.notify();
-                    false
+                    let painted = v.line_shown && {
+                        let lately = v.sea.borrow().idle_for() < Duration::from_millis(if waves { 13 } else { 45 });
+                        let painted = lately || v.touch_up(false, cx);
+                        if !painted {
+                            cx.notify();
+                        }
+                        painted
+                    };
+                    let motion = v.sea.borrow().motion();
+                    waves = motion == Motion::Waves;
+                    let again = painted && matches!(motion, Motion::Calm | Motion::Waves);
+                    v.sea.borrow_mut().ticking = again;
+                    again
                 });
                 if !again.unwrap_or(false) {
                     break;
@@ -509,6 +552,66 @@ impl PlayerView {
             }
         })
         .detach();
+    }
+
+    /// What the seek bar's water answers to right now.
+    fn sea_input(&self, pl: &Player) -> super::sea::Input {
+        let (time, duration) = (self.drag_seek.map(|f| f as f64 * pl.duration).unwrap_or(pl.time), pl.duration);
+        super::sea::Input {
+            frac: if duration > 0.0 { (time / duration) as f32 } else { 0.0 },
+            hover: self.hover_frac.filter(|_| duration > 0.0 && self.hovering),
+            down: self.drag_seek.is_some(),
+            playing: !(pl.paused || pl.loading || pl.buffering),
+            waves: store::settings_snapshot().water_bar,
+        }
+    }
+
+    /// Paints the film's next `picture` and the seek bar where they are in the drawn window.
+    /// Drawing the window for them takes several times as long, and nothing else in it has
+    /// changed. False when it has to be drawn after all.
+    fn touch_up(&mut self, picture: bool, cx: &mut Context<Self>) -> bool {
+        let Some(window) = self.window else { return false };
+        window.update(cx, |_, window, cx| self.touch_up_in(picture, window, cx)).unwrap_or(false)
+    }
+
+    fn touch_up_in(&mut self, picture: bool, window: &mut Window, cx: &mut App) -> bool {
+        if window.draw_pending() {
+            return true;
+        }
+        let (film, line) = (self.film.borrow(), self.line.borrow());
+        let (film_live, line_live) = (window.is_live(&film.live), window.is_live(&line.live));
+        if !film_live && !line_live {
+            // not in the window (the mini player's view, while the page shows the film)
+            return picture;
+        }
+        let pl = self.player.read(cx);
+        // the clock goes on, or the thin line of the mini player by half a pixel
+        let step = f32::from(self.seek_bounds.get().size.width) as f64 * (pl.time - self.drawn_at).abs() / pl.duration.max(1.);
+        if line_live && pl.time as u64 != self.drawn_at as u64 || self.mini && step >= 0.5 {
+            return false;
+        }
+        if line_live {
+            let (input, width) = (self.sea_input(pl), self.sea.borrow().width());
+            self.sea.borrow_mut().observe(input, width, true);
+            if self.sea.borrow().motion() == super::sea::Motion::Lively {
+                return false;
+            }
+            let Some(paint) = &line.paint else { return false };
+            if !window.repaint_live(&line.live, |window| paint(window)) {
+                return false;
+            }
+        }
+        if film_live && picture {
+            let Some((frame, paint)) = self.player.read(cx).frame.clone().zip(film.paint.clone()).filter(|(f, _)| f.size(0) == film.size) else { return false };
+            if !window.repaint_live(&film.live, |window| paint(frame, window)) {
+                return false;
+            }
+            if !self.mini {
+                let still = cx.reduce_motion();
+                self.player.update(cx, |p, _| p.glow.flow(still));
+            }
+        }
+        true
     }
 
     fn frac_in(b: Bounds<Pixels>, x: Pixels) -> f32 {
@@ -668,6 +771,8 @@ impl Render for PlayerView {
         }
         self.controls_shown = shown;
         let time = self.drag_seek.map(|f| f as f64 * pl.duration).unwrap_or(pl.time);
+        self.window = Some(window.window_handle());
+        self.drawn_at = pl.time;
         let duration = pl.duration;
         let frame = pl.frame.clone();
         let loading_now = pl.loading || pl.buffering;
@@ -682,13 +787,7 @@ impl Render for PlayerView {
         let bar = if docked || mini { if show { 1. } else { 0. } } else { crate::ui::look::shown_as(format!("film-bar-{}", cx.entity_id()).into(), show, window, cx) };
         let settings = store::settings_snapshot();
         if !mini {
-            let input = super::sea::Input {
-                frac: if duration > 0.0 { (time / duration) as f32 } else { 0.0 },
-                hover: self.hover_frac.filter(|_| duration > 0.0 && self.hovering),
-                down: self.drag_seek.is_some(),
-                playing: !(paused || loading_now),
-                waves: settings.water_bar,
-            };
+            let input = self.sea_input(pl);
             self.sea.borrow_mut().observe(input, f32::from(self.seek_bounds.get().size.width), show || bar > 0.01);
         }
         let full_height = settings.theater_mode
@@ -774,6 +873,7 @@ impl Render for PlayerView {
             Corners::default()
         };
         let shine = (lit && whole && !ui.shorts).then_some(settings.ambient_strength / 100.);
+        let film_spot = self.film.clone();
         let surface = div()
             .absolute()
             .inset_0()
@@ -875,7 +975,14 @@ impl Render for PlayerView {
                             }
                             // round only where the picture reaches the film's own corners
                             let bars = clip.size.height + px(6.) < bounds.size.height || clip.size.width + px(6.) < bounds.size.width;
-                            let _ = window.paint_image(clip, image, if bars && !on_page { Corners::default() } else { corners }, f, 0, false);
+                            let corners = if bars && !on_page { Corners::default() } else { corners };
+                            let paint = Rc::new(move |f: std::sync::Arc<RenderImage>, window: &mut Window| {
+                                let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            });
+                            let mut film = film_spot.borrow_mut();
+                            film.size = dims;
+                            window.paint_live(&film.live, |window| paint(f, window));
+                            film.paint = Some(paint);
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -1355,8 +1462,11 @@ impl Render for PlayerView {
                     );
                 }
             }
-            let motion = self.sea.borrow().motion();
-            self.keep_flowing(motion, window, cx);
+            self.line_shown = show || bar > 0.01;
+            if self.line_shown {
+                let motion = self.sea.borrow().motion();
+                self.keep_flowing(motion, window, cx);
+            }
         }
         if tell {
             cx.defer(move |cx| cx.global_mut::<UiState>().film = share);
@@ -2274,6 +2384,7 @@ impl PlayerView {
         });
         let sea = self.sea.clone();
         let water = self.sea.clone();
+        let line_spot = self.line.clone();
         let seek_b = self.seek_bounds.clone();
         let line = div()
             .id("seek-wrap")
@@ -2291,7 +2402,12 @@ impl PlayerView {
                         // `over_seek_bar` adds a margin of its own around these
                         seek_b.set(Bounds { origin: b.origin + point(px(0.), px(12.)), size: size(b.size.width, (b.size.height - px(20.)).max(px(1.))) })
                     },
-                    move |b, _, window, _| sea.borrow().paint(&look, b.origin, window),
+                    move |b, _, window, _| {
+                        let paint = Rc::new(move |window: &mut Window| sea.borrow().paint(&look, b.origin, window));
+                        let mut line = line_spot.borrow_mut();
+                        window.paint_live(&line.live, |window| paint(window));
+                        line.paint = Some(paint);
+                    },
                 )
                 .absolute()
                 .size_full(),

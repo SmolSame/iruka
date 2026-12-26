@@ -58,7 +58,9 @@ pub(crate) enum Motion {
     Still,
     /// the slow swell of a playing video
     Calm,
-    /// follows the pointer or a seek: every frame counts
+    /// a jump sent waves along the line; nothing but the line itself moves
+    Waves,
+    /// follows the pointer, with what belongs to it, or the play button turns
     Lively,
 }
 
@@ -115,6 +117,10 @@ impl Sea {
     /// Whether the water is as wide as the line; the next `observe` sees to it.
     pub fn fits(&self, width: Pixels) -> bool {
         (f32::from(width) - self.width).abs() <= 0.5
+    }
+
+    pub fn width(&self) -> f32 {
+        self.width
     }
 
     /// Since the last `observe`.
@@ -222,8 +228,11 @@ impl Sea {
         let (height, speed) = (top(&self.y), top(&self.v));
         let answering = (self.hot - hot).abs() > 0.02 || hover.is_some_and(|x| (x - self.pointer).abs() > 0.4);
         let turning = !self.glyph.resting(if self.input.playing { 0.0 } else { 1.0 });
-        if self.input.down || answering || turning || (self.to - self.head.at).abs() > 6.0 || self.head.speed.abs() > 60.0 || height > 0.5 || speed > 30.0 {
+        if self.input.down || answering || turning {
             return Motion::Lively;
+        }
+        if (self.to - self.head.at).abs() > 6.0 || self.head.speed.abs() > 60.0 || height > 0.5 || speed > 30.0 {
+            return Motion::Waves;
         }
         let settled = height < 0.05 && speed < 2.0 && self.run < 0.01 && (self.to - self.head.at).abs() < 0.2 && self.press.resting(0.0);
         if settled { Motion::Still } else { Motion::Calm }
@@ -434,6 +443,35 @@ fn between(line: &[Column], x: f32) -> Column {
     Column { x, y: a.y + (b.y - a.y) * k, half: a.half + (b.half - a.half) * k }
 }
 
+/// The columns a line needs to look the same: still water is straight, and a few long
+/// pieces do for it.
+fn thinned(line: &[Column]) -> Vec<Column> {
+    const OFF: f32 = 0.03;
+    const LONGEST: f32 = 32.0;
+    let mut kept = Vec::with_capacity(line.len() / 2 + 2);
+    let Some(&first) = line.first() else { return kept };
+    kept.push(first);
+    let (mut start, mut last) = (first, first);
+    // how steep a straight line from `start` may be to pass by all columns since
+    let open = [(f32::MIN, f32::MAX); 2];
+    let mut room = open;
+    for &c in &line[1..] {
+        let far = c.x - start.x;
+        let steep = |c: Column, start: Column, off: f32| [(c.y - start.y + off) / (c.x - start.x).max(1e-4), (c.half - start.half + off) / (c.x - start.x).max(1e-4)];
+        let fits = steep(c, start, 0.0).iter().zip(&room).all(|(s, r)| (r.0..=r.1).contains(s));
+        if last.x > start.x && (far > LONGEST || !fits) {
+            kept.push(last);
+            (start, room) = (last, open);
+        }
+        for ((r, low), high) in room.iter_mut().zip(steep(c, start, -OFF)).zip(steep(c, start, OFF)) {
+            *r = (r.0.max(low), r.1.min(high));
+        }
+        last = c;
+    }
+    kept.push(last);
+    kept
+}
+
 /// Paints the line from `from` to `to` in the piece's colours.
 fn strip(line: &[Column], piece: &Piece, from: f32, to: f32, origin: Point<Pixels>, window: &mut Window) {
     if to - from < 0.05 {
@@ -443,7 +481,10 @@ fn strip(line: &[Column], piece: &Piece, from: f32, to: f32, origin: Point<Pixel
     const SOFT: f32 = 0.75;
     let inside = line.iter().copied().filter(|c| c.x > from && c.x < to);
     let run: Vec<Column> = std::iter::once(between(line, from)).chain(inside).chain(std::iter::once(between(line, to))).collect();
+    let run = thinned(&run);
     let at = |x: f32, y: f32| origin + point(px(x), px(y));
+    // the shader wants to see it change by more than 0.001 from pixel to pixel
+    let lean = 0.003 * window.scale_factor();
     let mut path = Path::new(at(from, run[0].y));
     for pair in run.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -452,7 +493,7 @@ fn strip(line: &[Column], piece: &Piece, from: f32, to: f32, origin: Point<Pixel
             let (a0, b0, a1, b1) = (at(a.x, a.y), at(b.x, b.y), edge(a), edge(b));
             // the path shader smooths the curve x² = y; with hardly any x that is a
             // straight edge at y = 0, and y the distance from it
-            let u = (b.x - a.x) * 0.01;
+            let u = (b.x - a.x) * lean;
             let (sa0, sb0, sa1, sb1) = (point(0.0, a.half), point(u, b.half), point(0.0, -SOFT), point(u, -SOFT));
             path.push_triangle((a0, b0, a1), (sa0, sb0, sa1));
             path.push_triangle((b0, b1, a1), (sb0, sb1, sa1));
@@ -495,6 +536,9 @@ mod tests {
         sea.advance(0.0, at(0.2, false), W, true);
         assert_eq!(sea.head.at, 240.0);
         assert!(run(&mut sea, 0.6, at(0.7, false)) > 3.0);
+        assert_eq!(sea.motion(), Motion::Waves);
+        // the time over the line follows the pointer, so more than the line has to be drawn
+        sea.advance(0.016, Input { hover: Some(0.4), ..at(0.7, false) }, W, true);
         assert_eq!(sea.motion(), Motion::Lively);
         run(&mut sea, 8.0, at(0.7, false));
         assert!((sea.head.at - 840.0).abs() < 0.2);
@@ -539,6 +583,30 @@ mod tests {
         assert_eq!(heat_at(&heat, 0.25), 0.5);
         assert_eq!(heat_at(&heat, 1.0), 0.5);
         assert_eq!(heat_at(&[], 0.5), 0.0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_thinned_line_looks_the_same() {
+        let mut sea = Sea::new();
+        run(&mut sea, 2.0, at(0.5, true));
+        run(&mut sea, 0.3, at(0.6, true));
+        for calm in [false, true] {
+            if calm {
+                run(&mut sea, 9.0, at(0.6, true));
+            }
+            let body = sea.body();
+            let line: Vec<Column> = columns(W, sea.head.at).into_iter().map(|x| sea.line(x, &body, &[])).zip(columns(W, sea.head.at)).map(|((y, half, _), x)| Column { x, y, half }).collect();
+            let thin = thinned(&line);
+            assert_eq!((thin[0].x, thin.last().unwrap().x), (0.0, W));
+            for c in &line {
+                let t = between(&thin, c.x);
+                assert!((t.y - c.y).abs() < 0.031 && (t.half - c.half).abs() < 0.031, "{} {} {}", c.x, t.y - c.y, t.half - c.half);
+            }
+            assert!(thin.windows(2).all(|p| p[1].x > p[0].x && p[1].x - p[0].x <= 32.1));
+            if calm {
+                assert!(thin.len() * 3 < line.len() * 2, "{} of {}", thin.len(), line.len());
+            }
+        }
     }
 
     #[::core::prelude::v1::test]

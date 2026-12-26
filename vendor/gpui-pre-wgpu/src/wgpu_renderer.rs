@@ -162,6 +162,17 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
 }
 
+/// What a scene left in the instance buffer. A film's next picture changes nothing of it
+/// but the pictures, which come last.
+struct KeptInstances {
+    stamp: u64,
+    capacity: u64,
+    bindings: InstanceBindings,
+    pictures: usize,
+    pictures_at: u64,
+    end: u64,
+}
+
 struct WgpuBindGroupLayouts {
     globals: wgpu::BindGroupLayout,
     instances: wgpu::BindGroupLayout,
@@ -236,6 +247,7 @@ struct WgpuRendererCore {
     atlas: Arc<WgpuAtlas>,
     path_globals_offset: u64,
     frames_without_paths: u32,
+    kept: Option<KeptInstances>,
     gamma_offset: u64,
     instance_data_capacity: u64,
     max_instance_data_size: u64,
@@ -1442,6 +1454,7 @@ impl WgpuRendererCore {
             atlas,
             path_globals_offset,
             frames_without_paths: 0,
+            kept: None,
             gamma_offset,
             instance_data_capacity,
             max_instance_data_size,
@@ -1615,8 +1628,25 @@ impl WgpuRendererCore {
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
         let mut instance_offset = 0;
-        let instance_bindings = self
-            .write_instances(scene, &mut instance_offset)
+        let kept = self.kept.take().filter(|kept| {
+            scene.stamp() != 0
+                && kept.stamp == scene.stamp()
+                && kept.capacity == self.instance_data_capacity
+                && kept.pictures == scene.polychrome_sprites.len()
+        });
+        let instance_bindings = match (kept, &self.resources.instance_data) {
+            (Some(kept), InstanceData::Storage(buffer)) => {
+                if kept.pictures > 0 {
+                    let data = unsafe { Self::instance_bytes(&scene.polychrome_sprites) };
+                    self.resources
+                        .queue
+                        .write_buffer(buffer, kept.pictures_at, data);
+                }
+                instance_offset = kept.end;
+                Ok(kept.bindings)
+            }
+            _ => self.write_instances(scene, &mut instance_offset),
+        }
             .with_context(|| {
                 format!(
                     "scene too large: {} paths, {} shadows, {} quads, {} underlines, {} monochrome sprites, {} subpixel sprites, {} polychrome sprites",
@@ -1629,6 +1659,8 @@ impl WgpuRendererCore {
                     scene.polychrome_sprites.len(),
                 )
             })?;
+        let instances_end = instance_offset;
+        let instances_capacity = self.instance_data_capacity;
         self.prepare_texture_bind_groups(scene);
         let has_glass = frame.usage().contains(wgpu::TextureUsages::COPY_SRC)
             && scene.quads.iter().any(|quad| quad.border_style == BorderStyle::Glass);
@@ -1804,6 +1836,15 @@ impl WgpuRendererCore {
             .resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
+        let pictures_size = (std::mem::size_of_val(&scene.polychrome_sprites[..]) as u64).max(16);
+        self.kept = Some(KeptInstances {
+            stamp: scene.stamp(),
+            capacity: instances_capacity,
+            bindings: instance_bindings,
+            pictures: scene.polychrome_sprites.len(),
+            pictures_at: instances_end.saturating_sub(pictures_size),
+            end: instances_end,
+        });
         Ok(submission)
     }
 
