@@ -12,7 +12,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 mod bell;
 mod together;
-pub use bell::open_bell;
+pub use bell::{open_bell, open_bells};
 
 // ───────────────────────── routes ─────────────────────────
 
@@ -578,8 +578,10 @@ pub enum Dialog {
     Confirm { title: String, body: String, confirm: String, on_confirm: Arc<dyn Fn(&mut Window, &mut App)> },
     /// a newer version is on GitHub
     Update,
-    /// what the newest so many versions brought
-    WhatsNew(usize),
+    /// what the newest `count` versions brought; `since` is the version that was updated
+    WhatsNew { count: usize, since: Option<String> },
+    /// which of the channels tell of what they do
+    Bells,
 }
 
 /// State of the TV device-code sign-in shown in the sign-in dialog.
@@ -857,6 +859,10 @@ pub fn open_dialog(d: Dialog, window: &mut Window, cx: &mut App) {
                 a.dialog_input.update(cx, |input, cx| input.set_placeholder(t(placeholder).to_string(), window, cx));
                 let fh = a.dialog_input.read(cx).focus_handle(cx);
                 window.focus(&fh, cx);
+            }
+            if matches!(d, Dialog::Bells) {
+                a.bell_only = None;
+                a.dialog_input.update(cx, |input, cx| input.set_placeholder(t("Search your channels").to_string(), window, cx));
             }
             a.dialog = Some(d);
             cx.notify();
@@ -1496,6 +1502,8 @@ pub struct AppView {
     /// by (playlist, video): (saved, request pending)
     yt_saved: std::collections::HashMap<(String, String), (bool, bool)>,
     dialog_input: Entity<InputState>,
+    /// the list of channels shows only those with this bell
+    bell_only: Option<crate::bell::Level>,
     focus: FocusHandle,
     pending_watch_sync: Option<String>,
     login: LoginFlow,
@@ -1688,7 +1696,10 @@ impl AppView {
             }
         }));
         subs.push(cx.subscribe_in(&dialog_input, window, |this: &mut Self, state, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
+            if matches!(this.dialog, Some(Dialog::Bells)) {
+                // what is typed there picks out channels
+                cx.notify();
+            } else if let InputEvent::PressEnter { .. } = ev {
                 let v = state.read(cx).value().to_string();
                 if let Some(Dialog::TextPrompt { on_submit, .. }) = this.dialog.take() {
                     if !v.trim().is_empty() {
@@ -1829,7 +1840,7 @@ impl AppView {
         crate::perf::mark("start page");
         crate::updater::check_on_startup(cx);
         crate::ui::pages::settings::look_up_keywords(cx);
-        let news = crate::whats_new::take_news();
+        let news = (crate::whats_new::take_news() > 0).then(whats_new);
         if let Route::Search(q) = &start {
             let q = q.clone();
             search.update(cx, |st, cx| st.set_value(q, window, cx));
@@ -1900,7 +1911,8 @@ impl AppView {
             images,
             sidebar_cache: None,
             last_bounds_save: std::time::Instant::now(),
-            dialog: (news > 0).then_some(Dialog::WhatsNew(news)),
+            dialog: news,
+            bell_only: None,
             yt_playlists: None,
             yt_playlist_session: None,
             favorite_membership: None,
@@ -3689,11 +3701,7 @@ impl AppView {
             ("'", _) => toggle_windowed_fullscreen(window, cx),
             ("t", false) => toggle_theater_mode(cx),
             ("i", false) => {
-                if matches!(self.route, Route::Watch { .. }) && store::settings_snapshot().pip_always_on_top {
-                    // like the player's Miniplayer button: the floating window when chosen
-                    exit_fullscreen(window, cx);
-                    crate::ui::pip::open(cx);
-                } else if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+                if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                     exit_fullscreen(window, cx);
                     self.leave_to_mini_player(window, cx);
                 } else if let Some(v) = p.read(cx).video.clone() {
@@ -3707,6 +3715,8 @@ impl AppView {
             }
             ("n", true) => play_next(window, cx),
             ("p", true) => play_previous(window, cx),
+            // later: what the window shows of the player changes with it
+            ("p", false) if !matches!(self.route, Route::Shorts(_)) => window.defer(cx, crate::ui::pip::toggle),
             _ => {}
         }
     }
@@ -4496,8 +4506,8 @@ impl AppView {
         };
         // release notes are Markdown; long ones are cut at a line break
         let mut notes = strip_download_section(&rel.notes.replace("\r\n", "\n"));
-        if notes.chars().count() > 1400 {
-            let cut: String = notes.chars().take(1400).collect();
+        if notes.chars().count() > 4000 {
+            let cut: String = notes.chars().take(4000).collect();
             notes = cut.rsplit_once('\n').map(|(a, _)| a.to_string()).unwrap_or(cut) + "\n\n…";
         }
         let has_installer = cfg!(windows) && rel.asset.is_some();
@@ -4562,7 +4572,12 @@ impl AppView {
             .child(div().text_sm().text_color(hsla(0., 0., 1., 0.85)).child(meta.join(", ")));
 
         let mut body = div().flex().flex_col().gap_4().p_6();
-        if !notes.trim().is_empty() {
+        if !rel.news.is_empty() {
+            let heading = if rel.news.len() > 1 { tf!("EVERYTHING NEW SINCE {0}", crate::updater::current_version()) } else { t("WHAT'S NEW").to_string() };
+            body = body
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(heading))
+                .child(div().id("upd-news").h(px(250.)).flex_none().overflow_y_scroll().pr_2().child(news_list(&rel.news, cx)));
+        } else if !notes.trim().is_empty() {
             body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t("WHAT'S NEW"))).child(
                 div()
                     .id("upd-notes")
@@ -4672,47 +4687,38 @@ impl AppView {
         div().flex().flex_col().child(hero).child(body).into_any_element()
     }
 
-    fn render_whats_new(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// What the newest `count` versions brought. With `since`, the version that was here
+    /// before, it is one list of everything that came after it.
+    fn render_whats_new(&self, count: usize, since: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let all = crate::whats_new::versions();
         let shown = count.clamp(1, all.len().max(1));
-        let entries = all.iter().take(shown).enumerate().map(|(n, version)| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_5()
-                // the newest one is named by the title above
-                .when(n > 0, |d| {
-                    d.child(div().pt_2().flex().items_center().gap_3().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(format!("Iruka {}", version.version))).child(div().h(px(1.)).flex_1().bg(p.text.opacity(0.1))))
-                })
-                .children(version.items.iter().map(|item| {
-                    let (title, text) = item.words();
+        let newest = all.first().map_or(crate::updater::current_version(), |v| &v.version);
+        let (title, under) = match since {
+            Some(had) if shown > 1 => (tf!("Everything new since Iruka {0}", had), tf!("{0} versions, up to {1}", shown, newest)),
+            Some(had) => (tf!("What's new in Iruka {0}", newest), tf!("Before this you had {0}", had)),
+            None => (tf!("What's new in Iruka {0}", newest), all.first().map(|v| v.date.clone()).unwrap_or_default()),
+        };
+        let entries: Vec<AnyElement> = if since.is_some() {
+            vec![news_list(&all[..shown.min(all.len())], cx)]
+        } else {
+            all.iter()
+                .take(shown)
+                .enumerate()
+                .map(|(n, version)| {
                     div()
                         .flex()
-                        .gap_4()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .size(px(40.))
-                                .rounded(look::corner(13.))
-                                .bg(p.accent.opacity(0.16))
-                                .child(icon(&item.icon).text_color(p.accent)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.clone()))
-                                .child(div().text_sm().text_color(p.text2).child(text.clone())),
-                        )
-                }))
-        });
+                        .flex_col()
+                        .gap_5()
+                        // the newest one is named by the title above
+                        .when(n > 0, |d| {
+                            d.child(div().pt_2().flex().items_center().gap_3().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(format!("Iruka {}", version.version))).child(div().h(px(1.)).flex_1().bg(p.text.opacity(0.1))))
+                        })
+                        .child(news_list(std::slice::from_ref(version), cx))
+                        .into_any_element()
+                })
+                .collect()
+        };
         div()
             .flex()
             .flex_col()
@@ -4731,8 +4737,8 @@ impl AppView {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(tf!("What's new in Iruka {0}", all.first().map_or(crate::updater::current_version(), |v| &v.version))))
-                            .when_some(all.first(), |d, v| d.child(div().text_xs().text_color(p.text3).child(v.date.clone()))),
+                            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(title))
+                            .child(div().text_xs().text_color(p.text3).child(under)),
                     ),
             )
             .child(div().id("whats-new-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap_5().px_6().py_2().children(entries))
@@ -4748,7 +4754,7 @@ impl AppView {
                     .pb_6()
                     .child(div().when(shown < all.len(), |d| {
                         d.child(pill("whats-new-more", None, "Earlier versions", cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.dialog = Some(Dialog::WhatsNew(usize::MAX));
+                            this.dialog = Some(Dialog::WhatsNew { count: usize::MAX, since: None });
                             cx.notify();
                         })))
                     }))
@@ -4764,7 +4770,7 @@ impl AppView {
         let p = pal(cx);
         let d = self.dialog.as_ref()?;
         let wide = matches!(d, Dialog::SignIn | Dialog::WebSignIn);
-        let hero = matches!(d, Dialog::Update | Dialog::WhatsNew(_));
+        let hero = matches!(d, Dialog::Update | Dialog::WhatsNew { .. } | Dialog::Bells);
         let body: AnyElement = match d {
             Dialog::SignIn => self.render_sign_in(cx),
             Dialog::WebSignIn => self.render_web_sign_in(cx),
@@ -4957,7 +4963,8 @@ impl AppView {
                 )
                 .into_any_element(),
             Dialog::Update => self.render_update(cx),
-            Dialog::WhatsNew(count) => self.render_whats_new(*count, cx),
+            Dialog::WhatsNew { count, since } => self.render_whats_new(*count, since.as_deref(), cx),
+            Dialog::Bells => self.render_bells(cx),
             Dialog::Confirm { title, body, confirm, .. } => div()
                 .flex()
                 .flex_col()
@@ -5392,7 +5399,7 @@ pub fn toggle_maximize(window: &mut Window) {
 }
 
 /// Release notes without their "Download" section (the app installs the update itself).
-fn strip_download_section(notes: &str) -> String {
+pub(crate) fn strip_download_section(notes: &str) -> String {
     let mut out = Vec::new();
     let mut skipping = false;
     for line in notes.lines() {
@@ -5612,6 +5619,61 @@ pub fn refresh_all_pages(cx: &mut App) {
     }
     app.update(cx, |_, cx| cx.notify());
     cx.refresh_windows();
+}
+
+/// The page about the last update, or about this version where there was none.
+pub fn whats_new() -> Dialog {
+    match crate::whats_new::last_update() {
+        Some((since, count)) => Dialog::WhatsNew { count, since: Some(since) },
+        None => Dialog::WhatsNew { count: 1, since: None },
+    }
+}
+
+/// What `versions` brought as one list. With several, each line says which one it came with.
+fn news_list(versions: &[crate::whats_new::Version], cx: &App) -> AnyElement {
+    let p = pal(cx);
+    let several = versions.len() > 1;
+    let items = versions.iter().flat_map(|v| v.items.iter().map(move |i| (v, i)));
+    div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .children(items.map(|(version, item)| {
+            let (title, text) = item.words();
+            div()
+                .flex()
+                .gap_4()
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(40.))
+                        .rounded(look::corner(13.))
+                        .bg(p.accent.opacity(0.16))
+                        .child(icon(&item.icon).text_color(p.accent)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .justify_between()
+                                .gap_3()
+                                .child(div().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.clone()))
+                                .when(several, |d| d.child(div().flex_none().text_xs().text_color(p.text3).child(version.version.clone()))),
+                        )
+                        .child(div().text_sm().text_color(p.text2).child(text.clone())),
+                )
+        }))
+        .into_any_element()
 }
 
 /// True when the window is minimized (iconic). Elsewhere a hidden window counts as minimized.

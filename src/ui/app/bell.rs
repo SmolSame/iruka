@@ -1,6 +1,6 @@
 //! The bell in the top bar and the list it opens.
 use super::*;
-use crate::bell::{self, Bell, Note};
+use crate::bell::{self, Bell, Level, Note};
 
 /// Opens the list, wherever the wish for it came from.
 pub fn open_bell(cx: &mut App) {
@@ -9,7 +9,92 @@ pub fn open_bell(cx: &mut App) {
     }
 }
 
+/// Opens the list of channels with the bell of each.
+pub fn open_bells(window: &mut Window, cx: &mut App) {
+    bell::learn_all(cx);
+    open_dialog(Dialog::Bells, window, cx);
+}
+
+/// Rows of that list are all this high.
+const ROW: f32 = 60.;
+
 impl AppView {
+    pub(super) fn render_bells(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let learning = cx.try_global::<Bell>().is_some_and(|b| b.learning);
+        let all: Vec<(store::Subscription, Option<Level>)> = store::subscriptions().into_iter().map(|s| { let l = bell::level(&s.channel_id); (s, l) }).collect();
+        let wanted = self.dialog_input.read(cx).value().trim().to_lowercase();
+        let only = self.bell_only;
+        let mut tabs = div().flex().flex_none().flex_wrap().gap_2().px_6().pb_3();
+        for level in [None, Some(Level::All), Some(Level::Some), Some(Level::None)] {
+            let count = all.iter().filter(|(_, l)| level.is_none() || *l == level).count();
+            let on = only == level;
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(format!("bells-{level:?}")))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(32.))
+                    .px_3()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_sm()
+                    .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.bg(look::pane(&p)).text_color(p.text).hover(move |s| s.bg(look::lit(&p))) })
+                    .children(level.map(|l| icon(l.icon()).size_4().text_color(if on { p.on_accent } else { p.text })))
+                    .child(level.map_or(t("Every channel"), |l| l.label()))
+                    .child(div().opacity(0.7).child(count.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.bell_only = level;
+                        cx.notify();
+                    })),
+            );
+        }
+        let none_at_all = all.is_empty();
+        let shown: std::rc::Rc<Vec<_>> = std::rc::Rc::new(all.into_iter().filter(|(s, l)| (only.is_none() || *l == only) && (wanted.is_empty() || s.name.to_lowercase().contains(&wanted))).collect());
+        let list = if shown.is_empty() {
+            let line = if none_at_all { t("You don't subscribe to any channel yet") } else { t("No channel here") };
+            div().flex().items_center().justify_center().h(px(180.)).px_6().text_sm().text_color(p.text2).child(line).into_any_element()
+        } else {
+            let height = (shown.len() as f32 * ROW).min(400.);
+            let rows = shown.clone();
+            uniform_list("bells", shown.len(), move |range, _, cx| range.map(|i| bell_row(&rows[i].0, rows[i].1, cx)).collect::<Vec<_>>()).h(px(height)).into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .max_h(px(640.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_3()
+                    .pl_6()
+                    .pr_4()
+                    .pt_4()
+                    .child(div().flex_1().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(t("Who may notify you")))
+                    .when(learning, |d| d.child(div().text_xs().text_color(p.text3).child(t("Asking YouTube…"))))
+                    .child(icon_button("bells-close", "x", cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    }))),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px_6()
+                    .pb_4()
+                    .text_sm()
+                    .text_color(p.text2)
+                    .child(if crate::api::web::connected() { t("These are the bells of your YouTube account, so a change here counts on your phone too") } else { t("Iruka looks after these channels itself while it runs, 40 at most") }),
+            )
+            .child(div().flex_none().mx_6().mb_3().px_3().py_1().rounded(look::corner(12.)).bg(look::well(&p)).child(Input::new(&self.dialog_input).appearance(false).cleanable(true)))
+            .child(tabs)
+            .child(div().px_3().pb_4().child(list))
+            .into_any_element()
+    }
+
     pub(super) fn show_bell(&mut self, open: bool, cx: &mut Context<Self>) {
         self.bell_panel = open;
         if open {
@@ -84,7 +169,13 @@ impl AppView {
                     .px_6()
                     .py_8()
                     .child(icon("bell").size_8().text_color(p.text3))
-                    .child(div().text_sm().text_center().text_color(p.text2).child(line)),
+                    .child(div().text_sm().text_center().text_color(p.text2).child(line))
+                    .when(!loading && !failed, |d| {
+                        d.child(pill("bell-choose", Some("bell-ring"), "Choose channels", cx).on_click(cx.listener(|this, _, window, cx| {
+                            this.show_bell(false, cx);
+                            window.defer(cx, open_bells);
+                        })))
+                    }),
             );
         }
         let entity = cx.entity().downgrade();
@@ -126,6 +217,16 @@ impl AppView {
                                     .border_b_1()
                                     .border_color(p.border)
                                     .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Notifications")))
+                                    .child(div().flex_1())
+                                    .child(
+                                        icon_button("bell-channels", "bell-ring", cx)
+                                            .tooltip(|window, cx| component::tooltip::Tooltip::new(t("Who may notify you")).build(window, cx))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.show_bell(false, cx);
+                                                // later: the dialog updates the app again
+                                                window.defer(cx, open_bells);
+                                            })),
+                                    )
                                     .child(icon_button("bell-settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| {
                                         this.show_bell(false, cx);
                                         this.go(Route::Settings, window, cx);
@@ -139,6 +240,47 @@ impl AppView {
             .into_any_element(),
         )
     }
+}
+
+/// A channel and its three bells, the one that is set lit.
+fn bell_row(sub: &store::Subscription, now: Option<Level>, cx: &App) -> AnyElement {
+    let p = pal(cx);
+    let mut bells = div().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(look::corner(13.)).bg(look::pane(&p));
+    for level in bell::LEVELS {
+        let on = now == Some(level);
+        let (channel, name) = (sub.channel_id.clone(), sub.name.clone());
+        bells = bells.child(
+            div()
+                .id(SharedString::from(format!("bell-{}-{level:?}", sub.channel_id)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(38.))
+                .h(px(30.))
+                .rounded(look::corner(10.))
+                .cursor_pointer()
+                .map(|d| if on { d.bg(p.accent) } else { d.hover(move |s| s.bg(look::lit(&p))) })
+                .child(icon(level.icon()).size_4().text_color(if on { p.on_accent } else { p.text2 }))
+                .tooltip(move |window, cx| component::tooltip::Tooltip::new(level.label()).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    if now != Some(level) {
+                        bell::set_level(channel.clone(), name.clone(), level, cx);
+                    }
+                }),
+        );
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .w_full()
+        .h(px(ROW))
+        .px_3()
+        .child(avatar(sub.avatar.as_deref(), px(38.), &sub.name, cx))
+        .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.text).child(sub.name.clone()))
+        .child(bells)
+        .into_any_element()
 }
 
 /// One notification: whose, what and when, with the picture of the video.

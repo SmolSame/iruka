@@ -135,6 +135,9 @@ pub struct WaylandWindowState {
     hovered: bool,
     redraw_requested: bool,
     presentation: PresentationState,
+    /// The least size and the most of a pop-up window, which has one fixed size until it
+    /// was shown.
+    limits_once_shown: Option<(Option<Size<Pixels>>, i32)>,
     pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
@@ -283,7 +286,12 @@ impl WaylandSurfaceState {
             None
         };
 
-        if let Some(size) = params.window_min_size {
+        if params.kind == WindowKind::PopUp {
+            // Tiling compositors let a window float that comes with one fixed size. The
+            // real limits follow once it is on the screen (`limits_once_shown`).
+            let size = params.bounds.size;
+            toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
+        } else if let Some(size) = params.window_min_size {
             toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
         }
 
@@ -590,6 +598,7 @@ impl WaylandWindowState {
             WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
         };
 
+        let mut limits_once_shown = None;
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
             if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
                 xdg_state.toplevel.set_title(title.to_string());
@@ -602,9 +611,17 @@ impl WaylandWindowState {
             // Set max window size based on the GPU's maximum texture dimension.
             // This prevents the window from being resized larger than what the GPU can render.
             let max_texture_size = renderer.max_texture_size() as i32;
-            xdg_state
-                .toplevel
-                .set_max_size(max_texture_size, max_texture_size);
+            if options.kind == WindowKind::PopUp {
+                let size = options.bounds.size;
+                xdg_state
+                    .toplevel
+                    .set_max_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
+                limits_once_shown = Some((options.window_min_size, max_texture_size));
+            } else {
+                xdg_state
+                    .toplevel
+                    .set_max_size(max_texture_size, max_texture_size);
+            }
         }
 
         Ok(Self {
@@ -639,6 +656,7 @@ impl WaylandWindowState {
             hovered: false,
             redraw_requested: false,
             presentation: PresentationState::Unpresented,
+            limits_once_shown,
             pending_frame_callback: None,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
@@ -1019,7 +1037,21 @@ impl WaylandWindowStatePtr {
     pub fn frame_callback_fired(&self, signal_at: Option<Instant>) {
         // Another wl_surface commit may have carried this callback while a retry
         // timer owned the render-loop wakeup.
-        self.state.borrow_mut().pending_frame_callback = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.pending_frame_callback = None;
+            if let Some((least, most)) = state.limits_once_shown.take() {
+                if let WaylandSurfaceState::Xdg(ref xdg_state) = state.surface_state {
+                    let least = least.unwrap_or_default();
+                    xdg_state
+                        .toplevel
+                        .set_min_size(f32::from(least.width) as i32, f32::from(least.height) as i32);
+                    xdg_state.toplevel.set_max_size(most, most);
+                }
+                // takes effect with the next commit
+                state.redraw_requested = true;
+            }
+        }
         if self.frame_loop.get() == FrameLoop::AwaitingCallback {
             self.frame(signal_at, FrameRequestSource::NativeCallback);
         }

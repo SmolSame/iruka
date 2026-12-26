@@ -27,6 +27,9 @@ pub struct PipView {
     save_bounds: Option<Task<()>>,
 }
 
+/// The window's name, the same in every language: it is what other browsers call theirs, so
+/// rules people have for such windows (float, on every workspace) hold for this one too.
+const TITLE: &str = "Picture-in-Picture";
 /// Where the window was last: its bounds as GPUI gives them and its display, kept
 /// across openings and restarts.
 const BOUNDS_KEY: &str = "pip_window";
@@ -99,6 +102,19 @@ pub fn open(cx: &mut App) {
     open_pip(cx, true);
 }
 
+/// The player's button and the P key: into the small window, or out of it.
+pub fn toggle(window: &mut Window, cx: &mut App) {
+    if let Some(h) = handle(cx) {
+        // later: this may be a click in that very window
+        cx.defer(move |cx| {
+            let _ = h.update(cx, |_, window, cx| close(window, cx));
+        });
+    } else if player(cx).read(cx).video.is_some() {
+        super::app::exit_fullscreen(window, cx);
+        open(cx);
+    }
+}
+
 /// Automatic picture-in-picture: the player that moves to a PiP window when the
 /// main window is minimized now (a video with a picture plays, no PiP window yet),
 /// which the caller must leave playing.
@@ -150,8 +166,9 @@ fn open_pip(cx: &mut App, take_focus: bool) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id,
-        titlebar: None,
+        titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), appears_transparent: true, ..Default::default() }),
         kind: WindowKind::PopUp,
+        app_id: Some("iruka".into()),
         is_resizable: true,
         is_minimizable: false,
         // opened automatically, the app the user switched to keeps the focus
@@ -191,6 +208,8 @@ fn open_pip(cx: &mut App, take_focus: bool) {
                 crate::idle_inhibit::set_pip_window(cx, Some(window));
             });
             active.update(cx, |p, cx| p.set_in_pip(true, cx));
+            #[cfg(target_os = "linux")]
+            super::hyprland::settle(TITLE, bounds.size);
         }
         Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
     }
@@ -314,7 +333,7 @@ impl PipView {
             return;
         }
         let k = super::app::shortcut_key(&ev.keystroke.key);
-        if k == "escape" {
+        if k == "escape" || k == "p" && !m.shift {
             close(window, cx);
             return;
         }

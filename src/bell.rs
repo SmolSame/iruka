@@ -29,6 +29,8 @@ const ASK_CHANNELS: Duration = Duration::from_secs(5 * 60);
 const KEEP: usize = 40;
 const CHANNELS: usize = 40;
 const REMEMBER: usize = 60;
+/// Pages of the account's channels read at most.
+const PAGES: usize = 40;
 /// More at once than this show as one on the desktop.
 const APART: usize = 3;
 
@@ -60,6 +62,8 @@ pub struct Bell {
     counted: Option<usize>,
     /// seen by YouTube's reckoning, because the list was fetched for the desktop, but not by the user
     held: usize,
+    /// the bells of all channels are being asked for
+    pub learning: bool,
     /// one per look, so an older one that is still under way doesn't undo a newer one
     turn: u64,
 }
@@ -363,8 +367,12 @@ pub fn level(channel: &str) -> Option<Level> {
 }
 
 fn remember(channel: &str, level: Level) {
+    remember_all(vec![(channel.to_string(), level)]);
+}
+
+fn remember_all(levels: Vec<(String, Level)>) {
     let (name, json) = with_levels(|l| {
-        l.insert(channel.to_string(), level);
+        l.extend(levels);
         (table(), serde_json::to_string(l).unwrap_or_default())
     });
     kv_set(name, &json);
@@ -411,6 +419,55 @@ pub fn learn(channel: String, cx: &mut App, changed: impl FnOnce(&mut App) + 'st
                 cx.update(changed);
             }
         }
+    })
+    .detach();
+}
+
+/// The bells of the channels on one page of the account's list of them.
+fn parse_bells(page: &Value) -> Vec<(String, Level)> {
+    let mut channels = Vec::new();
+    find_all(page, "channelRenderer", &mut channels);
+    channels
+        .into_iter()
+        .filter_map(|c| {
+            let bell = find(c, "subscriptionNotificationToggleButtonRenderer")?;
+            let now = bell.get("currentStateId")?;
+            let state = bell.get("states")?.as_array()?.iter().find(|s| s.get("stateId") == Some(now))?;
+            let level = match find(state, "iconType")?.as_str()? {
+                "NOTIFICATIONS_ACTIVE" => Level::All,
+                "NOTIFICATIONS_NONE" => Level::Some,
+                "NOTIFICATIONS_OFF" => Level::None,
+                _ => return None,
+            };
+            Some((c.get("channelId")?.as_str()?.to_string(), level))
+        })
+        .collect()
+}
+
+/// Finds out how the account's bells for all of its channels stand.
+pub fn learn_all(cx: &mut App) {
+    let bell = cx.default_global::<Bell>();
+    if !account() || std::mem::replace(&mut bell.learning, true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let mut body = json!({ "browseId": "FEchannels" });
+        for _ in 0..PAGES {
+            let Ok(page) = blocking(move || web::web_call("browse", body)).await else { break };
+            // signed out, or in as somebody else, in between
+            if web::logged_out(&page) || !account() {
+                break;
+            }
+            let found = parse_bells(&page);
+            remember_all(found);
+            cx.update(|cx| cx.refresh_windows());
+            let Some(next) = innertube::collect_items(&page).continuation else { break };
+            body = json!({ "continuation": next });
+        }
+        cx.update(|cx| {
+            cx.default_global::<Bell>().learning = false;
+            cx.refresh_windows();
+        });
     })
     .detach();
 }
@@ -636,5 +693,36 @@ mod tests {
         let (now, set) = parse_bell(&page).unwrap();
         assert_eq!((now, set.len(), set["All"].as_str()), (Level::Some, 3, "notifications_active"));
         assert!(parse_bell(&json!({})).is_none());
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_bells_of_all_channels() {
+        let channel = |id: &str, now: u64| json!({ "channelRenderer": { "channelId": id, "subscribeButton": { "subscribeButtonRenderer": { "notificationPreferenceButton": {
+            "subscriptionNotificationToggleButtonRenderer": { "currentStateId": now, "states": [
+                { "stateId": 3, "state": { "buttonRenderer": { "icon": { "iconType": "NOTIFICATIONS_NONE" } } } },
+                { "stateId": 2, "state": { "buttonRenderer": { "icon": { "iconType": "NOTIFICATIONS_ACTIVE" } } } },
+                { "stateId": 0, "state": { "buttonRenderer": { "icon": { "iconType": "NOTIFICATIONS_OFF" } } } },
+            ] }
+        } } } } });
+        let page = json!({ "contents": [channel("a", 2), channel("b", 3), channel("c", 0), channel("d", 9), { "channelRenderer": { "channelId": "e" } }] });
+        assert_eq!(parse_bells(&page), [("a".to_string(), Level::All), ("b".to_string(), Level::Some), ("c".to_string(), Level::None)]);
+    }
+
+    /// Whether YouTube still says how the bells stand in the list of channels. Only reads, and
+    /// prints numbers: `IRUKA_BROWSER=Floorp`, with a data folder of its own.
+    #[::core::prelude::v1::test]
+    #[ignore = "needs a browser signed in to YouTube"]
+    fn bells_of_a_browser() {
+        let page = web::call_as_browser("browse", json!({ "browseId": "FEchannels" }));
+        let mut channels = Vec::new();
+        find_all(&page, "channelRenderer", &mut channels);
+        let bells = parse_bells(&page);
+        println!("{} channels, {} with a bell that is understood", channels.len(), bells.len());
+        println!("all {}, some {}, none {}", bells.iter().filter(|b| b.1 == Level::All).count(), bells.iter().filter(|b| b.1 == Level::Some).count(), bells.iter().filter(|b| b.1 == Level::None).count());
+        if let Some(Value::Object(c)) = channels.first() {
+            println!("fields: {:?}", c.keys().collect::<Vec<_>>());
+            println!("in the button: {:?}", c.get("subscribeButton").and_then(|b| b.pointer("/subscribeButtonRenderer")).and_then(Value::as_object).map(|b| b.keys().cloned().collect::<Vec<_>>()));
+        }
+        assert!(!bells.is_empty());
     }
 }

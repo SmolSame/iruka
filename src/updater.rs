@@ -21,6 +21,8 @@ pub struct Release {
     pub notes: String,
     pub page: String,
     pub prerelease: bool,
+    /// what this version and those that were skipped on the way to it bring
+    pub news: Vec<crate::whats_new::Version>,
     /// installer (Windows) or archive (Linux) for this platform
     pub asset: Option<Asset>,
 }
@@ -151,14 +153,34 @@ pub fn check() -> Result<Option<Release>> {
         return Ok(None);
     }
     let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    // the changes as this version tells them, in the interface's language
+    let news = http::get_json(&format!("https://raw.githubusercontent.com/{REPO}/{tag}/whats-new/whats-new.json"));
+    let news = news.map(|file| crate::whats_new::ahead(file, &tag)).unwrap_or_default();
     Ok(Some(Release {
         name: Some(s("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| tag.clone()),
+        notes: notes_since(list, current_version(), &tag),
+        news,
         tag,
-        notes: s("body"),
         page: s("html_url"),
         prerelease: r.get("prerelease").and_then(Value::as_bool).unwrap_or(false),
         asset: r.get("assets").and_then(Value::as_array).and_then(|a| pick_asset(a)),
     }))
+}
+
+/// The notes of every release after `had` up to `newest`, one after the other.
+fn notes_since(list: &[Value], had: &str, newest: &str) -> String {
+    let mut all: Vec<(&str, &str)> = list
+        .iter()
+        .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|r| Some((r.get("tag_name")?.as_str()?, r.get("body").and_then(Value::as_str).unwrap_or_default())))
+        .filter(|(tag, _)| is_newer(tag, had) && !is_newer(tag, newest))
+        .collect();
+    all.sort_by(|a, b| parse_version(b.0).cmp(&parse_version(a.0)));
+    if let [(_, only)] = all[..] {
+        return only.to_string();
+    }
+    let part = |(tag, body): &(&str, &str)| format!("## {}\n\n{}", tag.trim_start_matches(['v', 'V']), crate::ui::app::strip_download_section(&body.replace("\r\n", "\n")).trim());
+    all.iter().map(part).collect::<Vec<_>>().join("\n\n")
 }
 
 fn set_status(st: Status, cx: &mut App) {
@@ -413,7 +435,15 @@ fn run_installer(path: &std::path::Path, rel: Release, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{installer_command, is_newer, pick_asset};
+    use super::{installer_command, is_newer, notes_since, pick_asset};
+
+    #[test]
+    fn notes_of_the_versions_in_between() {
+        let r = |tag: &str, body: &str| serde_json::json!({ "tag_name": tag, "body": body });
+        let list = [r("v0.2.1", "one"), r("v0.3.0", "three"), r("v0.2.2", "two"), r("v0.2.0", "old")];
+        assert_eq!(notes_since(&list, "0.2.0", "v0.3.0"), "## 0.3.0\n\nthree\n\n## 0.2.2\n\ntwo\n\n## 0.2.1\n\none");
+        assert_eq!(notes_since(&list, "0.2.2", "v0.3.0"), "three");
+    }
 
     #[test]
     fn portable_update_targets_the_running_copy() {

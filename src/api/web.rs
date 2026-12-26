@@ -1335,6 +1335,16 @@ mod page_id_tests {
 pub(in crate::api) mod reporting;
 pub use reporting::{PlaybackReport, pending_reports};
 
+/// Live tests: a request with the session of a browser on this computer.
+#[cfg(test)]
+pub(crate) fn call_as_browser(endpoint: &str, body: Value) -> Value {
+    let browser = std::env::var("IRUKA_BROWSER").expect("IRUKA_BROWSER");
+    let s = Session { cookies: firefox::cookies(&browser).unwrap(), ..Default::default() };
+    let r = web_call_with_session(&s, endpoint, body).unwrap();
+    assert!(!logged_out(&r));
+    r
+}
+
 #[cfg(test)]
 mod devtools_pipe_tests {
     /// Starts the real browser (headless) and talks to it over the private pipes.

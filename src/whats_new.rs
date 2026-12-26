@@ -8,6 +8,8 @@ use serde::Deserialize;
 use std::sync::OnceLock;
 
 const SEEN: &str = "whats_new_seen";
+/// The version that was here before the last update.
+const BEFORE: &str = "whats_new_before";
 const PLATFORM: &str = if cfg!(windows) { "windows" } else { "linux" };
 
 #[derive(Deserialize)]
@@ -47,12 +49,28 @@ pub fn versions() -> &'static [Version] {
 
 fn on_platform(platform: &str, current: &str) -> Vec<Version> {
     let file: File = serde_json::from_str(include_str!("../whats-new/whats-new.json")).expect("valid what's new file");
+    for_platform(file, platform, current)
+}
+
+fn for_platform(file: File, platform: &str, current: &str) -> Vec<Version> {
     let mut all = file.versions;
     all.retain_mut(|v| {
         v.items.retain(|i| i.on.iter().any(|p| p == platform));
         !v.items.is_empty() && !is_newer(&v.version, current)
     });
     all
+}
+
+/// What the versions after this one bring, up to `newest`, newest first. `file` is the
+/// what's new file of that version.
+pub fn ahead(file: serde_json::Value, newest: &str) -> Vec<Version> {
+    let Ok(file) = serde_json::from_value::<File>(file) else { return Vec::new() };
+    between(for_platform(file, PLATFORM, newest), current_version())
+}
+
+fn between(mut versions: Vec<Version>, had: &str) -> Vec<Version> {
+    versions.retain(|v| is_newer(&v.version, had));
+    versions
 }
 
 /// How many of `versions` came after `seen`: those are the news for this person.
@@ -68,12 +86,23 @@ pub fn take_news() -> usize {
     if seen != current_version() || store::kv_get(SEEN).is_none() {
         store::kv_set(SEEN, current_version());
     }
-    news(versions(), &seen)
+    let count = news(versions(), &seen);
+    if count > 0 {
+        store::kv_set(BEFORE, &seen);
+    }
+    count
+}
+
+/// The version that was here before the last update, and how many brought something since.
+pub fn last_update() -> Option<(String, usize)> {
+    let before = store::kv_get(BEFORE)?;
+    let count = news(versions(), &before);
+    (count > 0).then_some((before, count))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{news, on_platform};
+    use super::{between, news, on_platform};
 
     #[test]
     fn every_version_is_complete_and_in_order() {
@@ -107,10 +136,22 @@ mod tests {
     }
 
     #[test]
+    fn an_update_over_several_versions_tells_of_all_of_them() {
+        let names = |had: &str| between(on_platform("linux", "0.2.2"), had).into_iter().map(|v| v.version).collect::<Vec<_>>();
+        assert_eq!(names("0.2.0"), ["0.2.2", "0.2.1"]);
+        assert_eq!(names("0.2.1"), ["0.2.2"]);
+        assert!(names("0.2.2").is_empty());
+        // a file from the network that is no what's new file
+        assert!(super::ahead(serde_json::json!({ "message": "Not Found" }), "9.0.0").is_empty());
+    }
+
+    #[test]
     fn told_once_after_an_update_and_never_on_a_first_start() {
         crate::store::init();
         crate::store::kv_set(super::SEEN, "0.1.0");
         assert!(super::take_news() > 0);
         assert_eq!(super::take_news(), 0);
+        // and still known when somebody asks in the settings
+        assert_eq!(super::last_update().unwrap().0, "0.1.0");
     }
 }

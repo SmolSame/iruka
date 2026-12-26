@@ -1007,12 +1007,18 @@ impl SettingsPage {
             })
             .child(row(
                 "Notifications",
-                "A bell in the top bar for the channels you follow. How much you hear of each is set with the bell on its Subscribed button",
+                "A bell in the top bar for the channels you follow",
                 switch("bell", s.notifications, |s, v| s.notifications = v, cx),
                 cx,
             ))
             .when(s.notifications, |d| {
                 d.child(row(
+                    "Who may notify you",
+                    "All, some or nothing, for each channel you subscribe to",
+                    pill("bell-channels", Some("bell-ring"), "Choose channels", cx).on_click(|_, window, cx| crate::ui::app::open_bells(window, cx)),
+                    cx,
+                ))
+                .child(row(
                     "Show them on the desktop",
                     "New ones pop up while Iruka runs, also when its window is hidden. YouTube then counts them as seen on your other devices too",
                     switch("bell-popups", s.notification_popups, |s, v| s.notification_popups = v, cx),
@@ -1109,14 +1115,8 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
-                "Picture-in-picture above other apps",
-                "",
-                switch("pip-always-on-top", s.pip_always_on_top, |s, v| s.pip_always_on_top = v, cx),
-                cx,
-            ))
-            .child(row(
                 "Automatic picture-in-picture",
-                "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back",
+                "When you minimize the window or go to another workspace while a video plays, it goes on in a small window. That one closes when you come back",
                 switch("auto-pip", s.auto_pip, |s, v| s.auto_pip = v, cx),
                 cx,
             ))
@@ -1713,7 +1713,7 @@ impl SettingsPage {
                 row("Updates", &text, btn, cx)
             })
             .child(row("What's new", "What changed in each version", pill("whats-new", Some("sparkles"), "Open", cx).on_click(|_, window, cx| {
-                crate::ui::app::open_dialog(crate::ui::app::Dialog::WhatsNew(1), window, cx)
+                crate::ui::app::open_dialog(crate::ui::app::whats_new(), window, cx)
             }), cx))
             .child(row("Tell me about new versions", "Looks at startup and every few hours while Iruka is open", switch("upd-auto", s.check_updates, |s, v| s.check_updates = v, cx), cx))
             .child(row("Delete downloaded installer after update", "Frees disk space once the update finishes installing", switch("upd-del", s.delete_installer_after_update, |s, v| s.delete_installer_after_update = v, cx), cx))

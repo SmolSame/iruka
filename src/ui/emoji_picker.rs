@@ -30,7 +30,7 @@ impl Default for EmojiPicker {
 /// system has letters for the rest).
 fn ordinary() -> &'static [(&'static str, Vec<&'static str>)] {
     static ALL: OnceLock<Vec<(&'static str, Vec<&'static str>)>> = OnceLock::new();
-    ALL.get_or_init(|| include_str!("../../assets/emoji.txt").lines().filter_map(|l| l.split_once('\t')).map(|(name, list)| (name, list.split(' ').collect())).collect())
+    ALL.get_or_init(|| include_str!("../../emoji/emoji.txt").lines().filter_map(|l| l.split_once('\t')).map(|(name, list)| (name, list.split(' ').collect())).collect())
 }
 
 impl EmojiPicker {

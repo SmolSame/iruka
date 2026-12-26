@@ -1811,13 +1811,9 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     // the control bar's Miniplayer button
     if !pip && !ui.shorts {
         items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), |window, cx| {
-            if store::settings_snapshot().pip_always_on_top {
-                crate::ui::app::exit_fullscreen(window, cx);
-                crate::ui::pip::open(cx);
-            } else {
-                crate::ui::app::go_back_keep_playing(window, cx);
-            }
+            crate::ui::app::go_back_keep_playing(window, cx);
         }));
+        items.push(MenuItem::new("picture-in-picture", translate("Picture-in-picture"), crate::ui::pip::toggle));
     }
     if !id.is_empty() {
         let id1 = id.clone();
@@ -2674,6 +2670,11 @@ impl PlayerView {
                 .tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t"))
                 .on_click(|_, _, cx| crate::ui::app::toggle_theater_mode(cx))
         });
+        let window = (!self.pip && !narrow && !ui.shorts && !crate::ui::music::on(cx)).then(|| {
+            ctl_btn("c-pip", "picture-in-picture")
+                .tooltip(control_tip("Picture-in-picture", "p"))
+                .on_click(|_, window, cx| crate::ui::pip::toggle(window, cx))
+        });
         let full = (!self.pip).then(|| {
             ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" })
                 .tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f"))
@@ -2688,7 +2689,7 @@ impl PlayerView {
                 .gap(px(if tiny { 0. } else { 16. }))
                 .h(px(40.))
                 .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).when(room > 200., |d| d.child(sound)).child(div().w_1()).child(clock).children(title).children(chapter))
-                .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1().children(jump)).children(captions).children(fuka).child(settings).children(theater).children(full));
+                .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1().children(jump)).children(captions).children(fuka).child(settings).children(window).children(theater).children(full));
             let dock = div().id("player-dock").flex().flex_col().flex_none();
             let Seat::Bar { left, edge, width, below, .. } = seat else {
                 // the glyphs line up with the film's edges, not the round buttons
@@ -2758,6 +2759,7 @@ impl PlayerView {
             .children(jump)
             .children(captions.filter(|_| !self.pip))
             .child(settings)
+            .children(window)
             .children(theater)
             .children(full)
             .into_any_element()
@@ -2965,15 +2967,17 @@ impl PlayerView {
                             crate::ui::app::toggle_windowed_fullscreen(window, cx);
                         })));
                     }
-                    panel = panel.child(row("m-pip".into(), Some("picture-in-picture"), translate("Miniplayer").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
+                    panel = panel.child(row("m-pip".into(), Some("picture-in-picture-2"), translate("Miniplayer").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
                         this.menu = None;
-                        if store::settings_snapshot().pip_always_on_top {
-                            crate::ui::app::exit_fullscreen(window, cx);
-                            crate::ui::pip::open(cx);
-                        } else {
-                            crate::ui::app::go_back_keep_playing(window, cx);
-                        }
+                        crate::ui::app::go_back_keep_playing(window, cx);
                     })));
+                    // the bar has no room for its button
+                    if f32::from(self.root_bounds.get().size.width) < 560. {
+                        panel = panel.child(row("m-window".into(), Some("picture-in-picture"), translate("Picture-in-picture").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
+                            this.menu = None;
+                            crate::ui::pip::toggle(window, cx);
+                        })));
+                    }
                 }
                 panel = panel
                     .child(

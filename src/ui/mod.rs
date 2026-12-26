@@ -10,6 +10,8 @@ pub mod look;
 pub mod music;
 pub mod pages;
 pub mod pip;
+#[cfg(target_os = "linux")]
+mod hyprland;
 pub mod slot;
 pub mod themes;
 pub mod transcript_menu;
