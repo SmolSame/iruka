@@ -2,6 +2,7 @@ package com.streamtube.app
 
 import com.streamtube.app.data.Bell
 import com.streamtube.app.data.BellLevel
+import com.streamtube.app.data.Note
 import com.streamtube.app.data.innertube.InnerTube
 import com.streamtube.app.data.model.VideoItem
 import org.junit.Assert.assertEquals
@@ -39,6 +40,21 @@ class BellTest {
         assertEquals(2, Bell.news(19, 21))
         assertEquals(1, Bell.news(19, 1))
         assertEquals(0, Bell.news(0, 0))
+    }
+
+    @Test fun nothingIsToldTwice() {
+        fun note(id: String, text: String) = Note(id = id, text = text, url = "https://www.youtube.com/watch?v=$text")
+        var told = Bell.unknown(listOf(note("pinned", "a"), note("2", "b")), null).second
+        // one more came, under the one YouTube keeps at the top
+        val list = listOf(note("pinned", "a"), note("3", "c"), note("2", "b"))
+        Bell.unknown(list, told).let { (new, now) -> assertEquals(listOf("3"), new.map { it.id }); told = now }
+        // counted again though nothing came, also under another number or with another title
+        assertTrue(Bell.unknown(list, told).first.isEmpty())
+        assertTrue(Bell.unknown(listOf(note("9", "a"), note("3", "c, renamed")), told).first.isEmpty())
+        // what left the list is still known when it is back, and the memory has an end
+        told = Bell.unknown(listOf(note("4", "d")), told).second
+        assertTrue(Bell.unknown(list, told).first.isEmpty())
+        assertEquals(Bell.TOLD, Bell.unknown(List(Bell.TOLD) { note("n$it", "t$it") }, told).second.size)
     }
 
     @Test fun theListOfAnAccount() {

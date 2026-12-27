@@ -29,6 +29,8 @@ const ASK_CHANNELS: Duration = Duration::from_secs(5 * 60);
 const KEEP: usize = 40;
 const CHANNELS: usize = 40;
 const REMEMBER: usize = 60;
+/// What is remembered of the account's notifications, so none is told about twice.
+const TOLD: usize = 400;
 /// Pages of the account's channels read at most.
 const PAGES: usize = 40;
 /// More at once than this show as one on the desktop.
@@ -142,18 +144,44 @@ async fn look_at_account(cx: &mut AsyncApp) {
     };
     cx.update(|cx| {
         let hide_shorts = store::settings_snapshot().hide_shorts;
+        let unknown = learn_notes(&notes);
         let bell = cx.default_global::<Bell>();
         if bell.turn == turn {
             // YouTube starts counting anew
-            bell.held += count;
+            bell.held += unknown.as_ref().map_or(count, |u| u.len().min(count));
             bell.counted = Some(0);
+            bell.unseen = bell.held;
             kv_set("bell_held", &bell.held.to_string());
         }
-        let fresh: Vec<Note> = notes.iter().take(new).filter(|n| !n.read && !(hide_shorts && n.is_short())).cloned().collect();
+        let fresh: Vec<Note> = unknown.unwrap_or_default().into_iter().filter(|n| !n.read).take(new).filter(|n| !(hide_shorts && n.is_short())).collect();
         bell.notes = notes;
         pop_up(fresh, cx);
         cx.refresh_windows();
     });
+}
+
+/// The notes that were in no list before, or None where no list was remembered yet. The number
+/// alone doesn't say which are new: YouTube keeps some that matter at the top for days, and
+/// counts anew what was there already.
+fn learn_notes(notes: &[Note]) -> Option<Vec<Note>> {
+    let known: Option<Vec<String>> = kv_get("bell_told").and_then(|s| serde_json::from_str(&s).ok());
+    let (unknown, told) = unknown(notes, known.as_deref());
+    kv_set("bell_told", &serde_json::to_string(&told).unwrap_or_default());
+    known.map(|_| unknown)
+}
+
+/// Which of `notes` are not `known`, and what to know from now on.
+fn unknown(notes: &[Note], known: Option<&[String]>) -> (Vec<Note>, Vec<String>) {
+    // by its number, and by what it says, should the same one come under another number
+    let marks = |n: &Note| [n.id.clone(), format!("{} {}", n.url, n.text)];
+    let known = known.unwrap_or_default();
+    let old: HashSet<&str> = known.iter().map(String::as_str).collect();
+    let new = notes.iter().filter(|n| !marks(n).iter().any(|m| old.contains(m.as_str()))).cloned().collect();
+    let mut told: Vec<String> = notes.iter().flat_map(marks).collect();
+    let here: HashSet<String> = told.iter().cloned().collect();
+    told.extend(known.iter().filter(|m| !here.contains(*m)).cloned());
+    told.truncate(TOLD);
+    (new, told)
 }
 
 /// How many came since the last time. The first number says nothing: those may be days old.
@@ -289,7 +317,10 @@ pub fn opened(cx: &mut App) {
                 bell.loading = false;
                 bell.counted = Some(0);
                 match notes {
-                    Ok(notes) => bell.notes = notes,
+                    Ok(notes) => {
+                        learn_notes(&notes);
+                        bell.notes = notes;
+                    }
                     Err(e) => {
                         eprintln!("iruka: no notifications: {e:#}");
                         bell.failed = true;
@@ -664,6 +695,25 @@ mod tests {
         assert_eq!(news(Some(19), 21), 2);
         assert_eq!(news(Some(19), 1), 1);
         assert_eq!(news(Some(0), 0), 0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn nothing_is_told_twice() {
+        let note = |id: &str, text: &str| Note { id: id.into(), text: text.into(), url: format!("https://www.youtube.com/watch?v={text}"), ..Default::default() };
+        let ids = |notes: &[Note]| notes.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+        let (_, told) = unknown(&[note("pinned", "a"), note("2", "b")], None);
+        // one more came, under the one YouTube keeps at the top
+        let list = [note("pinned", "a"), note("3", "c"), note("2", "b")];
+        let (new, told) = unknown(&list, Some(&told));
+        assert_eq!(ids(&new), ["3"]);
+        // counted again though nothing came, also under another number or with another title
+        assert!(unknown(&list, Some(&told)).0.is_empty());
+        assert!(unknown(&[note("9", "a"), note("3", "c, renamed")], Some(&told)).0.is_empty());
+        // what left the list is still known when it is back, and the memory has an end
+        let (_, told) = unknown(&[note("4", "d")], Some(&told));
+        assert!(unknown(&list, Some(&told)).0.is_empty());
+        let many: Vec<Note> = (0..TOLD).map(|i| note(&format!("n{i}"), &format!("t{i}"))).collect();
+        assert_eq!(unknown(&many, Some(&told)).1.len(), TOLD);
     }
 
     #[::core::prelude::v1::test]

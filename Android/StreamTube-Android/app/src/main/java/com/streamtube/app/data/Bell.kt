@@ -112,7 +112,7 @@ class Bell(
     fun accountChanged() {
         turn++
         owner++
-        kept.edit().remove("notes").remove("held").remove("counted").apply()
+        kept.edit().remove("notes").remove("held").remove("counted").remove("told").apply()
         _state.value = BellState()
         _levels.value = read(table()) ?: emptyMap()
     }
@@ -140,13 +140,28 @@ class Bell(
         _state.update { it.copy(unseen = held() + count) }
         if (!tell) return emptyList()
         val notes = accountNotes()
+        val unknown = learnNotes(notes)
         if (turn == mine) {
             // YouTube starts counting anew once its list was asked for
-            kept.edit().putInt("held", held() + count).putInt("counted", 0).apply()
+            val unseen = held() + (unknown?.size?.coerceAtMost(count) ?: count)
+            kept.edit().putInt("held", unseen).putInt("counted", 0).apply()
+            _state.update { it.copy(unseen = unseen) }
         }
         _state.update { it.copy(notes = notes) }
         keep(notes)
-        return notes.take(fresh).filter { !it.read && !(settings.current.hideShorts && it.isShort) }
+        return unknown.orEmpty().filter { !it.read }.take(fresh).filter { !(settings.current.hideShorts && it.isShort) }
+    }
+
+    /**
+     * The notes that were in no list before, or null where no list was remembered yet. The number alone
+     * doesn't say which are new: YouTube keeps some that matter at the top for days, and counts anew what
+     * was there already.
+     */
+    private fun learnNotes(notes: List<Note>): List<Note>? = synchronized(kept) {
+        val known: List<String>? = read("told")
+        val (new, told) = unknown(notes, known)
+        write("told", told)
+        if (known == null) null else new
     }
 
     private suspend fun lookAtChannels(): List<Note> {
@@ -207,7 +222,7 @@ class Bell(
             if (turn != mine) return@launch
             if (notes.isSuccess) kept.edit().putInt("counted", 0).apply()
             _state.update { it.copy(notes = notes.getOrDefault(it.notes), loading = false, failed = notes.isFailure) }
-            notes.getOrNull()?.let(::keep)
+            notes.getOrNull()?.let { learnNotes(it); keep(it) }
         }
     }
 
@@ -300,11 +315,21 @@ class Bell(
         private const val KEEP = 40
         private const val CHANNELS = 40
         private const val REMEMBER = 60
+        /** What is remembered of the account's notifications, so none is told about twice. */
+        internal const val TOLD = 400
         /** Pages of the account's channels read at most. */
         private const val PAGES = 40
         /** The "Live" tab of a channel. */
         private const val LIVE_TAB = "EgdzdHJlYW1z8gYECgJ6AA=="
         private val json = Json { ignoreUnknownKeys = true }
+
+        /** Which of [notes] are not [known], and what to know from now on. */
+        internal fun unknown(notes: List<Note>, known: List<String>?): Pair<List<Note>, List<String>> {
+            // by its number, and by what it says, should the same one come under another number
+            fun marks(n: Note) = listOf(n.id, "${n.url} ${n.text}")
+            val old = known.orEmpty().toSet()
+            return notes.filter { n -> marks(n).none { it in old } } to (notes.flatMap(::marks) + known.orEmpty()).distinct().take(TOLD)
+        }
 
         /** How many came since the last time. The first number says nothing: those may be days old. */
         internal fun news(before: Int, now: Int): Int = when {
