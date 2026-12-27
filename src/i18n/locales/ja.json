@@ -1305,5 +1305,8 @@
   "Faster": "速く",
   "Louder": "音量を上げる",
   "Quieter": "音量を下げる",
-  "Previous video": "前の動画"
+  "Previous video": "前の動画",
+  "More": "その他",
+  "Fine-tune the glass": "ガラスの微調整",
+  "Clearness, blur, bending and light": "透明度、ぼかし、屈折、光"
 }

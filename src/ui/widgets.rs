@@ -616,19 +616,11 @@ fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     } else if let Some(h) = url.strip_prefix("st-tag:") {
         crate::ui::app::navigate(crate::ui::app::Route::Search(crate::api::http::urldecode(h)), window, cx);
     } else if let Some(h) = url.strip_prefix("st-handle:") {
-        let url = format!("https://www.youtube.com/{}", crate::api::http::urldecode(h));
-        cx.spawn(async move |cx| {
-            if let Ok(crate::api::innertube::ResolvedUrl::Channel(id)) = blocking(move || crate::api::innertube::resolve_url(&url)).await {
-                let _ = cx.update(|cx| {
-                    if let Some(w) = cx.active_window() {
-                        let _ = w.update(cx, |_, window, cx| crate::ui::app::navigate(crate::ui::app::Route::Channel(id), window, cx));
-                    }
-                });
-            }
-        })
-        .detach();
+        crate::ui::app::follow_link(&format!("https://www.youtube.com/{}", crate::api::http::urldecode(h)), window, cx);
     } else if let Some(route) = crate::ui::app::route_from_link(url).filter(|r| !matches!(r, crate::ui::app::Route::Search(_))) {
         crate::ui::app::navigate(route, window, cx);
+    } else if crate::links::channel_by_name(url).is_some() {
+        crate::ui::app::follow_link(url, window, cx);
     } else {
         crate::ui::open_web(url);
     }

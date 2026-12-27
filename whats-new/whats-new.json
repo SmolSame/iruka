@@ -80,6 +80,21 @@
           ]
         },
         {
+          "icon": "house",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "A tidier app",
+            "Everything you can do with a video sits in one strip beside the channel. Menus are half as long, with the rest behind More, and sections of the sidebar fold."
+          ],
+          "vi": [
+            "Giao diện gọn hơn",
+            "Mọi nút của video nằm trong một dải cạnh tên kênh. Menu ngắn đi một nửa, phần ít dùng nằm trong mục Thêm, và các mục ở thanh bên gập lại được."
+          ]
+        },
+        {
           "icon": "list-video",
           "on": [
             "windows",
@@ -107,6 +122,21 @@
           "vi": [
             "Đổ bóng mềm hơn, thanh tua theo màu cảnh",
             "Bóng ngả theo màu của theme, còn phần đã phát trên thanh tua lấy màu của cảnh đang chiếu."
+          ]
+        },
+        {
+          "icon": "link",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Fixed: links to channels",
+            "A link such as youtube.com/@name opened the home page instead of the channel, and so did the Open in Iruka button on a channel."
+          ],
+          "vi": [
+            "Sửa lỗi link kênh",
+            "Link kiểu youtube.com/@tên mở ra trang chủ chứ không ra kênh, nút Open in Iruka trên trang kênh cũng vậy."
           ]
         },
         {

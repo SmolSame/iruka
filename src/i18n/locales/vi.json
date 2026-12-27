@@ -445,7 +445,7 @@
   "Loop: off": "Lặp lại: tắt",
   "Copy video URL": "Sao chép URL video",
   "Link copied": "Đã sao chép đường liên kết",
-  "Copy video URL at current time": "Sao chép URL video tại thời điểm hiện tại",
+  "Copy video URL at current time": "Sao chép URL tại giây này",
   "Screenshot": "Chụp màn hình",
   "Previous frame": "Khung hình trước",
   "Next frame": "Khung hình tiếp theo",
@@ -1305,5 +1305,8 @@
   "Faster": "Nhanh hơn",
   "Louder": "To hơn",
   "Quieter": "Nhỏ hơn",
-  "Previous video": "Video trước"
+  "Previous video": "Video trước",
+  "More": "Thêm",
+  "Fine-tune the glass": "Chỉnh kính chi tiết",
+  "Clearness, blur, bending and light": "Độ trong, độ mờ, độ cong và ánh sáng"
 }

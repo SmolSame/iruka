@@ -1073,6 +1073,26 @@ impl WatchPage {
         let share_id = w.id.clone();
         let channel = w.channel.clone();
         let ch_menu = w.channel.clone();
+        // beside a wide video there is room for words
+        let roomy = cx.global::<UiState>().viewport.width >= px(1500.);
+        let act = |id: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .h_8()
+                .min_w(px(40.))
+                .px_3()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(move |s| s.bg(look::lit(&p)))
+                .active(move |s| s.bg(p.pressed()))
+                .tooltip(move |window, cx| Tooltip::new(translate(tip)).build(window, cx))
+        };
         div()
             .flex()
             .flex_col()
@@ -1129,103 +1149,65 @@ impl WatchPage {
                             .child(div().ml_3().child(subscribe_button("w-sub".into(), &channel, subscribed, cx))),
                     )
                     .child(
+                        // one strip of glass for everything that can be done with the video
                         div()
+                            .relative()
                             .flex()
+                            .flex_none()
                             .items_center()
-                            .gap_2()
+                            .h_10()
+                            .px_1()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text)
+                            .child(look::ground(look::Kind::Bar, px(99.), cx))
                             .child(
                                 div()
+                                    .relative()
                                     .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .h_9()
-                                            .rounded_full()
-                                            .bg(look::pane(&p))
-                                            .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(p.text)
-                                            .child(
-                                                div()
-                                                    .id("w-like")
-                                                    .flex()
-                                                    .items_center()
-                                                    .h_full()
-                                                    .gap_2()
-                                                    .pl_4()
-                                                    .pr_3()
-                                                    .rounded_l_full()
-                                                    .cursor_pointer()
-                                                    .hover(move |st| st.bg(look::lit(&p)))
-                                                    .active(move |st| st.bg(p.pressed()))
-                                                    .child(rating_icon(1, rating, self.rating_pop, p.text, px(20.)))
-                                                    .child(likes)
-                                                    .on_click({
-                                                        let id = w.id.clone();
-                                                        cx.listener(move |this, _, _, cx| {
-                                                            let to = if rating == 1 { 0 } else { 1 };
-                                                            set_rating(&id, to, cx);
-                                                            this.rating_pop = (to, this.rating_pop.1 + 1);
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                            )
-                                            .child(div().w(px(1.)).h_6().bg(p.border))
-                                            .child(
-                                                div()
-                                                    .id("w-dislike")
-                                                    .flex()
-                                                    .items_center()
-                                                    .h_full()
-                                                    .gap_2()
-                                                    .pl_3()
-                                                    .pr_4()
-                                                    .rounded_r_full()
-                                                    .cursor_pointer()
-                                                    .hover(move |st| st.bg(look::lit(&p)))
-                                                    .active(move |st| st.bg(p.pressed()))
-                                                    .child(rating_icon(-1, rating, self.rating_pop, p.text, px(20.)))
-                                                    .when_some(dislikes, |d, t| d.child(t))
-                                                    .on_click({
-                                                        let id = w.id.clone();
-                                                        cx.listener(move |this, _, _, cx| {
-                                                            let to = if rating == -1 { 0 } else { -1 };
-                                                            set_rating(&id, to, cx);
-                                                            this.rating_pop = (to, this.rating_pop.1 + 1);
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                            ),
-                                    )
+                                    .items_center()
+                                    .child(act("w-like", "Like").child(rating_icon(1, rating, self.rating_pop, p.text, px(20.))).child(likes).on_click({
+                                        let id = w.id.clone();
+                                        cx.listener(move |this, _, _, cx| {
+                                            let to = if rating == 1 { 0 } else { 1 };
+                                            set_rating(&id, to, cx);
+                                            this.rating_pop = (to, this.rating_pop.1 + 1);
+                                            cx.notify();
+                                        })
+                                    }))
+                                    .child(act("w-dislike", "Dislike").child(rating_icon(-1, rating, self.rating_pop, p.text, px(20.))).when_some(dislikes, |d, t| d.child(t)).on_click({
+                                        let id = w.id.clone();
+                                        cx.listener(move |this, _, _, cx| {
+                                            let to = if rating == -1 { 0 } else { -1 };
+                                            set_rating(&id, to, cx);
+                                            this.rating_pop = (to, this.rating_pop.1 + 1);
+                                            cx.notify();
+                                        })
+                                    }))
                                     .when_some(ratio, |d, r| {
-                                        d.child(div().mx_4().mt_1().h(px(2.)).rounded_full().bg(p.text3).child(div().h_full().w(relative(r)).bg(p.text)))
+                                        d.child(div().absolute().left_3().right_3().bottom(px(1.)).h(px(2.)).rounded_full().bg(p.text.opacity(0.15)).child(div().h_full().rounded_full().w(relative(r)).bg(p.text.opacity(0.7))))
                                     }),
                             )
-                            .child(pill("w-share", Some("share-2"), "Share", cx).on_click(move |_, _, cx| {
+                            .child(div().relative().mx_1().w(px(1.)).h_5().bg(p.border))
+                            .child(act("w-share", "Share").child(icon("share-2").text_color(p.text)).when(roomy, |d| d.child(translate("Share"))).on_click(move |_, _, cx| {
                                 copy_to_clipboard(format!("https://youtu.be/{share_id}"), cx)
                             }))
-                            .child(pill(
-                                "w-dl",
-                                Some(if download_state == Some(true) { "check" } else { "download" }),
-                                match download_state {
-                                    Some(true) => "Downloaded",
-                                    Some(false) => "Downloading…",
-                                    None => "Download",
-                                },
-                                cx,
-                            ).on_click(move |ev, window, cx| {
-                                open_menu(ev.position(), download_menu_items(&v_dl, ev.position()), window, cx);
-                            }))
-                            .child(pill("w-save", Some("bookmark"), "Save", cx).on_click(move |_, window, cx| {
+                            .child({
+                                let (glyph, words) = match download_state {
+                                    Some(true) => ("check", "Downloaded"),
+                                    Some(false) => ("arrow-down-to-line", "Downloading…"),
+                                    None => ("download", "Download"),
+                                };
+                                act("w-dl", words).child(icon(glyph).text_color(p.text)).when(roomy, |d| d.child(translate(words))).on_click(move |ev, window, cx| {
+                                    open_menu(ev.position(), download_menu_items(&v_dl, ev.position()), window, cx);
+                                })
+                            })
+                            .child(act("w-save", "Save").child(icon("bookmark").text_color(p.text)).when(roomy, |d| d.child(translate("Save"))).on_click(move |_, window, cx| {
                                 crate::ui::app::open_save_dialog(v_save.clone(), window, cx)
                             }))
-                            .child(
-                                pill("w-more", Some("ellipsis"), "", cx).w_9().px_0().justify_center().on_click(move |ev, window, cx| {
-                                    open_menu(ev.position(), video_menu_items(&v_more), window, cx);
-                                }),
-                            ),
+                            .child(act("w-more", "More").child(icon("ellipsis").text_color(p.text)).on_click(move |ev, window, cx| {
+                                open_menu(ev.position(), video_menu_items(&v_more), window, cx);
+                            })),
                     ),
             )
             .when(!s.hide_description, |d| d.child(self.render_description(w, cx)))

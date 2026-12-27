@@ -237,7 +237,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     let mut extras = Vec::new();
     {
         let route = if v.is_short { Route::Shorts(Some(v.id.clone())) } else { watch_route(v) };
-        extras.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
+        items.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
             crate::ui::app::open_in_new_tab(route.clone(), false, window, cx)
         }));
     }
@@ -304,7 +304,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         crate::browser::open(&format!("https://www.youtube.com/watch?v={id2}"));
     }));
     let hid = v.clone();
-    items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
+    items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)).divider(true));
     // only when the account can actually carry the signal, so the item never
     // pretends to do what a local hide already does
     if let Some(token) = v.feedback_token.clone().filter(|_| crate::api::history::Account::current().is_some()) {
@@ -332,7 +332,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
             cx.refresh_windows();
         }));
     }
-    items.extend(extras);
+    items.push(MenuItem::more(extras, false));
     items
 }
 

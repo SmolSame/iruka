@@ -1622,9 +1622,7 @@ impl PlayerView {
                                 this.player.update(cx, |p, _| p.seek_to(t));
                             }
                             Action::YouTube(url) => {
-                                if let Some(route) = crate::ui::app::route_from_link(url) {
-                                    crate::ui::app::navigate(route, window, cx);
-                                } else {
+                                if !crate::ui::app::follow_link(url, window, cx) {
                                     crate::browser::open(url);
                                 }
                             }
@@ -1784,7 +1782,9 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
         lines.extend(pl.stats().into_iter().map(|(k, v)| format!("{k}: {v}")));
         lines.join("\n")
     };
+    // often wanted, and the rest behind "More"
     let mut items = Vec::new();
+    let mut rest = Vec::new();
     // youtube.com has no Loop for live streams
     if !live {
         let p_loop = player.clone();
@@ -1803,16 +1803,16 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             None => translate("Mark A (start)").to_string(),
         };
         let p_a = player.clone();
-        items.push(MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))));
+        rest.push(MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))));
         let label_b = match ab_b {
             Some(b) => tf!("Mark B ({0})", crate::api::json::format_duration(b as u64)),
             None => translate("Mark B (end)").to_string(),
         };
         let p_b = player.clone();
-        items.push(MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))));
+        rest.push(MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))));
         if ab_a.is_some() || ab_b.is_some() {
             let p_clear = player.clone();
-            items.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| p_clear.update(cx, |p, cx| p.ab_clear(cx))));
+            rest.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| p_clear.update(cx, |p, cx| p.ab_clear(cx))));
         }
     }
     // the control bar's Miniplayer button
@@ -1835,7 +1835,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             }));
         }
         let id3 = id.clone();
-        items.push(MenuItem::new("code", translate("Copy embed code"), move |_, cx| {
+        rest.push(MenuItem::new("code", translate("Copy embed code"), move |_, cx| {
             crate::ui::copy_text_to_clipboard(
                 format!(
                     "<iframe width=\"560\" height=\"315\" src=\"https://www.youtube.com/embed/{id3}\" title=\"YouTube video player\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>"
@@ -1844,13 +1844,13 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             );
         }));
     }
-    items.push(MenuItem::new("bug", translate("Copy debug info"), move |_, cx| {
+    rest.push(MenuItem::new("bug", translate("Copy debug info"), move |_, cx| {
         crate::ui::copy_text_to_clipboard(debug.clone(), cx);
     }));
     {
         // fetch the streams again and carry on from the same moment
         let player = player.clone();
-        items.push(MenuItem::new("circle-question-mark", translate("Troubleshoot playback issue"), move |_, cx| {
+        rest.push(MenuItem::new("circle-question-mark", translate("Troubleshoot playback issue"), move |_, cx| {
             player.update(cx, |p, cx| {
                 if let Some(v) = p.video.clone() {
                     crate::api::streams::invalidate(&v.id);
@@ -1863,7 +1863,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     {
         let player = player.clone();
-        items.push(MenuItem::new("info", translate("Stats for nerds"), move |_, cx| {
+        rest.push(MenuItem::new("info", translate("Stats for nerds"), move |_, cx| {
             player.update(cx, |p, cx| {
                 p.show_stats = !stats;
                 cx.notify()
@@ -1877,7 +1877,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
         items.push(MenuItem::new("camera", translate("Screenshot"), move |_, cx| player.update(cx, |p, cx| p.screenshot(cx))));
     }
     if !title.is_empty() {
-        items.push(MenuItem::new("copy", translate("Copy title"), move |_, cx| {
+        rest.push(MenuItem::new("copy", translate("Copy title"), move |_, cx| {
             crate::ui::copy_text_to_clipboard(title.clone(), cx);
         }));
     }
@@ -1898,7 +1898,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     {
         let player = player.clone();
-        items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
+        rest.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
             let (id, time) = {
                 let p = player.read(cx);
                 (p.video.as_ref().map(|v| v.id.clone()), p.time)
@@ -1915,7 +1915,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             (true, "chevron-right", translate("Next frame"), '.'),
         ] {
             let player = player.clone();
-            items.push(MenuItem::new(icon, format!("{label} ({key})"), move |_, cx| {
+            rest.push(MenuItem::new(icon, format!("{label} ({key})"), move |_, cx| {
                 player.update(cx, |p, cx| {
                     if !p.paused {
                         p.set_paused(true, cx);
@@ -1929,6 +1929,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     if let Some(first) = items.get_mut(first_extra) {
         first.divider = true;
     }
+    items.push(MenuItem::more(rest, true));
     items
 }
 
@@ -2593,7 +2594,6 @@ impl PlayerView {
                 .h_8()
                 .px_3()
                 .rounded_full()
-                .map(|d| if page { d.bg(crate::ui::look::pane(&p)) } else { d.bg(ink.opacity(0.08)) })
                 .hover(move |s| s.bg(over))
                 .cursor_pointer()
                 .text_size(px(13.))
@@ -3068,43 +3068,19 @@ impl PlayerView {
                 let audio_tracks = pl.audio_tracks();
                 let audio_only = pl.audio_only;
                 let speed = pl.speed;
-                // youtube.com's order, top to bottom: Ambient mode, Annotations, Audio track,
-                // Subtitles/CC, Playback speed, Quality. The app's own audio options go
-                // first, where youtube.com has Stable Volume; Loop, Stats for nerds and the
-                // rest are in the right-click menu, as on youtube.com.
+                // what is changed most often first; Loop, Stats for nerds, filling the window and
+                // the rest are in the right-click menu
                 let ui = *cx.global::<UiState>();
-                if !self.pip && !ui.shorts {
-                    let on = store::settings_snapshot().autoplay_next;
-                    let toggle = row("m-next".into(), Some("list-video"), translate("Autoplay").into(), None, false).child(
-                        div().relative().w(px(30.)).h(px(18.)).rounded_full().bg(if on { p.on_video() } else { hsla(0., 0., 1., 0.25) }).child(
-                            div().absolute().top(px(3.)).left(px(if on { 15. } else { 3. })).size(px(12.)).rounded_full().bg(white()),
-                        ),
-                    );
-                    panel = panel.child(toggle.on_click(cx.listener(|_, _, _, cx| {
-                        store::update_settings(|s| s.autoplay_next ^= true);
-                        cx.refresh_windows();
-                    })));
-                    if !ui.fullscreen {
-                        panel = panel.child(row("m-fill".into(), Some(if ui.windowed { "shrink" } else { "expand" }), translate(if ui.windowed { "Exit full window" } else { "Fill the window" }).into(), None, false).on_click(cx.listener(|this, _, window, cx| {
-                            this.menu = None;
-                            crate::ui::app::toggle_windowed_fullscreen(window, cx);
-                        })));
-                    }
-                    panel = panel.child(row("m-pip".into(), Some("picture-in-picture-2"), translate("Miniplayer").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
-                        this.menu = None;
-                        crate::ui::app::go_back_keep_playing(window, cx);
-                    })));
-                    // the bar has no room for its button
-                    if f32::from(self.root_bounds.get().size.width) < 560. {
-                        panel = panel.child(row("m-window".into(), Some("picture-in-picture"), translate("Picture-in-picture").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
-                            this.menu = None;
-                            crate::ui::pip::toggle(window, cx);
-                        })));
-                    }
-                }
+                let line = || div().my_1().h(px(1.)).bg(hsla(0., 0., 1., 0.16));
+                panel = panel
+                    .child(row("m-q".into(), Some("monitor"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })))
+                    .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
+                    .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
+                    .child(row("m-sleep".into(), Some("moon"), translate("Sleep timer").into(), Some(crate::sleep::label(cx)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Sleep); cx.notify() })))
+                    .child(line());
                 panel = panel
                     .child(
-                        row("m-ao".into(), Some("headphones"), translate("Audio only (background)").into(), Some(translate(if audio_only { "On" } else { "Off" }).into()), false)
+                        row("m-ao".into(), Some("headphones"), translate("Audio only").into(), Some(translate(if audio_only { "On" } else { "Off" }).into()), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::AudioOnly); cx.notify() })),
                     )
                     .child({
@@ -3132,11 +3108,26 @@ impl PlayerView {
                     .when(audio_tracks.len() > 1, |d| {
                         let cur = pl.audio_track.clone().unwrap_or_else(|| translate("Default").into());
                         d.child(row("m-a".into(), Some("languages"), translate("Audio track").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Audio); cx.notify() })))
-                    })
-                    .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
-                    .child(row("m-sleep".into(), Some("moon"), translate("Sleep timer").into(), Some(crate::sleep::label(cx)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Sleep); cx.notify() })))
-                    .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
-                    .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));
+                    });
+                if !self.pip && !ui.shorts {
+                    let on = store::settings_snapshot().autoplay_next;
+                    let toggle = row("m-next".into(), Some("list-video"), translate("Autoplay").into(), None, false).child(
+                        div().relative().w(px(30.)).h(px(18.)).rounded_full().bg(if on { p.on_video() } else { hsla(0., 0., 1., 0.25) }).child(
+                            div().absolute().top(px(3.)).left(px(if on { 15. } else { 3. })).size(px(12.)).rounded_full().bg(white()),
+                        ),
+                    );
+                    panel = panel.child(toggle.on_click(cx.listener(|_, _, _, cx| {
+                        store::update_settings(|s| s.autoplay_next ^= true);
+                        cx.refresh_windows();
+                    })));
+                    // the bar has no room for its button
+                    if f32::from(self.root_bounds.get().size.width) < 560. {
+                        panel = panel.child(row("m-window".into(), Some("picture-in-picture"), translate("Picture-in-picture").into(), None, false).on_click(cx.listener(|this, _, window, cx| {
+                            this.menu = None;
+                            crate::ui::pip::toggle(window, cx);
+                        })));
+                    }
+                }
             }
             Menu::Quality => {
                 let cur = pl.quality;

@@ -1257,6 +1257,8 @@ pub struct Window {
     pub(crate) draws: u64,
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
+    /// no tooltip is drawn while this is set: an open menu would lie under it (Iruka)
+    pub tooltips_hidden: bool,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
@@ -2382,6 +2384,7 @@ impl Window {
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
+            tooltips_hidden: false,
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
             focus_listeners: SingleSubscriberSet::new(),
@@ -4037,6 +4040,9 @@ impl Window {
     }
 
     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+        if self.tooltips_hidden {
+            return None;
+        }
         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
             let Some(Some(tooltip_request)) = self

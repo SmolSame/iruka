@@ -306,7 +306,19 @@ impl SettingsPage {
                     }, cx),
                     cx,
                 ))
-                .child(row("Clearness", "", self.slider("glass-clear", s.glass_clear, 100., "%", |s, v| s.glass_clear = v, cx), cx))
+                .child(row(
+                    "Fine-tune the glass",
+                    "Clearness, blur, bending and light",
+                    icon_button("glass-fine", if self.fine { "chevron-up" } else { "chevron-down" }, cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.fine ^= true;
+                        cx.notify();
+                    })),
+                    cx,
+                ))
+            })
+            // a search finds them folded as well
+            .when(s.glass && (self.fine || searching), |c| {
+                c.child(row("Clearness", "", self.slider("glass-clear", s.glass_clear, 100., "%", |s, v| s.glass_clear = v, cx), cx))
                 .child(row("Blur", "", self.slider("glass-blur", s.glass_blur, 24., " px", |s, v| s.glass_blur = v, cx), cx))
                 .child(row("Bending at the edge", "", self.slider("glass-bend", s.glass_bend, 100., "%", |s, v| s.glass_bend = v, cx), cx))
                 .child(row("Light on the edge", "", self.slider("glass-rim", s.glass_rim, 100., "%", |s, v| s.glass_rim = v, cx), cx))

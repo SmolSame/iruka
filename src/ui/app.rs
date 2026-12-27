@@ -174,6 +174,27 @@ pub fn route_from_link(arg: &str) -> Option<Route> {
     })
 }
 
+/// Goes to the page of a YouTube link. False when it is none that can be shown here.
+pub fn follow_link(link: &str, window: &mut Window, cx: &mut App) -> bool {
+    if let Some(route) = route_from_link(link) {
+        navigate(route, window, cx);
+        return true;
+    }
+    let Some(url) = crate::links::channel_by_name(link) else { return false };
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let found = blocking(move || innertube::resolve_url(&url)).await;
+        let _ = handle.update(cx, |_, window, cx| match found {
+            Ok(innertube::ResolvedUrl::Channel(id)) => navigate(Route::Channel(id), window, cx),
+            Ok(innertube::ResolvedUrl::Playlist(id)) => navigate(Route::Playlist(id), window, cx),
+            Ok(innertube::ResolvedUrl::Video(id)) => navigate(Route::Watch { id, playlist: None, start: None }, window, cx),
+            Err(e) => toast(cx, tf!("Could not open link: {0}", crate::ui::friendly_error(&e.to_string()))),
+        });
+    })
+    .detach();
+    true
+}
+
 /// "90", "90s", "1m30s" or "1h2m3s" in seconds.
 fn parse_link_time(t: &str) -> Option<f64> {
     if let Ok(s) = t.trim_end_matches('s').parse::<f64>() {
@@ -530,6 +551,38 @@ impl MenuItem {
     pub fn divider(mut self, on: bool) -> Self {
         self.divider = on;
         self
+    }
+
+    /// What is seldom wanted, behind one row: it takes the menu's place, with a way back.
+    /// `film`: drawn as the video's own menu.
+    pub fn more(items: Vec<MenuItem>, film: bool) -> Self {
+        let show = move |items: Vec<MenuItem>, cx: &mut App| {
+            // where the menu was opened, so it doesn't jump to the pointer
+            let content = if film { MenuContent::Player(items) } else { MenuContent::Items(items) };
+            cx.set_global(OpenMenu(Some((MENU_AT.get(), content))));
+        };
+        MenuItem::new("ellipsis", t("More"), move |_, cx| {
+            let before = MENU_WAS.take();
+            let mut all = vec![MenuItem::new("chevron-left", t("Back"), move |_, cx| show(before.clone(), cx))];
+            all.extend(items.iter().cloned().enumerate().map(|(i, it)| if i == 0 { it.divider(true) } else { it }));
+            show(all, cx);
+        })
+        .submenu()
+        .divider(true)
+    }
+}
+
+thread_local! {
+    /// where the open menu is, and what a chosen row was among
+    static MENU_AT: std::cell::Cell<Point<Pixels>> = const { std::cell::Cell::new(point(px(0.), px(0.))) };
+    static MENU_WAS: std::cell::Cell<Vec<MenuItem>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Closes the menu to do what a row says, which may open another one in its place.
+fn leave_menu(cx: &mut App) {
+    if let Some((at, MenuContent::Items(items) | MenuContent::Player(items))) = cx.default_global::<OpenMenu>().0.take() {
+        MENU_AT.set(at);
+        MENU_WAS.set(items);
     }
 }
 
@@ -1526,6 +1579,9 @@ pub struct AppView {
     drawer_open: bool,
     /// sidebar subscriptions list: all channels instead of the first few
     subs_expanded: bool,
+    /// sections of the sidebar that are open
+    explore_open: bool,
+    subs_open: bool,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
     bell_panel: bool,
@@ -1870,6 +1926,14 @@ impl AppView {
             let q = q.clone();
             search.update(cx, |st, cx| st.set_value(q, window, cx));
         }
+        // one to a channel's name has to be looked up first, once the window is there
+        if let Some(link) = std::env::args().nth(1).filter(|a| crate::links::channel_by_name(a).is_some()) {
+            cx.defer_in(window, move |_, window, cx| {
+                window.defer(cx, move |window, cx| {
+                    follow_link(&link, window, cx);
+                });
+            });
+        }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // keep the local subscription list (sidebar, local feed) in step with the
@@ -1955,6 +2019,8 @@ impl AppView {
             rebuild_page: false,
             drawer_open: false,
             subs_expanded: false,
+            explore_open: store::kv_get("explore_open").as_deref() == Some("true"),
+            subs_open: store::kv_get("subs_open").as_deref() != Some("false"),
             dl_panel: false,
             bell_panel: false,
             room_panel: false,
@@ -4009,7 +4075,8 @@ impl AppView {
                     })
                     .child(self.render_room_button(cx))
                     .children(self.render_bell(cx))
-                    .child(self.render_dl_button(cx))
+                    // the list of them is in the sidebar; here is what goes on
+                    .when(self.dl_panel || crate::downloads::summary(cx).0 > 0, |d| d.child(self.render_dl_button(cx)))
                     .when(crate::updater::waiting(cx).is_some(), |d| {
                         d.child(
                             icon_button("update", "sparkles", cx)
@@ -4298,6 +4365,17 @@ impl AppView {
                 .child(t(title).to_string())
         };
         let sep = || div().flex_none().mx_3().my_3().h(px(1.)).bg(p.border);
+        // a heading that folds what is under it
+        let fold = |id: &'static str, title: &str, open: bool| {
+            heading(title)
+                .id(id)
+                .flex_1()
+                .rounded_lg()
+                .h(rems(2.375))
+                .cursor_pointer()
+                .hover(move |s| s.bg(look::lit(&p)))
+                .child(icon(if open { "chevron-down" } else { "chevron-right" }).size_4().text_color(p.text2))
+        };
 
         let mut col = div()
             .id("sidebar")
@@ -4391,7 +4469,11 @@ impl AppView {
                     .items_center()
                     .justify_between()
                     .pr_1()
-                    .child(heading("Subscriptions"))
+                    .child(fold("s-subs-fold", "Subscriptions", self.subs_open).on_click(cx.listener(|this, _, _, cx| {
+                        this.subs_open ^= true;
+                        store::kv_set("subs_open", &this.subs_open.to_string());
+                        cx.notify();
+                    })))
                     .child(Self::bind_sidebar_nav(
                         div()
                             .id("s-manage")
@@ -4409,7 +4491,7 @@ impl AppView {
                         cx,
                     )),
             );
-            let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
+            let n = if !self.subs_open { 0 } else if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
             for sub in subs.iter().take(n) {
                 let cid = sub.channel_id.clone();
                 let active = route == Route::Channel(cid.clone());
@@ -4421,7 +4503,7 @@ impl AppView {
                     cx,
                 ));
             }
-            if subs.len() > SHOWN {
+            if self.subs_open && subs.len() > SHOWN {
                 let expanded = self.subs_expanded;
                 col = col.child(
                     row(
@@ -4439,7 +4521,15 @@ impl AppView {
         }
         let explore = zone(Zone::Explore, cx);
         if !explore.is_empty() || arranging && !s.hide_explore {
-            col = col.child(sep()).child(heading("Explore")).child(framed(explore, Zone::Explore, cx));
+            let open = self.explore_open || arranging;
+            col = col
+                .child(sep())
+                .child(div().flex().flex_none().child(fold("s-explore-fold", "Explore", open).on_click(cx.listener(|this, _, _, cx| {
+                    this.explore_open ^= true;
+                    store::kv_set("explore_open", &this.explore_open.to_string());
+                    cx.notify();
+                }))))
+                .when(open, |d| d.child(framed(explore, Zone::Explore, cx)));
         }
         col = col
             .child(sep())
@@ -4624,7 +4714,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn render_menu(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         menu_element(window, cx)
     }
 
@@ -5921,8 +6011,11 @@ fn load_mini_geom() -> (f32, f32, f32) {
 /// 24 px icon, and a switch-like checkbox at the end of on/off rows.
 /// The open menu, drawn in the window it was opened in. A long menu scrolls
 /// rather than running off a small window (the picture-in-picture one).
-pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
-    if !menu_belongs_to(window, cx) {
+pub(crate) fn menu_element(window: &mut Window, cx: &App) -> Option<AnyElement> {
+    let here = menu_belongs_to(window, cx);
+    // the name of what was right-clicked would lie on top of its menu
+    window.tooltips_hidden = here && cx.global::<OpenMenu>().0.is_some();
+    if !here {
         return None;
     }
     let p = pal(cx);
@@ -5959,7 +6052,7 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         .when(it.checked == Some(true), |d| d.child(icon("check").size_4().text_color(p.accent)))
                         .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)))
                         .on_click(move |_, window, cx| {
-                            cx.set_global(OpenMenu(None));
+                            leave_menu(cx);
                             act(window, cx);
                             cx.refresh_windows();
                         })
@@ -6017,10 +6110,11 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels, cx: &App
                     .text_color(text)
                     .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
                     .child(div().w(px(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
-                    .child(div().flex_1().pr_4().child(it.label.clone()))
+                    .child(div().flex_1().pr_4().whitespace_nowrap().child(it.label.clone()))
                     .when_some(it.checked, |d, on| d.child(menu_checkbox(on)))
+                    .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(text)))
                     .on_click(move |_, window, cx| {
-                        cx.set_global(OpenMenu(None));
+                        leave_menu(cx);
                         act(window, cx);
                         cx.refresh_windows();
                     }),
@@ -6034,7 +6128,7 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, max_h: Pixels, cx: &App
                 .relative()
                 .flex()
                 .flex_col()
-                .w(px(270.))
+                .min_w(px(270.))
                 .max_h(max_h)
                 .on_mouse_down_out(|_, _, cx| {
                     cx.set_global(OpenMenu(None));

@@ -88,8 +88,8 @@ fn command(icon: &'static str, name: &str, kind: &'static str, words: &str, run:
     Command { icon, words: plain(&format!("{name} {words}")), label, kind, run }
 }
 
-/// Everything that can be done now. `film`: a video is open.
-fn all(film: bool, subs: &[store::Subscription]) -> Vec<Command> {
+/// Everything that can be done now. `film`: a video is open; `timer`: it will be put to sleep.
+fn all(film: bool, timer: bool, subs: &[store::Subscription]) -> Vec<Command> {
     let key = |icon, id: &'static str, words: &str| command(icon, shortcuts::action(id).map_or(id, |a| a.name), "Commands", words, Run::Key(id));
     let mut out = vec![
         key("pencil", "arrange", "edit move hide sap xep nut giao dien"),
@@ -118,7 +118,9 @@ fn all(film: bool, subs: &[store::Subscription]) -> Vec<Command> {
         out.push(Command { icon: "moon", label: tf!("Sleep in {0} min", n), kind: "Sleep timer", words: format!("sleep timer {n} hen gio ngu tat"), run: Run::Sleep(n) });
     }
     out.push(command("moon", "Sleep at the end of the video", "Sleep timer", "sleep timer hen gio ngu", Run::SleepEnd));
-    out.push(command("moon", "Turn the sleep timer off", "Sleep timer", "sleep timer huy hen gio ngu", Run::SleepOff));
+    if timer {
+        out.push(command("moon", "Turn the sleep timer off", "Sleep timer", "sleep timer huy hen gio ngu", Run::SleepOff));
+    }
     let hidden = crate::incognito::active();
     out.push(command("eye-off", if hidden { "Turn off Incognito" } else { "Turn on Incognito" }, "Commands", "private an danh", Run::Incognito(!hidden)));
     out.push(command("users", "Watch together", "Commands", "room friends phong xem chung ban", Run::Room));
@@ -195,7 +197,7 @@ impl AppView {
         }
         let film = player(cx).read(cx).video.is_some();
         let subs = if crate::incognito::active() { Vec::new() } else { self.sidebar_data().subs };
-        let hits = answers(all(film, &subs), &self.search.read(cx).value());
+        let hits = answers(all(film, crate::sleep::timer(cx) != crate::sleep::Timer::Off, &subs), &self.search.read(cx).value());
         if let Some(p) = &mut self.palette {
             (p.hits, p.sel) = (hits, 0);
         }
@@ -335,7 +337,7 @@ mod tests {
     use super::*;
 
     fn labels(q: &str) -> Vec<String> {
-        answers(all(true, &[]), q).into_iter().map(|c| c.label).collect()
+        answers(all(true, false, &[]), q).into_iter().map(|c| c.label).collect()
     }
 
     #[::core::prelude::v1::test]
@@ -362,6 +364,8 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn without_a_video_there_is_nothing_to_do_to_one() {
-        assert!(all(false, &[]).iter().all(|c| !matches!(c.run, Run::Speed(_) | Run::Key("captions" | "shot"))));
+        assert!(!labels("hen gio")[0].starts_with("Turn the"));
+        assert!(all(true, true, &[]).iter().any(|c| matches!(c.run, Run::SleepOff)));
+        assert!(all(false, false, &[]).iter().all(|c| !matches!(c.run, Run::Speed(_) | Run::Key("captions" | "shot"))));
     }
 }

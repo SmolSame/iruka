@@ -424,13 +424,13 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .flex_none()
         .px_3()
         .py_1p5()
-        .rounded(look::corner(10.))
+        .rounded_full()
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .map(|d| {
             let (ink, colour) = if active { (p.chip_active_fg, Some(p.chip_active_bg)) } else { (p.text, None) };
-            touch(d.text_color(ink), true, colour, look::corner(10.), cx)
+            touch(d.text_color(ink), true, colour, px(99.), cx)
         })
         .child(div().relative().child(label.into()))
 }

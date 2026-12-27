@@ -21,6 +21,7 @@ pub fn opens_here(url: &str) -> bool {
         "youtube.com" => {
             matches!(page, "watch" | "shorts" | "live" | "playlist" | "channel") && crate::api::innertube::parse_youtube_url(url).is_some()
                 || page == "results" && path.contains("search_query=")
+                || crate::links::channel_by_name(url).is_some()
         }
         _ => false,
     }
@@ -353,6 +354,7 @@ mod tests {
             "http://m.youtube.com/shorts/dQw4w9WgXcQ",
             "https://YouTube.com/playlist?list=PLabcdefghij",
             "https://www.youtube.com/results?search_query=whale",
+            "https://www.youtube.com/@blenderofficial/videos",
         ] {
             assert!(opens_here(url), "{url}");
         }

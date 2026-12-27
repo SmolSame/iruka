@@ -67,8 +67,15 @@ impl AppView {
         let text = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
         // a link, not a page of text with one in it
         let text = text.trim();
-        match (text.len() < 2000 && !text.contains(char::is_whitespace)).then(|| route_from_link(text)).flatten() {
+        let link = text.len() < 2000 && !text.contains(char::is_whitespace);
+        match link.then(|| route_from_link(text)).flatten() {
             Some(route) => self.go(route, window, cx),
+            None if link && crate::links::channel_by_name(text).is_some() => {
+                let text = text.to_string();
+                window.defer(cx, move |window, cx| {
+                    follow_link(&text, window, cx);
+                });
+            }
             None => toast(cx, t("There is no YouTube link in the clipboard")),
         }
     }

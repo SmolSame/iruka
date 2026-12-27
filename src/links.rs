@@ -30,6 +30,29 @@ pub fn normalize(arg: &str) -> String {
     format!("https://{rest}")
 }
 
+/// The address of a channel that is linked by its name (youtube.com/@name, /c/name, /user/name),
+/// without the tab or the tracking behind it. YouTube has to say which channel that is.
+pub fn channel_by_name(arg: &str) -> Option<String> {
+    let link = normalize(arg);
+    let (scheme, rest) = link.split_once("://")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+        return None;
+    }
+    let (host, path) = rest.split_once('/')?;
+    if !matches!(host.to_ascii_lowercase().as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com") {
+        return None;
+    }
+    let mut parts = path.split(['?', '#']).next()?.split('/');
+    let first = parts.next()?;
+    let (kind, name) = match first {
+        "c" | "user" => (format!("{first}/"), parts.next()?),
+        _ => ("@".to_string(), first.strip_prefix('@')?),
+    };
+    // links can come from any web page, so only what a name can be made of
+    let fits = !name.is_empty() && name.len() <= 300 && name.chars().all(|c| c.is_alphanumeric() || "-_.%·".contains(c));
+    fits.then(|| format!("https://www.youtube.com/{kind}{name}"))
+}
+
 fn port_file() -> std::path::PathBuf {
     crate::store::data_dir().join("instance")
 }
@@ -242,6 +265,19 @@ mod tests {
     fn alive() {
         assert!(super::process_alive(std::process::id()));
         assert!(!super::process_alive(u32::MAX - 1));
+    }
+
+    #[test]
+    fn channels_by_their_name() {
+        let named = |s| super::channel_by_name(s);
+        assert_eq!(named("https://www.youtube.com/@blenderofficial").as_deref(), Some("https://www.youtube.com/@blenderofficial"));
+        assert_eq!(named("https://youtube.com/@a.b-c/videos?si=x").as_deref(), Some("https://www.youtube.com/@a.b-c"));
+        assert_eq!(named("iruka://open?url=https%3A%2F%2Fwww.youtube.com%2F%40name").as_deref(), Some("https://www.youtube.com/@name"));
+        assert_eq!(named("https://m.youtube.com/c/name/about").as_deref(), Some("https://www.youtube.com/c/name"));
+        assert_eq!(named("https://www.youtube.com/user/name#x").as_deref(), Some("https://www.youtube.com/user/name"));
+        for other in ["", "@name", "https://www.youtube.com/", "https://www.youtube.com/@", "https://www.youtube.com/c/", "https://evil.example/@name", "https://www.youtube.com/@a\"b", "https://www.youtube.com/feed/history", "file://www.youtube.com/@name"] {
+            assert_eq!(named(other), None, "{other}");
+        }
     }
 
     #[test]

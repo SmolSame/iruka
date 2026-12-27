@@ -70,6 +70,8 @@ pub struct SettingsPage {
     cap_drag: Option<u32>,
     /// the slider being dragged, and where the piece of glass to try is
     pub(super) sliding: Option<&'static str>,
+    /// the fine points of the glass are shown
+    pub(super) fine: bool,
     pub(super) mixing: std::cell::RefCell<super::theme_maker::Mixing>,
     pub(super) lens: std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -159,6 +161,7 @@ impl SettingsPage {
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
             sliding: None,
+            fine: false,
             mixing: Default::default(),
             lens: Default::default(),
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
@@ -1861,28 +1864,61 @@ impl Render for SettingsPage {
                 all = all.child(div().text_sm().text_color(p.text2).child(t("No settings match your search")));
             }
             QUERY.with(|q| q.borrow_mut().clear());
-            return page_scroll("settings-scroll", &self.scroll).child(
-                div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(rems(53.75)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
-                ),
-            );
-        }
-        let content = render_section(self, self.section, cx);
-        let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
-        page_scroll("settings-scroll", &self.scroll).child(
-            div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
+            return beside(
+                nav,
+                &self.scroll,
+                cx,
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .flex_1().max_w(rems(53.75))
+                    .flex_1()
+                    .max_w(rems(53.75))
                     .min_w_0()
-                    .child(section_title(title, cx).text_2xl())
-                    .child(content)
-                    .with_animation(SharedString::from(format!("section-{title}")), look::settle(340), |d, t| look::arrive(d, 0., t)),
-            ),
+                    .child(section_title(tf!("Results for “{0}”", query), cx).text_2xl())
+                    .child(all)
+                    .into_any_element(),
+            );
+        }
+        let content = render_section(self, self.section, cx);
+        let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
+        let title_row = section_title(title, cx).text_2xl();
+        beside(
+            nav,
+            &self.scroll,
+            cx,
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .flex_1()
+                .max_w(rems(53.75))
+                .min_w_0()
+                .child(title_row)
+                .child(content)
+                .with_animation(SharedString::from(format!("section-{title}")), look::settle(340), |d, t| look::arrive(d, 0., t))
+                .into_any_element(),
         )
     }
+}
+
+/// The page scrolls, the list of sections beside it stays where it is.
+fn beside(nav: Div, scroll: &ScrollHandle, cx: &App, page: AnyElement) -> Div {
+    let row = || div().flex().justify_center().gap_8().px_6().pt_6();
+    let inset = cx.global::<crate::ui::app::UiState>().top_inset;
+    div()
+        .relative()
+        .size_full()
+        // both rows are laid out alike, each with an empty place for what the other one holds
+        .child(page_scroll("settings-scroll", scroll).child(row().pb_24().child(div().w(rems(15.)).flex_none()).child(page)))
+        .child(
+            div().absolute().inset_0().pt(inset).child(
+                row()
+                    .size_full()
+                    .child(div().id("settings-nav-scroll").flex_none().max_h_full().overflow_y_scroll().pb_6().child(nav))
+                    .child(div().flex_1().max_w(rems(53.75)).min_w_0()),
+            ),
+        )
 }
 
 /// "Downloading… 42%" with a bar, shown in place of a tool's Get button.

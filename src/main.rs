@@ -260,9 +260,7 @@ fn main() {
                             let _ = main.update(cx, |_, window, cx| {
                                 ui::app::restore_window(window);
                                 window.activate_window();
-                                if let Some(route) = ui::app::route_from_link(&arg) {
-                                    ui::app::navigate(route, window, cx);
-                                }
+                                ui::app::follow_link(&arg, window, cx);
                             });
                         });
                     }
