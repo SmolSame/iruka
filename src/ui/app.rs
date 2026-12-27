@@ -3,6 +3,7 @@ use crate::ui::look;
 use super::pages::*;
 use crate::i18n::{t, tf};
 use super::*;
+use super::arrange::Zone;
 use crate::api::innertube;
 use crate::api::{auth, types::{PlaylistItem, VideoItem}};
 use crate::player::controller::{KeyboardFeedback, Player, new_tab_player, player, set_active_player, tab_players};
@@ -12,6 +13,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 mod bell;
 mod keys;
+mod palette;
 mod together;
 pub use bell::{open_bell, open_bells};
 pub use keys::open_keys;
@@ -1477,6 +1479,10 @@ pub struct AppView {
     suggestion_serial: u64,
     sel_suggestion: Option<usize>,
     ignore_search_change: bool,
+    /// the search box takes commands (Ctrl+K)
+    palette: Option<palette::Palette>,
+    /// what the list of shortcuts waits for
+    key_ask: Option<keys::KeyAsk>,
     /// To notify the changed text is because of "up/down" key, not user input
     mini_view: Entity<PlayerView>,
     /// The player bar in music mode
@@ -1668,6 +1674,10 @@ impl AppView {
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(&search, window, |this: &mut Self, state, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => {
+                if this.palette.is_some() {
+                    this.run_palette(None, window, cx);
+                    return;
+                }
                 let q = if let Some(i) = this.sel_suggestion {
                     this.all_suggestions().get(i).cloned().unwrap_or_default()
                 } else {
@@ -1676,6 +1686,10 @@ impl AppView {
                 this.submit_search(q, window, cx);
             }
             InputEvent::Change => {
+                if this.palette.is_some() {
+                    this.ask_palette(cx);
+                    return;
+                }
                 if this.ignore_search_change {
                     this.ignore_search_change = false;
                     return;
@@ -1684,6 +1698,7 @@ impl AppView {
                 let q = state.read(cx).value().to_string();
                 this.update_suggestions(q, cx);
             }
+            InputEvent::Focus if this.palette.is_some() => {}
             InputEvent::Focus => {
                 this.show_suggestions = true;
                 let q = state.read(cx).value().to_string();
@@ -1691,9 +1706,13 @@ impl AppView {
             }
             InputEvent::Blur => {
                 // delay so clicks on suggestions register
-                cx.spawn(async move |this, cx| {
+                cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
-                    let _ = this.update(cx, |a, cx| {
+                    let _ = this.update_in(cx, |a, window, cx| {
+                        if a.search.read(cx).focus_handle(cx).is_focused(window) {
+                            return;
+                        }
+                        a.close_palette(false, window, cx);
                         a.show_suggestions = false;
                         cx.notify();
                     });
@@ -1906,6 +1925,8 @@ impl AppView {
             suggestion_serial: 0,
             sel_suggestion: None,
             ignore_search_change: false,
+            palette: None,
+            key_ask: None,
             mini_view,
             music_bar,
             mini_geom: load_mini_geom(),
@@ -3413,6 +3434,19 @@ impl AppView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.take_key(ev, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let typing = window.focused(cx).is_some_and(|f| f != self.focus);
+        // the keys the user chose, as the usual ones
+        if let Some(ev) = crate::ui::shortcuts::meant(ev, typing) {
+            self.act_on_key(&ev, window, cx);
+        }
+    }
+
+    /// Does what a key of the usual set does.
+    fn act_on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let dialog_focused = self.dialog_input.read(cx).focus_handle(cx).is_focused(window);
         let k = shortcut_key(&ev.keystroke.key);
@@ -3505,6 +3539,14 @@ impl AppView {
                 cx.notify();
                 return;
             }
+            if self.palette.is_some() {
+                self.close_palette(true, window, cx);
+                return;
+            }
+            if crate::ui::arrange_view::on() {
+                crate::ui::arrange_view::set(false, cx);
+                return;
+            }
             if search_focused {
                 self.show_suggestions = false;
                 window.focus(&self.focus, cx);
@@ -3518,6 +3560,12 @@ impl AppView {
             }
         }
         if search_focused || dialog_focused {
+            if search_focused && self.palette.is_some() {
+                if k == "down" || k == "up" {
+                    self.step_palette(k == "down", cx);
+                }
+                return;
+            }
             if search_focused && (k == "down" || k == "up") {
                 let suggestions = self.all_suggestions();
                 let n = suggestions.len();
@@ -3562,7 +3610,15 @@ impl AppView {
             self.copy_link_here(cx);
             return;
         }
-        if m.control && (k == "l" || k == "k") || k == "/" && !typing {
+        if m.control && k == "k" {
+            self.open_palette(window, cx);
+            return;
+        }
+        if m.control && k == "e" {
+            crate::ui::arrange_view::toggle(cx);
+            return;
+        }
+        if m.control && k == "l" || k == "/" && !typing {
             let fh = self.search.read(cx).focus_handle(cx);
             window.focus(&fh, cx);
             return;
@@ -3754,11 +3810,12 @@ impl AppView {
     // ───── chrome ─────
 
     fn render_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        localize_placeholder(&self.search, "Search or paste a YouTube link", window, cx);
+        localize_placeholder(&self.search, if self.palette.is_some() { "What do you want to do?" } else { "Search or paste a YouTube link" }, window, cx);
+        let commands = self.render_palette(cx);
         let p = pal(cx);
         let can_back = !self.history.is_empty();
         let can_forward = !self.forward.is_empty();
-        let suggestions = if self.show_suggestions { self.all_suggestions() } else { Vec::new() };
+        let suggestions = if self.show_suggestions && self.palette.is_none() { self.all_suggestions() } else { Vec::new() };
         let hist: std::collections::HashSet<String> = self.history_suggestions.iter().cloned().collect();
         let sel = self.sel_suggestion;
         let maximized = window.is_maximized();
@@ -3863,6 +3920,24 @@ impl AppView {
                                 this.submit_search(q, window, cx);
                             })),
                     )
+                    .when_some(commands, |d, commands| {
+                        d.child(
+                            deferred(
+                                div()
+                                    .id("commands")
+                                    .occlude()
+                                    .absolute()
+                                    .top(rems(3.25))
+                                    .left_0()
+                                    .right_0()
+                                    .py_2()
+                                    .child(look::ground(look::Kind::Panel, look::corner(18.), cx))
+                                    .child(commands)
+                                    .with_animation("commands-in", look::anim(180), |d, t| d.opacity(t).mt(px((1. - t) * -8.))),
+                            )
+                            .with_priority(2),
+                        )
+                    })
                     .when(!suggestions.is_empty(), |d| {
                         d.child(
                             deferred(
@@ -4093,7 +4168,8 @@ impl AppView {
         })
     }
 
-    fn bind_sidebar_nav(el: Stateful<Div>, route: Route, unsub: Option<(String, String)>, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// `unsub`: a channel one is subscribed to; `pin`: a channel that is pinned (id, name).
+    fn bind_sidebar_nav(el: Stateful<Div>, route: Route, unsub: Option<store::Subscription>, pin: Option<(String, String)>, cx: &mut Context<Self>) -> Stateful<Div> {
         let menu_route = route.clone();
         el.on_click(Self::open_route_click(route.clone(), cx))
             .on_aux_click(Self::middle_click_new_tab(route, cx))
@@ -4103,7 +4179,11 @@ impl AppView {
                 let mut items = vec![MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
                     open_in_new_tab(r.clone(), false, window, cx);
                 })];
-                if let Some((cid, name)) = unsub.clone() {
+                if let Some((id, name)) = pin.clone() {
+                    items.push(pin_item(id, name, None));
+                }
+                if let Some(store::Subscription { channel_id: cid, name, avatar }) = unsub.clone() {
+                    items.push(pin_item(cid.clone(), name.clone(), avatar));
                     items.push(MenuItem::new("user-minus", t("Unsubscribe"), move |_, cx| {
                         store::unsubscribe(&cid);
                         crate::ui::cards::sync_subscription(cid.clone(), false, cx);
@@ -4111,6 +4191,7 @@ impl AppView {
                         cx.refresh_windows();
                     }));
                 }
+                items.push(MenuItem::new("pencil", t("Arrange buttons and sidebar"), |_, cx| arrange_view::set(true, cx)).divider(true));
                 open_menu(ev.position, items, window, cx);
             })
     }
@@ -4155,9 +4236,12 @@ impl AppView {
                         .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(t(label))),
                     r,
                     None,
+                    None,
                     cx,
                 )
             };
+            let away = arrange::zone(Zone::SideAway, &s);
+            let there = |id: &str| !away.iter().any(|a| a == id);
             return div()
                 .flex()
                 .flex_col()
@@ -4167,11 +4251,11 @@ impl AppView {
                 .p_1()
                 .relative()
                 .child(look::glider("rail", highlight(&p), look::corner(14.)))
-                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
-                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+                .when(there("home"), |d| d.child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx)))
+                .when(!s.hide_shorts && there("shorts"), |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+                .when(there("subs"), |d| d.child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
-                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+                .when(there("downloads"), |d| d.child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx)))
                 .into_any_element();
         }
         // one row: icon (or avatar) + label, YouTube-like density
@@ -4198,7 +4282,7 @@ impl AppView {
             icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
         };
         let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
-            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
+            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, None, cx)
         };
         let heading = |title: &str| {
             div()
@@ -4225,19 +4309,7 @@ impl AppView {
             .h_full()
             .p_2()
             .overflow_y_scroll()
-            .child(look::glider("sidebar", highlight(&p), look::corner(12.)))
-            .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
-            .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-            .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
-            .child(sep())
-            .child(Self::bind_sidebar_nav(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(rems(2.375)).hover(move |s| s.bg(look::lit(&p))).child(icon("chevron-right").size_4().text_color(p.text)),
-                Route::Library,
-                None,
-                cx,
-            ))
-            .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
-            .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
+            .child(look::glider("sidebar", highlight(&p), look::corner(12.)));
         let incognito = crate::incognito::active();
         let SidebarData { playlists, subs, .. } = if incognito {
             SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
@@ -4246,28 +4318,70 @@ impl AppView {
         };
         let account = !incognito && self.yt_playlist_session.is_some();
         let favorites = self.yt_playlists.as_deref().and_then(account_favorites);
-        for pl in playlists {
-            let watch_later = pl.name == "Watch later";
-            let name = if watch_later { "clock" } else { "bookmark" };
-            let target = match (watch_later, account, favorites) {
-                (true, true, _) => Route::Playlist("WL".into()),
-                (false, true, Some(playlist)) if pl.name == "Favorites" => Route::Playlist(playlist.id.clone()),
-                _ => Route::LocalPlaylist(pl.id),
+        // (icon, name, where to) of an entry, when there is one now
+        let known = |id: &str| -> Option<(&'static str, &'static str, Route)> {
+            let (icon, name) = entry_face(id)?;
+            let target = match id {
+                "home" => Route::Home,
+                "shorts" => Route::Shorts(None),
+                "subs" => Route::Subscriptions,
+                "history" => Route::History,
+                "playlists" => Route::Library,
+                "later" | "favorites" => {
+                    let list = playlists.iter().find(|pl| pl.name == name)?;
+                    match (id, account, favorites) {
+                        ("later", true, _) => Route::Playlist("WL".into()),
+                        ("favorites", true, Some(playlist)) => Route::Playlist(playlist.id.clone()),
+                        _ => Route::LocalPlaylist(list.id),
+                    }
+                }
+                "liked" if account => Route::Playlist("LL".into()),
+                "downloads" => Route::Downloads,
+                _ => Route::Explore(id.strip_prefix("ex")?.parse().ok()?),
             };
-            let active = route == target;
-            col = col.child(Self::bind_sidebar_nav(
-                row(SharedString::from(format!("s-lp-{}", pl.id)), ic(name, active), t(&pl.name).to_string(), active),
-                target,
+            Some((icon, name, target))
+        };
+        let arranging = arrange_view::on();
+        let zone = |z: Zone, cx: &mut Context<Self>| -> Vec<AnyElement> {
+            let ids: Vec<String> = arrange::zone(z, &s).into_iter().filter(|id| known(id).is_some() || !incognito && s.pins.iter().any(|p| id.strip_prefix(arrange::PIN) == Some(&p.id))).collect();
+            let mut rows = Vec::new();
+            for (i, id) in ids.iter().enumerate() {
+                let (lead, picture, words, target) = match (known(id), s.pins.iter().find(|p| id.strip_prefix(arrange::PIN) == Some(&p.id))) {
+                    (Some((name, words, target)), _) => (ic(name, !arranging && route == target || matches!((&route, &target), (Route::Shorts(_), Route::Shorts(_)))), name, t(words).to_string(), target),
+                    (None, Some(pin)) => (avatar(pin.picture.as_deref(), px(24.), &pin.name, cx), "tv", pin.name.clone(), Route::Channel(pin.id.clone())),
+                    _ => continue,
+                };
+                let active = route == target || matches!((&route, &target), (Route::Shorts(_), Route::Shorts(_)));
+                let el = row(SharedString::from(format!("s-{id}")), lead, words.clone(), active && !arranging);
+                rows.push(if arranging {
+                    arrange_view::entry(el, id, z, ids.get(i + 1).cloned(), picture.into(), words.into(), cx)
+                } else {
+                    let pin = matches!(target, Route::Channel(_)).then(|| (id[arrange::PIN.len()..].to_string(), words));
+                    Self::bind_sidebar_nav(el, target, None, pin, cx).into_any_element()
+                });
+            }
+            rows
+        };
+        let framed = |rows: Vec<AnyElement>, z: Zone, cx: &App| if arranging { arrange_view::entries(z, rows, cx) } else { div().flex().flex_col().flex_none().children(rows) };
+
+        let main = zone(Zone::Main, cx);
+        if arranging || !main.is_empty() {
+            col = col.child(framed(main, Zone::Main, cx)).child(sep());
+        }
+        let you = zone(Zone::You, cx);
+        col = col
+            .child(Self::bind_sidebar_nav(
+                heading("You").id("s-you").cursor_pointer().rounded_lg().h(rems(2.375)).hover(move |s| s.bg(look::lit(&p))).child(icon("chevron-right").size_4().text_color(p.text)),
+                Route::Library,
+                None,
                 None,
                 cx,
-            ));
+            ))
+            .child(framed(you, Zone::You, cx));
+        let pins = zone(Zone::Pinned, cx);
+        if !pins.is_empty() {
+            col = col.child(sep()).child(heading("Pinned")).child(framed(pins, Zone::Pinned, cx));
         }
-        if account {
-            let liked = Route::Playlist("LL".into());
-            let active = route == liked;
-            col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked, active, cx));
-        }
-        col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
 
         if !subs.is_empty() {
             const SHOWN: usize = 7;
@@ -4291,6 +4405,7 @@ impl AppView {
                             .child(t("Manage")),
                         Route::Channels,
                         None,
+                        None,
                         cx,
                     )),
             );
@@ -4301,7 +4416,8 @@ impl AppView {
                 col = col.child(Self::bind_sidebar_nav(
                     row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
                     Route::Channel(cid.clone()),
-                    Some((cid, sub.name.clone())),
+                    Some(sub.clone()),
+                    None,
                     cx,
                 ));
             }
@@ -4321,18 +4437,9 @@ impl AppView {
                 );
             }
         }
-        if !s.hide_explore {
-            col = col.child(sep()).child(heading("Explore"));
-            let icons = ["music", "gamepad-2", "newspaper", "trophy", "radio", "shirt", "lightbulb"];
-            for (i, (name, _)) in innertube::EXPLORE.iter().enumerate() {
-                let active = route == Route::Explore(i);
-                col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-ex-{i}")), ic(icons.get(i).copied().unwrap_or("compass"), active), t(name).to_string(), active),
-                    Route::Explore(i),
-                    None,
-                    cx,
-                ));
-            }
+        let explore = zone(Zone::Explore, cx);
+        if !explore.is_empty() || arranging && !s.hide_explore {
+            col = col.child(sep()).child(heading("Explore")).child(framed(explore, Zone::Explore, cx));
         }
         col = col
             .child(sep())
@@ -4422,7 +4529,7 @@ impl AppView {
                 .rounded(crate::player::view::mini_player_radius())
                 .overflow_hidden()
                 .bg(p.surface2)
-                .shadow_2xl()
+                .shadow(look::shadow(look::Height::High, &p))
                 .border_1()
                 .border_color(p.border)
                 // the cards under the mini player must not get its clicks and hovers
@@ -4698,7 +4805,7 @@ impl AppView {
                         .rounded_full()
                         .cursor_pointer()
                         .bg(linear_gradient(90., linear_color_stop(rgb(0x33bbff), 0.), linear_color_stop(rgb(0x1747dc), 1.)))
-                        .shadow_lg()
+                        .shadow(look::shadow(look::Height::Hint, &p))
                         .hover(|s| s.opacity(0.92))
                         .active(|s| s.opacity(0.8))
                         .text_color(white())
@@ -5400,6 +5507,17 @@ impl Render for AppView {
             root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(|d| deferred(d).with_priority(1)));
+            if arrange_view::on() {
+                let side = !self.menu_is_drawer(window) || self.drawer_open;
+                let names = |id: &str| entry_face(id).map(|(icon, name)| (icon.into(), t(name).into()));
+                let panel = arrange_view::panel(&self.route, side, &names, cx);
+                root = root.child(
+                    deferred(
+                        div().absolute().left_4().right_4().bottom_4().flex().justify_center().child(panel).with_animation("arrange-in", look::settle(320), |d, t| d.opacity(t).bottom(px(16. - 60. * (1. - t)))),
+                    )
+                    .with_priority(2),
+                );
+            }
         }
         root = root.children(self.render_dl_panel(cx)).children(self.render_bell_panel(cx)).children(self.render_room_panel(cx));
         root = root.children(self.render_menu(window, cx)).children(self.render_dialog(cx)).child(deferred(self.render_toasts(cx)).with_priority(5));
@@ -5500,6 +5618,35 @@ const ISLAND: Rems = Rems(2.75);
 /// A group of buttons in the top bar, on glass of its own.
 fn island(cx: &App) -> Div {
     div().relative().flex().flex_none().items_center().gap_0p5().h(ISLAND).px_0p5().child(look::ground(look::Kind::Bar, px(99.), cx))
+}
+
+/// Icon and name of an entry of the sidebar, unless the settings hide it.
+fn entry_face(id: &str) -> Option<(&'static str, &'static str)> {
+    let s = store::settings_snapshot();
+    Some(match id {
+        "home" => ("house", "Home"),
+        "shorts" if !s.hide_shorts => ("zap", "Shorts"),
+        "subs" => ("tv", "Subscriptions"),
+        "history" => ("history", "History"),
+        "playlists" => ("list-video", "Playlists"),
+        "later" => ("clock", "Watch later"),
+        "favorites" => ("bookmark", "Favorites"),
+        "liked" => ("thumbs-up", "Liked videos"),
+        "downloads" => ("download", "Downloads"),
+        _ => {
+            let i: usize = id.strip_prefix("ex").filter(|_| !s.hide_explore)?.parse().ok()?;
+            (*["music", "gamepad-2", "newspaper", "trophy", "radio", "shirt", "lightbulb"].get(i)?, innertube::EXPLORE.get(i)?.0)
+        }
+    })
+}
+
+/// Pins a channel to the sidebar, or takes it off.
+pub(crate) fn pin_item(id: String, name: String, picture: Option<String>) -> MenuItem {
+    let there = arrange::pinned(&id);
+    MenuItem::new(if there { "pin-off" } else { "pin" }, t(if there { "Unpin from the sidebar" } else { "Pin to the sidebar" }), move |_, cx| {
+        arrange::pin(&id, &name, picture.clone());
+        refresh_all_pages(cx);
+    })
 }
 
 /// The ground of the chosen item in a menu.
@@ -5637,19 +5784,22 @@ fn select_in_explorer(path: &std::path::Path) -> bool {
 /// views, so a settings change (density, corners, columns, accent...) only shows
 /// after their entities are notified.
 pub fn refresh_all_pages(cx: &mut App) {
-    let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
-    let ids: Vec<EntityId> = {
-        let a = app.read(cx);
-        [a.page.entity_id(), a.mini_view.entity_id()].into_iter()
-            .chain(a.history.iter().map(|(_, v)| v.entity_id()))
-            .chain(a.forward.iter().map(|(_, v)| v.entity_id()))
-            .collect()
-    };
-    for id in ids {
-        cx.notify(id);
-    }
-    app.update(cx, |_, cx| cx.notify());
-    cx.refresh_windows();
+    // whoever asks may be the app itself, in the middle of something
+    cx.defer(|cx| {
+        let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
+        let ids: Vec<EntityId> = {
+            let a = app.read(cx);
+            [a.page.entity_id(), a.mini_view.entity_id()].into_iter()
+                .chain(a.history.iter().map(|(_, v)| v.entity_id()))
+                .chain(a.forward.iter().map(|(_, v)| v.entity_id()))
+                .collect()
+        };
+        for id in ids {
+            cx.notify(id);
+        }
+        app.update(cx, |_, cx| cx.notify());
+        cx.refresh_windows();
+    });
 }
 
 /// The page about the last update, or about this version where there was none.

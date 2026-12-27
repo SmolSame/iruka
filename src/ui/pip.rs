@@ -328,6 +328,7 @@ fn placeholder() -> impl IntoElement {
 impl PipView {
     /// The main window's playback keys, for when the PiP window has the focus.
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ev) = &super::shortcuts::meant(ev, false) else { return };
         let m = &ev.keystroke.modifiers;
         if m.control || m.platform || m.alt {
             return;

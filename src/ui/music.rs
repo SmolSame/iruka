@@ -97,7 +97,7 @@ thread_local! {
     static WHEEL_ACC: Cell<f32> = const { Cell::new(0.0) };
 }
 
-fn wheel_step(delta: ScrollDelta, acc: &mut f32) -> Option<f64> {
+pub(crate) fn wheel_step(delta: ScrollDelta, acc: &mut f32) -> Option<f64> {
     const STEP: f64 = 5.0;
     const PIXEL_THRESHOLD: f32 = 12.0;
     match delta {
@@ -504,7 +504,7 @@ impl Render for MusicBar {
                             .bg(p.surface2)
                             .border_1()
                             .border_color(p.border)
-                            .shadow_md()
+                            .shadow(look::shadow(look::Height::Hint, &p))
                             .when_some(chap, |d, c| d.child(div().text_xs().text_color(p.text).font_weight(FontWeight::MEDIUM).truncate().max_w_full().child(c)))
                             .when(!sb_labels.is_empty(), |d| {
                                 d.child(

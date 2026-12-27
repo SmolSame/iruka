@@ -7,7 +7,7 @@ use crate::ui::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Section {
+pub(crate) enum Section {
     Appearance,
     Performance,
     General,
@@ -24,7 +24,7 @@ enum Section {
     About,
 }
 
-const SECTIONS: &[(Section, &str, &str)] = &[
+pub(crate) const SECTIONS: &[(Section, &'static str, &'static str)] = &[
     (Section::General, "General", "settings"),
     (Section::Appearance, "Appearance", "palette"),
     (Section::Performance, "Performance", "gauge"),
@@ -40,6 +40,18 @@ const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::Data, "Import / export", "database"),
     (Section::About, "About", "info"),
 ];
+
+/// The section the page opens at, or turns to, the next time it is drawn.
+static NEXT: std::sync::Mutex<Option<Section>> = std::sync::Mutex::new(None);
+
+pub(crate) fn open_at(section: Section) {
+    *NEXT.lock().unwrap() = Some(section);
+}
+
+/// After another theme was chosen somewhere else.
+pub(crate) fn theme_changed(window: &mut Window, cx: &mut App) {
+    after_change("theme", window, cx);
+}
 
 pub struct SettingsPage {
     section: Section,
@@ -58,6 +70,7 @@ pub struct SettingsPage {
     cap_drag: Option<u32>,
     /// the slider being dragged, and where the piece of glass to try is
     pub(super) sliding: Option<&'static str>,
+    pub(super) mixing: std::cell::RefCell<super::theme_maker::Mixing>,
     pub(super) lens: std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     search: Entity<InputState>,
@@ -146,6 +159,7 @@ impl SettingsPage {
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
             sliding: None,
+            mixing: Default::default(),
             lens: Default::default(),
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
@@ -1767,6 +1781,10 @@ impl Render for SettingsPage {
         }
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
+        if let Some(section) = NEXT.lock().unwrap().take().filter(|s| *s != self.section) {
+            self.section = section;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
         QUERY.with(|q| *q.borrow_mut() = query.clone());
         let mut nav = div().relative().flex().flex_col().gap_1().w(rems(15.)).flex_none().child(look::glider("settings-nav", p.accent.opacity(if p.dark { 0.2 } else { 0.15 }), look::corner(12.))).child(
             div()

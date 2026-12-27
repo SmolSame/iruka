@@ -1,5 +1,6 @@
 //! The list of keyboard shortcuts, links pasted anywhere, and closed tabs that come back.
 use super::*;
+use crate::ui::shortcuts;
 
 /// Closed tabs that are remembered.
 const CLOSED: usize = 10;
@@ -17,53 +18,24 @@ pub(super) fn where_left(route: Route, at: Option<(&str, f64)>) -> Route {
     }
 }
 
-/// What the keys do: a heading, then what they are for and the keys. "…" in front is held down.
-fn shortcuts() -> Vec<(&'static str, Vec<(String, &'static [&'static str])>)> {
-    let t = |s: &'static str| t(s).to_string();
-    let step = store::settings_snapshot().seek_step as i64;
-    vec![
-        (
-            "Video",
-            vec![
-                (t("Play / pause"), &["Space", "K"]),
-                (tf!("{0} seconds back or forward", step), &["←", "→"]),
-                (tf!("{0} seconds back or forward", 10), &["J", "L"]),
-                (t("Chapters"), &["Ctrl ←", "Ctrl →"]),
-                (t("Jump to a tenth of the video"), &["0", "…", "9"]),
-                (format!("{} / {}", t("Previous frame"), t("Next frame")), &[",", "."]),
-                (t("Playback speed"), &["<", ">"]),
-                (tf!("Hold for {0}x speed", 2), &["Space"]),
-                (t("Volume"), &["↑", "↓"]),
-                (t("Mute"), &["M"]),
-                (t("Subtitles on or off"), &["C"]),
-                (t("Fullscreen"), &["F"]),
-                (t("Theater mode"), &["T"]),
-                (t("Miniplayer"), &["I"]),
-                (t("Picture-in-picture"), &["P"]),
-                (t("Audio only"), &["A"]),
-                (t("Aspect ratio"), &["Z"]),
-                (t("Screenshot"), &["S"]),
-                (t("Copy video URL at current time"), &["Ctrl Shift C"]),
-                (t("Repeat between two points"), &["Shift A", "Shift B"]),
-                (t("Clear A-B repeat"), &["Shift X"]),
-                (t("Next or previous video"), &["Shift N", "Shift P"]),
-            ],
-        ),
-        (
-            "Everywhere",
-            vec![
-                (t("Search or paste a YouTube link"), &["/", "Ctrl L"]),
-                (t("Open a copied YouTube link"), &["Ctrl V"]),
-                (t("New tab"), &["Ctrl T"]),
-                (t("Close tab"), &["Ctrl W"]),
-                (t("Reopen closed tab"), &["Ctrl Shift T"]),
-                (t("Switch tabs"), &["Ctrl Tab"]),
-                (t("Interface size"), &["Ctrl +", "Ctrl −", "Ctrl 0"]),
-                (t("Back"), &["Alt ←", "Esc"]),
-                (t("Refresh"), &["F5"]),
-                (t("Keyboard shortcuts"), &["?"]),
-            ],
-        ),
+/// Something the list of shortcuts waits for.
+#[derive(Clone, PartialEq)]
+pub(super) enum KeyAsk {
+    /// the next key goes to this place of this action
+    Press { id: &'static str, slot: usize },
+    /// it belongs to another action already
+    Taken { id: &'static str, slot: usize, combo: String, owner: &'static str },
+}
+
+/// Keys whose job is fixed.
+fn fixed_keys() -> [(&'static str, &'static [&'static str]); 6] {
+    [
+        ("Jump to a tenth of the video", &["0", "…", "9"]),
+        ("Hold for 2x speed", &["Space"]),
+        ("Switch tabs", &["Ctrl Tab"]),
+        ("Interface size", &["Ctrl +", "Ctrl −", "Ctrl 0"]),
+        ("Back", &["Alt ←", "Esc"]),
+        ("Stats for nerds", &["Shift I"]),
     ]
 }
 
@@ -111,37 +83,102 @@ impl AppView {
         copy_to_clipboard(format!("https://youtu.be/{}{at}", video.id), cx);
     }
 
+    /// Takes the key press the list of shortcuts waits for. False when it waits for none.
+    pub(super) fn take_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(KeyAsk::Press { id, slot }) = self.key_ask.clone() else { return false };
+        if !matches!(self.dialog, Some(Dialog::Keys)) {
+            self.key_ask = None;
+            return false;
+        }
+        let Some(combo) = shortcuts::combo(&ev.keystroke) else { return true };
+        self.key_ask = None;
+        if combo == "escape" {
+        } else if shortcuts::fixed(&combo) {
+            toast(cx, tf!("{0} always does the same", shortcuts::pretty(&combo)));
+        } else {
+            match shortcuts::taken(&combo).filter(|o| o.id != id) {
+                Some(owner) => self.key_ask = Some(KeyAsk::Taken { id, slot, combo, owner: owner.name }),
+                None => shortcuts::give(id, slot, &combo),
+            }
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn render_keys(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
-        let key = |k: &'static str| {
+        let s = store::settings_snapshot();
+        let key = |k: String, waits: bool| {
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .h(px(26.))
+                .justify_center()
+                .h(px(28.))
+                .min_w(px(28.))
                 .px(px(9.))
                 .rounded(look::corner(8.))
-                .bg(look::slab(&p))
+                .map(|d| if waits { d.bg(p.accent).text_color(p.on_accent) } else { d.bg(look::slab(&p)).text_color(p.text) })
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
                 .child(k)
         };
+        let line = |what: SharedString| div().flex().flex_none().items_center().gap_2().min_h(px(38.)).child(div().flex_1().min_w_0().text_sm().text_color(p.text).child(what));
         let mut list = div().id("keys-list").flex().flex_col().min_h_0().overflow_y_scroll().px_6().pb_5();
-        for (heading, rows) in shortcuts() {
+        for (heading, actions) in shortcuts::ACTIONS {
             list = list.child(div().flex_none().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(t(heading)));
-            for (what, keys) in rows {
-                list = list.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_2()
-                        .min_h(px(36.))
-                        .child(div().flex_1().min_w_0().text_sm().text_color(p.text).child(what))
-                        .children(keys.iter().map(|k| if *k == "…" { div().text_xs().text_color(p.text3).child("…") } else { key(k) })),
-                );
+            for a in *actions {
+                let keys = shortcuts::keys(a, &s);
+                let waits = |slot: usize| self.key_ask == Some(KeyAsk::Press { id: a.id, slot });
+                let place = |slot: usize, words: String, cx: &mut Context<Self>| {
+                    key(if waits(slot) { t("Press a key").into() } else { words }, waits(slot))
+                        .id(SharedString::from(format!("key-{}-{slot}", a.id)))
+                        .cursor_pointer()
+                        .hover(move |d| d.border_1().border_color(p.accent))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let ask = KeyAsk::Press { id: a.id, slot };
+                            this.key_ask = (this.key_ask.as_ref() != Some(&ask)).then_some(ask);
+                            // the key is to come here, not to whatever had the focus
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        }))
+                };
+                let mut row = line(t(a.name).to_string().into());
+                for (slot, k) in keys.iter().enumerate() {
+                    row = row.child(place(slot, shortcuts::pretty(k), cx));
+                }
+                if keys.len() < shortcuts::SLOTS {
+                    row = row.child(place(keys.len(), "+".into(), cx).when(!waits(keys.len()), |d| d.opacity(0.55)));
+                }
+                list = list.child(row);
+                if let Some(KeyAsk::Taken { id, slot, combo, owner }) = self.key_ask.clone().filter(|k| matches!(k, KeyAsk::Taken { id, .. } if *id == a.id)) {
+                    list = list.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_2()
+                            .my_1()
+                            .p_3()
+                            .rounded(look::corner(12.))
+                            .bg(look::slab(&p))
+                            .child(div().flex_1().min_w_0().text_sm().text_color(p.text).child(tf!("{0} is used for \"{1}\"", shortcuts::pretty(&combo), t(owner))))
+                            .child(pill("key-leave", None, "Cancel", cx).on_click(cx.listener(|this, _, _, cx| {
+                                this.key_ask = None;
+                                cx.notify();
+                            })))
+                            .child(crate::ui::pill_in(Some((p.accent, p.on_accent)), "key-take", None, "Use it here", cx).on_click(cx.listener(move |this, _, _, cx| {
+                                shortcuts::give(id, slot, &combo);
+                                this.key_ask = None;
+                                cx.notify();
+                            }))),
+                    );
+                }
             }
+        }
+        list = list.child(div().flex_none().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(t("Always the same")));
+        for (what, keys) in fixed_keys() {
+            list = list.child(line(t(what).to_string().into()).children(keys.iter().map(|k| if *k == "…" { div().text_xs().text_color(p.text3).child("…").into_any_element() } else { key(k.to_string(), false).opacity(0.7).into_any_element() })));
         }
         div()
             .flex()
@@ -152,12 +189,27 @@ impl AppView {
                     .flex()
                     .flex_none()
                     .items_center()
+                    .gap_2()
                     .pl_6()
                     .pr_4()
                     .pt_4()
-                    .child(div().flex_1().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(t("Keyboard shortcuts")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child(t("Keyboard shortcuts")))
+                            .child(div().text_sm().text_color(p.text2).child(t("Click a key to change it"))),
+                    )
+                    .when(!s.keys.is_empty(), |d| {
+                        d.child(pill("keys-reset", Some("rotate-ccw"), "Usual", cx).on_click(cx.listener(|this, _, _, cx| {
+                            shortcuts::reset();
+                            this.key_ask = None;
+                            cx.notify();
+                        })))
+                    })
                     .child(icon_button("keys-close", "x", cx).on_click(cx.listener(|this, _, _, cx| {
                         this.dialog = None;
+                        this.key_ask = None;
                         cx.notify();
                     }))),
             )
@@ -188,10 +240,15 @@ mod tests {
     #[::core::prelude::v1::test]
     fn no_key_is_listed_twice() {
         let mut seen = std::collections::HashSet::new();
-        for (what, keys) in shortcuts().into_iter().flat_map(|s| s.1) {
-            for k in keys.iter().filter(|k| **k != "…" && **k != "Space") {
-                assert!(seen.insert(*k), "{k} again, for {what}");
-            }
+        let chosen = shortcuts::actions().flat_map(|a| a.usual.iter().map(|k| (a.name, shortcuts::pretty(k))));
+        let fixed = fixed_keys().into_iter().flat_map(|(what, keys)| keys.iter().map(move |k| (what, k.to_string())));
+        // held down, the space bar does something else than pressed
+        for (what, key) in chosen.chain(fixed.filter(|(_, k)| k != "…" && k != "Space")) {
+            assert!(seen.insert(key.clone()), "{key} again, for {what}");
+        }
+        // and a usual key is never one that cannot be chosen
+        for key in shortcuts::actions().flat_map(|a| a.usual) {
+            assert!(!shortcuts::fixed(key), "{key}");
         }
     }
 }

@@ -14,6 +14,9 @@ pub mod pip;
 mod hyprland;
 pub mod slot;
 pub mod themes;
+pub mod shortcuts;
+pub mod arrange;
+pub mod arrange_view;
 pub mod transcript_menu;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod topbar_drag;
@@ -45,6 +48,8 @@ pub struct Pal {
     pub chip_active_fg: Hsla,
     /// youtube.com's green for the "Members only" label
     pub members: Hsla,
+    /// the light in the water behind the page: the accent, or a colour of its own
+    pub glow: Hsla,
 }
 
 impl Global for Pal {}
@@ -85,6 +90,7 @@ impl Pal {
             chip_active_bg: m(self.chip_active_bg, to.chip_active_bg),
             chip_active_fg: m(self.chip_active_fg, to.chip_active_fg),
             members: m(self.members, to.members),
+            glow: m(self.glow, to.glow),
         }
     }
 
@@ -113,6 +119,7 @@ impl Pal {
                 text2: rgb(0xaaaaaa).into(),
                 text3: rgb(0x717171).into(),
                 accent: rgb(accent).into(),
+                glow: rgb(accent).into(),
                 on_accent: white(),
                 link: rgb(0x3ea6ff).into(),
                 chip: rgb(0x272727).into(),
@@ -132,6 +139,7 @@ impl Pal {
                 text2: rgb(0x606060).into(),
                 text3: rgb(0x909090).into(),
                 accent: rgb(accent).into(),
+                glow: rgb(accent).into(),
                 on_accent: white(),
                 link: rgb(0x065fd4).into(),
                 chip: rgb(0xf2f2f2).into(),
@@ -168,13 +176,13 @@ pub fn theme_accent(s: &crate::store::Settings) -> Hsla {
             return rgb(scheme.accent()).into();
         }
     }
-    rgb(themes::find(&s.theme).map_or(s.accent, |t| t.accent)).into()
+    rgb(themes::find(s).map_or(s.accent, |t| t.accent)).into()
 }
 
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let s = crate::store::settings_snapshot();
     cx.set_reduce_motion(s.motion == "off");
-    let named = themes::find(&s.theme);
+    let named = themes::find(&s);
     let scheme = Some(()).filter(|_| s.theme == caelestia::THEME).and_then(|_| caelestia::current());
     let dark = match s.theme.as_str() {
         _ if scheme.is_some() => scheme.as_ref().is_some_and(|s| s.dark),
@@ -195,6 +203,8 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     if let Some(colour) = film_colour::current(cx).filter(|_| s.film_colours) {
         film_colour::wear(colour, &mut p);
     }
+    let lit = film_colour::current(cx).filter(|_| s.film_colours).is_none();
+    p.glow = themes::own(&s).filter(|_| lit).map_or(p.accent, |t| rgb(t.glow).into());
     cx.set_global(p);
     if let Some(window) = &window {
         window.set_background_appearance(if s.window_clear > 0. { WindowBackgroundAppearance::Transparent } else { WindowBackgroundAppearance::Opaque });

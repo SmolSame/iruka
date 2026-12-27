@@ -104,6 +104,8 @@ pub struct WatchInfo {
     pub is_live: bool,
     /// Live chat continuation tokens for a running stream: (top chat, all messages).
     pub live_chat: Option<(String, String)>,
+    /// The chat of a stream that is over: the token that is asked with a moment of the video.
+    pub chat_replay: Option<String>,
     /// When watching in a playlist context.
     pub playlist: Option<WatchPlaylist>,
 }
@@ -376,6 +378,8 @@ pub struct ChatMessage {
     pub verified: bool,
     /// Super Chat amount ("₹100.00")
     pub paid: Option<String>,
+    /// When it was said in the video, for the chat of a stream that is over
+    pub at_ms: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -384,4 +388,6 @@ pub struct ChatBatch {
     pub next: Option<String>,
     /// how long to wait before asking for more
     pub timeout_ms: u64,
+    /// for a chat that is over: the token of the view with every message
+    pub all: Option<String>,
 }

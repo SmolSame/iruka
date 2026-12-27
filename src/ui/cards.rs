@@ -877,6 +877,7 @@ pub fn channel_menu_items(c: &ChannelItem) -> Vec<MenuItem> {
             crate::browser::open(&format!("https://www.youtube.com/channel/{id2}"));
         }),
     ];
+    items.push(crate::ui::app::pin_item(c.id.clone(), c.name.clone(), c.avatar.clone()));
     let (id, name) = (c.id.clone(), c.name.clone());
     if store::is_blocked_channel(&c.id, &store::settings_snapshot()) {
         items.push(MenuItem::new("circle-check", t("Unblock channel"), move |_, cx| {

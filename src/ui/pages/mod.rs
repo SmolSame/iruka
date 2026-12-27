@@ -1,4 +1,5 @@
 pub mod channel;
+mod chat_replay;
 pub mod downloads;
 pub mod home;
 pub mod library;
@@ -9,4 +10,5 @@ pub mod search;
 pub mod settings;
 pub mod shorts;
 pub mod subscriptions;
+mod theme_maker;
 pub mod watch;

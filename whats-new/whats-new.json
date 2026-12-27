@@ -1,6 +1,133 @@
 {
   "versions": [
     {
+      "version": "0.2.4",
+      "date": "2026-12-27",
+      "items": [
+        {
+          "icon": "palette",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Make your own theme",
+            "Pick a background, an accent and a glow, and Iruka works out the rest so that everything stays readable. Save it as a file and send it to a friend. It's under Settings → Appearance."
+          ],
+          "vi": [
+            "Tự làm theme",
+            "Chọn màu nền, màu nhấn và màu ánh sáng, phần còn lại Iruka tự tính sao cho chữ nào cũng đọc được. Lưu thành tệp để gửi bạn bè. Vào Cài đặt → Giao diện."
+          ]
+        },
+        {
+          "icon": "pencil",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Buttons and sidebar where you want them",
+            "Press Ctrl+E and drag. Hide what you don't use, add buttons for a screenshot, repeat, sleep timer or audio only, and pin channels to the sidebar."
+          ],
+          "vi": [
+            "Nút và thanh bên ở đúng chỗ bạn muốn",
+            "Bấm Ctrl+E rồi kéo. Cất thứ không dùng, thêm nút chụp hình, lặp đoạn, hẹn giờ tắt, chỉ âm thanh, và ghim kênh vào thanh bên."
+          ]
+        },
+        {
+          "icon": "search",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Ctrl+K does everything",
+            "Type what you want: a page, a setting, a theme, the sleep timer. Accents don't matter."
+          ],
+          "vi": [
+            "Ctrl+K làm được mọi thứ",
+            "Gõ điều bạn muốn: một trang, một cài đặt, một theme, hẹn giờ tắt. Không cần gõ dấu."
+          ]
+        },
+        {
+          "icon": "message-square",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Chat of finished streams",
+            "The chat of a live stream plays along with the recording, and follows when you skip."
+          ],
+          "vi": [
+            "Chat của buổi live đã xong",
+            "Khung chat chạy cùng bản ghi, bạn tua tới đâu nó theo tới đó."
+          ]
+        },
+        {
+          "icon": "keyboard",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Your own shortcuts",
+            "Press ? and click a key to change it."
+          ],
+          "vi": [
+            "Tự đổi phím tắt",
+            "Bấm ? rồi bấm vào phím muốn đổi."
+          ]
+        },
+        {
+          "icon": "list-video",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Drag the queue, turn the wheel",
+            "Videos in the queue can be dragged. The mouse wheel changes the speed over its button and skips over the seek bar."
+          ],
+          "vi": [
+            "Kéo hàng chờ, lăn chuột",
+            "Kéo được video trong hàng chờ. Lăn chuột trên nút tốc độ để đổi tốc độ, trên thanh tua để tua."
+          ]
+        },
+        {
+          "icon": "sparkles",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Softer shadows, a seek bar in the scene's color",
+            "Shadows take the tint of the theme, and the played part of the seek bar the color of what is on screen."
+          ],
+          "vi": [
+            "Đổ bóng mềm hơn, thanh tua theo màu cảnh",
+            "Bóng ngả theo màu của theme, còn phần đã phát trên thanh tua lấy màu của cảnh đang chiếu."
+          ]
+        },
+        {
+          "icon": "bell",
+          "on": [
+            "windows",
+            "linux",
+            "android"
+          ],
+          "en": [
+            "Fixed: the same notification again and again",
+            "A video you were already told about could be announced again every half hour or so."
+          ],
+          "vi": [
+            "Sửa lỗi báo đi báo lại một thông báo",
+            "Video đã báo rồi có thể bị báo lại sau mỗi nửa tiếng."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.3",
       "date": "2026-12-27",
       "items": [

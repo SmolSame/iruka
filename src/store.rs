@@ -5,7 +5,7 @@ use anyhow::Result;
 use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -251,6 +251,24 @@ pub struct Settings {
     pub only_youtube_playlists_in_save: bool,
     /// delete the downloaded installer/package after updating
     pub delete_installer_after_update: bool,
+    /// keys the user chose, by action (see `ui::shortcuts`); the others are the usual ones
+    pub keys: BTreeMap<String, Vec<String>>,
+    /// what lies where under the film and in the sidebar (see `ui::arrange`)
+    pub arranged: Arranged,
+    /// channels pinned to the sidebar
+    pub pins: Vec<Pin>,
+    pub own_themes: Vec<crate::ui::themes::OwnTheme>,
+}
+
+pub type Arranged = BTreeMap<String, Vec<String>>;
+
+/// A channel that is always in the sidebar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pin {
+    pub id: String,
+    pub name: String,
+    pub picture: Option<String>,
 }
 
 impl Default for Settings {
@@ -363,6 +381,10 @@ impl Default for Settings {
             always_show_tab_bar: false,
             only_youtube_playlists_in_save: false,
             delete_installer_after_update: true,
+            keys: BTreeMap::new(),
+            arranged: BTreeMap::new(),
+            pins: Vec::new(),
+            own_themes: Vec::new(),
             download_dir: dirs::download_dir()
                 .map(|d| d.join("Iruka").to_string_lossy().into_owned())
                 .unwrap_or_default(),

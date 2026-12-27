@@ -504,20 +504,43 @@ pub fn jelly(rests: bool, colour: Option<Hsla>, radius: Pixels, cx: &App) -> imp
     .inset_0()
 }
 
+/// How high something floats over the page: the higher, the further and softer its shadow.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Height {
+    /// bars and buttons that lie on the page
+    Low,
+    /// small things over the film or a page: hints, frames
+    Hint,
+    /// menus, panels and dialogs
+    High,
+    /// what hangs on the pointer
+    Held,
+}
+
+/// The shadow of something that floats: a thin dark line where it touches, a soft one below
+/// it, and for what is high a wide one around. It has the hue of the page, for a grey one
+/// looks like dirt on it.
+pub fn shadow(height: Height, p: &Pal) -> Vec<BoxShadow> {
+    let hue = if p.glow.s > 0.05 { p.glow } else { p.bg };
+    let ink = if p.dark { Hsla { h: hue.h, s: hue.s.min(0.5), l: 0.02, a: 1. } } else { Hsla { h: hue.h, s: hue.s.min(0.55), l: 0.2, a: 1. } };
+    let one = |alpha: f32, y: f32, blur: f32, spread: f32| BoxShadow { color: ink.opacity(alpha), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false };
+    // on a dark page a shadow has to be deeper to be seen at all
+    let k = if p.dark { 2.1 } else { 1. };
+    match height {
+        Height::Low => vec![one(0.07 * k, 1., 2., 0.), one(0.09 * k, 5., 16., -3.)],
+        Height::Hint => vec![one(0.1 * k, 1., 3., 0.), one(0.16 * k, 6., 18., -2.)],
+        Height::High => vec![one(0.08 * k, 1., 3., 0.), one(0.12 * k, 8., 22., -4.), one(0.16 * k, 24., 60., -8.)],
+        Height::Held => vec![one(0.12 * k, 2., 5., 0.), one(0.24 * k, 18., 40., -6.)],
+    }
+}
+
 /// The ground of a floating piece of the interface. Goes first into a `relative` parent
 /// and fills it.
 pub fn ground(kind: Kind, radius: Pixels, cx: &App) -> AnyElement {
     let p = pal(cx);
     let s = store::settings_snapshot();
     let base = div().absolute().inset_0().rounded(radius);
-    let shadow = |alpha: f32, y: f32, blur: f32| BoxShadow { color: hsla(0.6, 0.3, 0.05, alpha), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false };
-    let (near, far) = match (kind, p.dark) {
-        (Kind::Panel, false) => (0.10, 0.16),
-        (Kind::Panel, true) => (0.3, 0.42),
-        (_, false) => (0.07, 0.07),
-        (_, true) => (0.22, 0.2),
-    };
-    let shadows = vec![shadow(near, 1., 3.), shadow(far, if kind == Kind::Panel { 12. } else { 4. }, if kind == Kind::Panel { 32. } else { 14. })];
+    let shadows = shadow(if kind == Kind::Panel { Height::High } else { Height::Low }, &p);
     let Some(glass) = material(&s, kind, &p) else {
         let base = base.shadow(shadows);
         return match kind {
@@ -551,7 +574,7 @@ pub fn ground(kind: Kind, radius: Pixels, cx: &App) -> AnyElement {
 /// The page's colour right below the top of the window, the light included.
 pub fn top_colour(p: &Pal) -> Hsla {
     let strength = (store::settings_snapshot().wash / 100.).clamp(0., 1.);
-    mix(p.bg, p.accent, strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY } * 0.6)
+    mix(p.bg, p.glow, strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY } * 0.6)
 }
 
 const LIGHT_BY_DAY: f32 = 0.42;
@@ -582,6 +605,91 @@ pub fn running(name: &'static str, to: f32, window: &mut Window, cx: &App) -> f3
         window.request_animation_frame();
     }
     spring.at
+}
+
+/// Something that is put elsewhere while others are dragged glides there. `name` tells it
+/// from the others wherever it is.
+pub fn slides(name: impl Into<SharedString>, child: impl IntoElement) -> Slides {
+    Slides { name: name.into(), child: child.into_any_element() }
+}
+
+pub struct Slides {
+    name: SharedString,
+    child: AnyElement,
+}
+
+struct Way {
+    /// where it lies
+    at: Point<Pixels>,
+    /// how far from there it is drawn
+    off: (Spring, Spring),
+    last: Instant,
+}
+
+thread_local!(static WAYS: RefCell<HashMap<SharedString, Way>> = RefCell::default());
+
+impl IntoElement for Slides {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Slides {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        let dragging = cx.has_active_drag() && !cx.reduce_motion();
+        let off = WAYS.with(|w| {
+            let mut w = w.borrow_mut();
+            if !dragging && !w.contains_key(&self.name) {
+                return point(px(0.), px(0.));
+            }
+            if w.len() > 600 {
+                w.retain(|_, way| way.last.elapsed() < Duration::from_secs(5));
+            }
+            let way = w.entry(self.name.clone()).or_insert_with(|| Way { at: bounds.origin, off: (Spring::new(0.), Spring::new(0.)), last: Instant::now() });
+            let stale = way.last.elapsed() > Duration::from_millis(400);
+            let dt = since(&mut way.last);
+            let step = way.at - bounds.origin;
+            way.at = bounds.origin;
+            if stale && !dragging {
+                way.off = (Spring::new(0.), Spring::new(0.));
+            } else if dragging {
+                way.off.0.at += f32::from(step.x);
+                way.off.1.at += f32::from(step.y);
+            }
+            let (x, y) = &mut way.off;
+            if x.rests(0., 0.3) && y.rests(0., 0.3) {
+                if !dragging {
+                    w.remove(&self.name);
+                }
+                return point(px(0.), px(0.));
+            }
+            x.step(0., 520., 0.9, dt);
+            y.step(0., 520., 0.9, dt);
+            window.request_animation_frame();
+            point(px(x.at), px(y.at))
+        });
+        window.with_element_offset(off, |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// A drop that falls on the film when a key did something: how it lies there right now.
@@ -713,14 +821,15 @@ fn water(cx: &App) -> Option<Div> {
         return None;
     }
     let p = pal(cx);
-    let light = p.accent.opacity(strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY });
+    let light = p.glow.opacity(strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY });
     if FILM_LIGHT {
-        let second = Hsla { h: (p.accent.h + 0.13).fract(), ..p.accent };
+        // a light of its own goes with the accent, the accent with its neighbour
+        let second = if p.glow == p.accent { Hsla { h: (p.accent.h + 0.13).fract(), ..p.accent } } else { p.accent };
         let phase = if cx.reduce_motion() { 0. } else { SCROLLED.with(|s| s.get()) * 0.0035 };
         let most = strength * if p.dark { LIGHT_BY_NIGHT } else { LIGHT_BY_DAY };
-        return Some(div().absolute().inset_0().bg(Background::water(p.accent.alpha(1.), second.alpha(1.), most, phase)));
+        return Some(div().absolute().inset_0().bg(Background::water(p.glow.alpha(1.), second.alpha(1.), most, phase)));
     }
-    Some(div().absolute().top_0().left_0().right_0().h(relative(0.72)).bg(linear_gradient(180., linear_color_stop(light, 0.), linear_color_stop(p.accent.opacity(0.), 1.))))
+    Some(div().absolute().top_0().left_0().right_0().h(relative(0.72)).bg(linear_gradient(180., linear_color_stop(light, 0.), linear_color_stop(p.glow.opacity(0.), 1.))))
 }
 
 /// Changes to the palette just set, over a quarter of a second.
@@ -729,7 +838,7 @@ pub fn blend_from(from: Pal, cx: &mut App) {
         return;
     }
     let to = pal(cx);
-    if from.bg == to.bg && from.accent == to.accent && from.text == to.text {
+    if from.bg == to.bg && from.accent == to.accent && from.glow == to.glow && from.text == to.text {
         return;
     }
     thread_local!(static TURN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });

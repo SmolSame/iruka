@@ -31,8 +31,9 @@ fn usual_look(s: &mut Settings) {
 }
 
 /// A theme as a small window in its own colours.
-fn theme_tile(id: &'static str, name: &str, look: Pal, active: bool, cx: &App) -> impl IntoElement + use<> {
+fn theme_tile(id: &str, name: &str, look: Pal, active: bool, cx: &App) -> impl IntoElement + use<> {
     let p = pal(cx);
+    let id = id.to_string();
     let bar = |w: f32, c: Hsla| div().w(relative(w)).h(px(4.)).rounded_full().bg(c);
     div()
         .id(SharedString::from(format!("theme-{id}")))
@@ -77,7 +78,7 @@ fn theme_tile(id: &'static str, name: &str, look: Pal, active: bool, cx: &App) -
         .child(div().px_1().text_xs().truncate().text_color(if active { p.text } else { p.text2 }).when(active, |d| d.font_weight(FontWeight::MEDIUM)).child(name.to_string()))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| {
-                s.theme = id.into();
+                s.theme = id.clone();
                 s.own_accent = false;
             });
             after_change("theme", window, cx);
@@ -270,6 +271,10 @@ impl SettingsPage {
         for theme in THEMES {
             tiles = tiles.child(theme_tile(theme.id, t(theme.name), theirs(theme.pal()), s.theme == theme.id, cx));
         }
+        for theme in &s.own_themes {
+            tiles = tiles.child(theme_tile(&theme.id, &theme.name, theirs(Pal { glow: rgb(theme.glow).into(), ..theme.theme().pal() }), s.theme == theme.id, cx));
+        }
+        tiles = tiles.child(super::theme_maker::new_tile(cx));
 
         let now = [s.glass_clear, s.glass_blur, s.glass_bend, s.glass_rim];
         let made = GLASSES.iter().position(|(_, g)| *g == now).unwrap_or(9);
@@ -278,7 +283,7 @@ impl SettingsPage {
 
         let mut colours = card(cx);
         if !searching {
-            colours = colours.child(div().py_3().child(tiles));
+            colours = colours.child(div().py_3().child(tiles)).child(self.theme_maker(cx));
         }
         colours = colours
             .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(&s, cx), cx))
@@ -321,6 +326,12 @@ impl SettingsPage {
             .child(row("Font", "", self.typefaces(&s.font, cx), cx))
             .child(row("Interface size", "", self.choice("scale", &scale_refs, s.ui_scale, |s, v| s.ui_scale = v, cx), cx))
             .child(row("Corners", "Thumbnails, menus and bars", self.choice("radius", &[(0.0f32, "Square"), (6.0, "Small"), (12.0, "Rounded"), (18.0, "Large")], s.thumb_radius, |s, v| s.thumb_radius = v, cx), cx))
+            .child(row(
+                "Arrange buttons and sidebar",
+                "Drag what is under the video and in the sidebar to where you want it",
+                pill("arrange", Some("pencil"), "Arrange", cx).on_click(|_, _, cx| crate::ui::arrange_view::set(true, cx)),
+                cx,
+            ))
             .child(row("Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))
             .child(row("Grid columns", "", self.choice("cols", &[(0u32, "Auto"), (3, "3"), (4, "4"), (5, "5"), (6, "6")], s.grid_columns, |s, v| s.grid_columns = v, cx), cx))
             .child(row("Up next thumbnail size", "", self.choice("up-next-thumbnail-size", store::UP_NEXT_THUMBNAIL_SIZES, s.up_next_thumbnail_width, |s, v| s.up_next_thumbnail_width = v, cx), cx));

@@ -1,3 +1,4 @@
+use super::chat_replay;
 use crate::ui::look;
 use crate::api::innertube;
 use crate::i18n::{t as translate, tf};
@@ -30,6 +31,8 @@ struct LiveChat {
     /// only the messages in sight are laid out; keeps to the newest one until the user
     /// scrolls up
     scroll: ListState,
+    /// the stream is over: its chat goes with the video
+    replay: Option<chat_replay::Replay>,
     _input_sub: Subscription,
 }
 
@@ -381,12 +384,115 @@ impl WatchPage {
                 scroll.set_follow_mode(FollowMode::Tail);
                 scroll
             },
+            replay: None,
             _input_sub: sub,
         });
     }
 
+    fn has_chat(&self) -> bool {
+        self.chat.is_some() && self.info.ready().is_some_and(|w| w.live_chat.is_some() || w.chat_replay.is_some())
+    }
+
+    /// Starts the chat of a stream that is over, which follows the video.
+    fn start_replay(&mut self, first: String, cx: &mut Context<Self>) {
+        let Some(chat) = &mut self.chat else { return };
+        if chat.replay.is_none() {
+            chat.hidden = store::kv_get("chat_replay_hidden").as_deref() == Some("true");
+        }
+        chat.generation += 1;
+        chat.messages.clear();
+        chat.scroll.reset(0);
+        chat.scroll.set_follow_mode(FollowMode::Tail);
+        chat.error = None;
+        let all = chat.replay.take().and_then(|r| r.all);
+        chat.replay = Some(chat_replay::Replay::new(all));
+        let generation = chat.generation;
+        cx.spawn(async move |this, cx| {
+            // a question that failed is not put again at once
+            let mut rest = 0u32;
+            while let Ok(Some(ask)) = this.update(cx, |this, cx| this.follow_replay(generation, rest > 0, cx)) {
+                rest = rest.saturating_sub(1);
+                let Some(ask) = ask else {
+                    cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                    continue;
+                };
+                let (token, at) = match &ask {
+                    chat_replay::Ask::At(at) => {
+                        let all = this.update(cx, |this, _| this.chat.as_ref().filter(|c| !c.top).and_then(|c| c.replay.as_ref()?.all.clone())).ok().flatten();
+                        (all.unwrap_or_else(|| first.clone()), *at)
+                    }
+                    chat_replay::Ask::More(token) => (token.clone(), 0),
+                };
+                let res = blocking(move || innertube::chat_replay(&token, at)).await;
+                let kept = this.update(cx, |this, cx| {
+                    let Some(chat) = this.chat.as_mut().filter(|c| c.generation == generation) else { return false };
+                    let Some(replay) = chat.replay.as_mut() else { return false };
+                    replay.asking = false;
+                    chat.error = None;
+                    match (res, ask) {
+                        // the view with every message is only named in the first answer
+                        (Ok(b), chat_replay::Ask::At(_)) if !chat.top && replay.all.is_none() && b.all.is_some() => replay.all = b.all,
+                        (Ok(b), chat_replay::Ask::At(at)) => {
+                            replay.begin(at, b.messages, b.next);
+                            chat.messages.clear();
+                            chat.scroll.reset(0);
+                            chat.scroll.set_follow_mode(FollowMode::Tail);
+                        }
+                        (Ok(b), chat_replay::Ask::More(_)) => replay.append(b.messages, b.next),
+                        (Err(_), _) => {
+                            chat.error = Some("Could not load chat, retrying…".into());
+                            rest = 30;
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if !matches!(kept, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Says what is due in the chat of a finished stream, and tells what has to be asked
+    /// for next. None when this chat is gone.
+    fn follow_replay(&mut self, generation: u64, resting: bool, cx: &mut Context<Self>) -> Option<Option<chat_replay::Ask>> {
+        let playing = {
+            let p = self.player.read(cx);
+            (p.duration > 0. && p.video.as_ref().is_some_and(|v| v.id == self.id)).then_some((p.time, p.speed))
+        };
+        let chat = self.chat.as_mut().filter(|c| c.generation == generation)?;
+        // out of sight nothing is read; it catches up when it is opened
+        let Some((time, speed)) = playing.filter(|_| !chat.hidden) else { return Some(None) };
+        let replay = chat.replay.as_mut()?;
+        let ask = replay.ask(time, speed);
+        // after a leap, what is known belongs to another moment
+        if !matches!(ask, Some(chat_replay::Ask::At(_))) {
+            let taken = replay.unsay(&mut chat.messages, time);
+            let left = chat.messages.len();
+            chat.scroll.splice(left..left + taken, 0);
+            let (dropped, added) = add_messages(&mut chat.messages, replay.due(time));
+            if dropped > 0 {
+                replay.forget_before(chat.messages.first().map_or(0, |m| m.at_ms));
+            }
+            chat.scroll.splice(0..dropped, 0);
+            let end = chat.scroll.item_count();
+            chat.scroll.splice(end..end, added);
+            if taken + added > 0 {
+                cx.notify();
+            }
+        }
+        let ask = ask.filter(|_| !resting);
+        replay.asking |= ask.is_some();
+        Some(ask)
+    }
+
     /// Starts (or restarts, after a view switch) polling the live chat.
     fn start_chat(&mut self, cx: &mut Context<Self>) {
+        if let Some(first) = self.info.ready().and_then(|w| w.chat_replay.clone()) {
+            return self.start_replay(first, cx);
+        }
         let Some((top_tok, all_tok)) = self.info.ready().and_then(|w| w.live_chat.clone()) else { return };
         let Some(chat) = &mut self.chat else { return };
         chat.generation += 1;
@@ -505,12 +611,12 @@ impl WatchPage {
     }
 
     fn render_chat(&mut self, height: Option<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let live = self.info.ready().map(|w| w.live_chat.is_some()).unwrap_or(false);
-        let p = pal(cx);
-        let chat = self.chat.as_ref()?;
-        if !live {
+        if !self.has_chat() {
             return None;
         }
+        let p = pal(cx);
+        let chat = self.chat.as_ref()?;
+        let over = chat.replay.is_some();
         let header = div()
             .flex()
             .items_center()
@@ -519,7 +625,7 @@ impl WatchPage {
             .py_2()
             .border_b_1()
             .border_color(p.border)
-            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate("Live chat")))
+            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate(if over { "Chat replay" } else { "Live chat" })))
             .child(chip("chat-top", translate("Top"), chat.top, cx).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(c) = &mut this.chat {
                     if !c.top {
@@ -541,6 +647,9 @@ impl WatchPage {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(c) = &mut this.chat {
                             c.hidden ^= true;
+                            if c.replay.is_some() {
+                                store::kv_set("chat_replay_hidden", &c.hidden.to_string());
+                            }
                         }
                         cx.notify();
                     })),
@@ -573,7 +682,10 @@ impl WatchPage {
             .flex()
             .flex_col();
         if chat.messages.is_empty() {
-            let status = chat.error.as_deref().unwrap_or("Loading chat…");
+            let status = match &chat.replay {
+                Some(r) if chat.error.is_none() && !r.waiting() => "Nobody has said anything yet",
+                _ => chat.error.as_deref().unwrap_or("Loading chat…"),
+            };
             list = list.child(div().py_8().flex().justify_center().text_sm().text_color(p.text2).child(translate(status).to_string()));
         } else {
             list = list.child(messages.flex_1().min_h_0().px_3().py_2());
@@ -581,7 +693,8 @@ impl WatchPage {
                 list = list.child(div().flex_none().px_3().py_2().text_xs().text_color(p.text3).child(translate(e).to_string()));
             }
         }
-        let signed_in = crate::api::auth::signed_in() || crate::api::web::connected();
+        // nobody can answer in a chat that is over
+        let signed_in = !over && (crate::api::auth::signed_in() || crate::api::web::connected());
         let chat_placeholder = if crate::incognito::active() {
             "Turn off Incognito to chat"
         } else if signed_in {
@@ -647,7 +760,7 @@ impl WatchPage {
                 cx,
             )
         });
-        panel = panel.child(wrap).children(picker).child(input_row);
+        panel = panel.child(wrap).children(picker).when(!over, |d| d.child(input_row));
         Some(panel.into_any_element())
     }
 
@@ -727,7 +840,7 @@ impl WatchPage {
                             }
                         });
                         let comments_token = w.comments_token.clone();
-                        let has_chat = w.live_chat.is_some();
+                        let has_chat = w.live_chat.is_some() || w.chat_replay.is_some();
                         if let (Some(pid), Some(list)) = (this.playlist_id.clone(), w.playlist.as_ref()) {
                             crate::ui::music::note_playlist_title(&pid, &list.title, cx);
                         }
@@ -1902,6 +2015,7 @@ impl WatchPage {
             QueueScrollAction::None => {}
         }
         let queue_len = queue.len();
+        let names = arrange_view::queue_names(queue.iter().map(|v| v.id.as_str()));
         for (i, v) in queue.iter().enumerate() {
             let plc = pl.clone();
             let page = cx.entity().downgrade();
@@ -1933,13 +2047,21 @@ impl WatchPage {
                     })
                 }));
             }
-            list = list.child(
-                div()
+            let after = cx.entity().downgrade();
+            let moved = move |cx: &mut App| {
+                // the list stays where it is, also when the video that plays changed its place
+                let _ = after.update(cx, |this, cx| {
+                    this.queue_scrolled_to = player(cx).read(cx).queue_pos;
+                    cx.notify();
+                });
+            };
+            let row =
+                arrange_view::queue_hold(div().id(("queue-row", i)), i, &v.title)
                     .flex()
                     .items_center()
                     .gap_1()
                     .px_2()
-                    .child(div().w_5().text_xs().text_color(p.text2).text_center().child(if pos == Some(i) { "▶".to_string() } else { (i + 1).to_string() }))
+                    .child(arrange_view::queue_grip(i, pos == Some(i), cx))
                     .child(compact_row_with(
                         v,
                         pos == Some(i),
@@ -1954,8 +2076,8 @@ impl WatchPage {
                         })),
                         extra,
                         cx,
-                    )),
-            );
+                    ));
+            list = list.child(arrange_view::queue_row(row, i, names[i].clone(), pl.clone(), moved, cx));
         }
         let plc2 = pl.clone();
         let plc3 = pl.clone();
@@ -2096,7 +2218,7 @@ impl WatchPage {
                 .rounded_xl()
                 .overflow_hidden()
                 .bg(p.surface)
-                .shadow_2xl()
+                .shadow(look::shadow(look::Height::High, &p))
                 .cursor_pointer()
                 .on_scroll(|ev, _, cx| music::scroll_volume(ev, cx))
                 .on_click(move |_, _, cx| pl.update(cx, |p, cx| p.toggle_pause_with_feedback(cx)))
@@ -2133,12 +2255,11 @@ impl WatchPage {
             .unwrap_or_else(|| translate("Up next").to_string());
         let mut list = div().id("music-queue").flex().flex_col().flex_1().min_h_0().overflow_y_scroll();
         if queue.len() > 1 {
+            let names = arrange_view::queue_names(queue.iter().map(|v| v.id.as_str()));
             for (i, v) in queue.iter().enumerate() {
                 let current = pos == Some(i);
                 let pl = self.player.clone();
-                list = list.child(
-                    div()
-                        .id(("music-q", i))
+                let row = arrange_view::queue_hold(div().id(("music-q", i)), i, &v.title)
                         .flex()
                         .items_center()
                         .gap_3()
@@ -2171,8 +2292,8 @@ impl WatchPage {
                                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).truncate().child(v.title.clone()))
                                 .child(div().text_sm().text_color(p.text2).truncate().child(v.channel_name.clone())),
                         )
-                        .children(v.duration_text.clone().map(|d| div().flex_none().text_sm().text_color(p.text2).child(d))),
-                );
+                        .children(v.duration_text.clone().map(|d| div().flex_none().text_sm().text_color(p.text2).child(d)));
+                list = list.child(arrange_view::queue_row(row, i, names[i].clone(), self.player.clone(), |_| {}, cx));
             }
         } else if let Some(w) = self.info.ready().cloned() {
             // nothing queued: YouTube's suggestions, as autoplay would take them
@@ -2344,7 +2465,7 @@ impl Render for WatchPage {
             }
         }
         if ui.fullscreen {
-            let has_chat = self.chat.is_some() && self.info.ready().is_some_and(|w| w.live_chat.is_some());
+            let has_chat = self.has_chat();
             if !has_chat {
                 return div().size_full().bg(black()).child(crate::ui::slot::player_slot(cx)).into_any_element();
             }
@@ -2388,7 +2509,7 @@ impl Render for WatchPage {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(hsla(0., 0., 0., 0.8)))
                                 .child(icon("message-square").size_3p5().text_color(white()))
-                                .child(translate(if chat_open { "Hide chat" } else { "Live chat" }))
+                                .child(translate(if chat_open { "Hide chat" } else if self.chat.as_ref().is_some_and(|c| c.replay.is_some()) { "Chat replay" } else { "Live chat" }))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.fullscreen_chat = !this.fullscreen_chat;
                                     cx.notify();

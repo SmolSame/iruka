@@ -56,7 +56,8 @@ The controls sit under the video so they never cover it, and the seek bar is a l
 something plays. The page picks up colour from the edges of the video. On a computer that light also fills the space
 where theater mode and fullscreen would have black bars, and the whole page around a Short.
 
-There are 14 colour themes, plus plain light and dark. Accent colour, font, corners and the glass can all be changed, and
+There are 14 colour themes, plus plain light and dark, or you make your own: choose three colours, Iruka works out the rest, and
+you can save the result as a file for a friend. Accent colour, font, corners and the glass can all be changed, and
 on Linux Iruka can follow the colours of a [Caelestia](https://github.com/caelestia-dots) desktop. If your computer
 gets hot or slow, *Settings → Performance* turns the effects down in one click.
 
@@ -66,11 +67,13 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 
 ## What it does
 
-- Search, Shorts, live streams with chat, playlists, comments, chapters, captions
+- Search, Shorts, live streams with chat (also the chat of finished ones, in step with the video), playlists, comments, chapters, captions
 - Up to 4K, 0.25× to 4× speed, audio only, picture-in-picture, tabs
 - Watch together: open a room, give friends its six-digit code, and everyone sees the same second
 - A bell for new videos, with one list where you set for each channel whether you hear about all, some or nothing
 - Captions translated into your language when a video has none in it (by Google Translate)
+- `Ctrl+K` finds any command, page, setting or theme
+- `Ctrl+E` lets you drag the buttons under the video and the sidebar around, hide some, and pin channels
 - A sleep timer that fades the sound out
 - Skips sponsor reads with [SponsorBlock](https://sponsor.ajay.app). [DeArrow](https://dearrow.ajay.app) titles and
   [Return YouTube Dislike](https://returnyoutubedislike.com) are built in too
@@ -128,8 +131,9 @@ what's behind it on Android 13 and newer. Older phones get a plain see-through v
 | hold `Space` | 2× speed | `P` | picture-in-picture |
 | `S` | save a picture of the video | `Ctrl+V` | open the YouTube link you copied |
 | `Ctrl+T` / `Ctrl+W` | open, close a tab | `Ctrl+Shift+T` | bring back a closed tab |
+| `Ctrl+K` | commands | `Ctrl+E` | arrange buttons and sidebar |
 
-`?` shows the rest.
+`?` shows the rest, and there you can change most of them. The mouse wheel works over the speed button and the seek bar.
 
 ## Known problems
 

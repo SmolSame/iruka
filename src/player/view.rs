@@ -388,6 +388,8 @@ pub struct PlayerView {
     /// pointer on the volume button/slider: in the narrow (Shorts) frame the slider
     /// only slides out then, like YouTube's
     vol_hover: bool,
+    /// how far a touchpad went on the speed button or the seek bar
+    wheel_way: f32,
     last_click: Option<Instant>,
     /// left button held on the video; after a moment it plays at 2x
     press: Option<Instant>,
@@ -478,6 +480,7 @@ impl PlayerView {
             drag_cap: None,
             drag_align: None,
             vol_hover: false,
+            wheel_way: 0.,
             last_click: None,
             press: None,
             press_boosted: false,
@@ -1700,7 +1703,7 @@ impl PlayerView {
                 .border_2()
                 .border_color(hsla(0., 0., 1., 0.35))
                 .bg(hsla(0., 0., 0., 0.6))
-                .shadow_lg()
+                .shadow(crate::ui::look::shadow(crate::ui::look::Height::Hint, &crate::ui::Pal::new(true, 0)))
                 .cursor_pointer()
                 .hover(|s| s.border_color(hsla(0., 0., 1., 0.85)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1974,8 +1977,15 @@ pub(crate) fn expand_button(player: Entity<Player>) -> impl IntoElement {
 }
 
 /// youtube.com's tooltip on a player button: what it does and its key.
-fn control_tip(label: &'static str, key: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| component::tooltip::Tooltip::new(format!("{} ({key})", translate(label))).build(window, cx)
+/// What a button does, with the key of `action` as it is now.
+fn control_tip(label: &'static str, action: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let words = match crate::ui::shortcuts::label(action) {
+            Some(key) => format!("{} ({key})", translate(label)),
+            None => translate(label).to_string(),
+        };
+        component::tooltip::Tooltip::new(words).build(window, cx)
+    }
 }
 
 /// A speed for display: "2x", "1.25x", "0.5x".
@@ -2389,7 +2399,7 @@ impl PlayerView {
                     .overflow_hidden()
                     .rounded_lg()
                     .bg(black())
-                    .shadow_lg()
+                    .shadow(crate::ui::look::shadow(crate::ui::look::Height::Hint, &p))
                     .opacity(shine)
                     .child(img(SharedString::from(url)).absolute().left(px(-w * col as f32)).top(px(-height * row as f32)).w(px(w * sb.cols as f32)).h(px(height * sb.rows as f32))),
             )
@@ -2405,6 +2415,18 @@ impl PlayerView {
             .when(docked, |d| d.w_full().flex_none())
             .when(!docked, |d| d.flex_1().min_w_0().mt(px(4.)))
             .cursor_pointer()
+            // the wheel seeks, but only when the pointer was put here: a page that is scrolled
+            // under it goes on
+            .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+                if hover.is_none() || is_live || this.drag_seek.is_some() {
+                    return;
+                }
+                cx.stop_propagation();
+                let Some(way) = this.wheel(ev) else { return };
+                let step = if ev.modifiers.shift { 1. } else { store::settings_snapshot().seek_step };
+                this.player.update(cx, |p, cx| p.seek_by_with_feedback(way * step, cx));
+                this.poke(cx);
+            }))
             .child(
                 canvas(
                     move |b, window, _| {
@@ -2472,7 +2494,7 @@ impl PlayerView {
             .cursor_pointer()
             .active(move |s| s.bg(over))
             .child(canvas(|_, _, _| {}, move |b, _, window, _| glyph.borrow().paint_play(b, ink, window)).size(px(26.)))
-            .tooltip(control_tip(if paused { "Play" } else { "Pause" }, "k"))
+            .tooltip(control_tip(if paused { "Play" } else { "Pause" }, "play"))
             .on_click({
                 let pp = pp.clone();
                 // the button itself shows what happened, nothing has to on the picture
@@ -2480,7 +2502,7 @@ impl PlayerView {
             });
         let next = has_next.then(|| {
             let playback = self.player.clone();
-            ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", "SHIFT+n")).on_click(move |_, window, cx| {
+            ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", "next")).on_click(move |_, window, cx| {
                 if crate::player::controller::player(cx) == playback {
                     crate::ui::app::play_next(window, cx);
                 } else {
@@ -2612,7 +2634,7 @@ impl PlayerView {
                     this.poke(cx);
                 }
             }))
-            .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
+            .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "mute")).on_click({
                 let pp = pp.clone();
                 move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
             }))
@@ -2649,7 +2671,7 @@ impl PlayerView {
                 ))
             });
         let captions = (has_captions && !tiny).then(|| {
-            ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
+            ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "captions")).on_click(cx.listener(|this, _, _, cx| {
                 let caption = this.player.read(cx).caption;
                 if caption.is_some() {
                     this.player.update(cx, |p, cx| p.set_caption(None, cx));
@@ -2674,29 +2696,126 @@ impl PlayerView {
             }));
         let theater = (!ui.fullscreen && !self.pip && !narrow && !ui.shorts && !crate::ui::music::on(cx)).then(|| {
             ctl_btn("c-theater", "rectangle-horizontal")
-                .tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t"))
+                .tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "theater"))
                 .on_click(|_, _, cx| crate::ui::app::toggle_theater_mode(cx))
         });
         let window = (!self.pip && !narrow && !ui.shorts && !crate::ui::music::on(cx)).then(|| {
             ctl_btn("c-pip", "picture-in-picture")
-                .tooltip(control_tip("Picture-in-picture", "p"))
+                .tooltip(control_tip("Picture-in-picture", "pip"))
                 .on_click(|_, window, cx| crate::ui::pip::toggle(window, cx))
+        });
+        let speed_now = pl.speed;
+        let speed = (!is_live && !narrow).then(|| {
+            div()
+                .id("c-speed")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .h(px(side))
+                .min_w(px(side))
+                .px_1()
+                .rounded_full()
+                .cursor_pointer()
+                .active(move |s| s.bg(over))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if speed_now == 1. { muted_ink } else { ink })
+                .hover(move |s| s.text_color(ink))
+                .child(speed_text(speed_now))
+                .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Playback speed (scroll to change it)")).build(window, cx))
+                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    cx.stop_propagation();
+                    let Some(way) = this.wheel(ev) else { return };
+                    this.player.update(cx, |p, cx| {
+                        p.set_speed((((p.speed + way * 0.05) * 20.).round() / 20.).clamp(0.25, 4.));
+                        p.show_keyboard_feedback(KeyboardFeedback::Speed(p.speed), cx);
+                    });
+                    this.poke(cx);
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let just_closed = this.menu_closed_at.elapsed() < Duration::from_millis(400);
+                    this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Speed) };
+                    cx.notify();
+                }))
+        });
+        let shot = (!narrow).then(|| {
+            let pp = pp.clone();
+            ctl_btn("c-shot", "camera").tooltip(control_tip("Screenshot", "shot")).on_click(move |_, _, cx| pp.update(cx, |p, cx| p.screenshot(cx)))
+        });
+        let (ab_a, ab_b) = (pl.ab_a.is_some(), pl.ab_b.is_some());
+        let ab = (!narrow && !is_live).then(|| {
+            let pp = pp.clone();
+            ctl_btn("c-ab", "repeat")
+                .when(ab_a, |d| d.bg(over))
+                .tooltip(control_tip(if ab_b { "Clear A-B repeat" } else if ab_a { "Repeat up to here" } else { "Repeat from here" }, if ab_b { "ab-off" } else if ab_a { "ab-b" } else { "ab-a" }))
+                .on_click(move |_, _, cx| {
+                    pp.update(cx, |p, cx| {
+                        if ab_b { p.ab_clear(cx) } else if ab_a { p.ab_mark_b(cx) } else { p.ab_mark_a(cx) }
+                        cx.notify();
+                    })
+                })
+        });
+        let sleeps = crate::sleep::timer(cx) != crate::sleep::Timer::Off;
+        let sleep = (!narrow).then(|| {
+            ctl_btn("c-sleep", "moon")
+                .when(sleeps, |d| d.bg(over))
+                .when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(format!("{}: {}", translate("Sleep timer"), crate::sleep::label(cx))).build(window, cx)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let just_closed = this.menu_closed_at.elapsed() < Duration::from_millis(400);
+                    this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Sleep) };
+                    cx.notify();
+                }))
+        });
+        let only_sound = pl.audio_only;
+        let audio = (!narrow && !ui.shorts).then(|| {
+            let pp = pp.clone();
+            ctl_btn("c-audio", "headphones").when(only_sound, |d| d.bg(over)).tooltip(control_tip("Audio only", "audio")).on_click(move |_, _, cx| pp.update(cx, |p, cx| p.set_audio_only(!only_sound, cx)))
         });
         let full = (!self.pip).then(|| {
             ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" })
-                .tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f"))
+                .tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "fullscreen"))
                 .on_click(|_, window, cx| crate::ui::app::toggle_fullscreen(window, cx))
         });
 
+        // everything by its name, to be taken in the order the user gave it
+        let mut things: Vec<(&str, AnyElement)> = Vec::new();
+        things.push(("play", play.into_any_element()));
+        things.extend(next.filter(|_| docked || !narrow).map(|e| ("next", e.into_any_element())));
+        things.extend((room > 200. || !docked && !tiny).then(|| ("sound", sound.into_any_element())));
+        things.extend((docked || !narrow || is_live).then(|| ("clock", div().flex_none().when(docked, |d| d.pl_1()).child(clock).into_any_element())));
+        things.extend(jump.filter(|_| !tiny).map(|e| ("jump", e.into_any_element())));
+        things.extend(speed.map(|e| ("speed", e.into_any_element())));
+        things.extend(captions.filter(|_| docked || !self.pip).map(|e| ("captions", e.into_any_element())));
+        things.extend(fuka.map(|e| ("fuka", e.into_any_element())));
+        things.push(("settings", settings.into_any_element()));
+        things.extend(window.map(|e| ("pip", e.into_any_element())));
+        things.extend(theater.map(|e| ("theater", e.into_any_element())));
+        things.extend(full.map(|e| ("full", e.into_any_element())));
+        things.extend(shot.map(|e| ("shot", e.into_any_element())));
+        things.extend(ab.map(|e| ("ab", e.into_any_element())));
+        things.extend(sleep.map(|e| ("sleep", e.into_any_element())));
+        things.extend(audio.map(|e| ("audio", e.into_any_element())));
+        let mut take = |z: crate::ui::arrange::Zone| -> Vec<AnyElement> {
+            let ids = crate::ui::arrange::zone(z, &st);
+            ids.iter().filter_map(|id| things.iter().position(|(name, _)| name == id).map(|i| things.swap_remove(i).1)).collect()
+        };
+        let left_things = take(crate::ui::arrange::Zone::Left);
+        let right_things = take(crate::ui::arrange::Zone::Right);
+
         if docked {
-            let row = div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(if tiny { 0. } else { 16. }))
-                .h(px(40.))
-                .child(div().flex().flex_1().min_w_0().items_center().gap_1().child(play).children(next).when(room > 200., |d| d.child(sound)).child(div().w_1()).child(clock).children(title).children(chapter))
-                .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1().children(jump)).children(captions).children(fuka).child(settings).children(window).children(theater).children(full));
+            let row = if seat == Seat::Dock && crate::ui::arrange_view::on() {
+                crate::ui::arrange_view::bar(cx)
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(if tiny { 0. } else { 16. }))
+                    .h(px(40.))
+                    .child(div().flex().flex_1().min_w_0().items_center().gap_1().children(left_things).children(title).children(chapter))
+                    .child(div().flex().flex_none().items_center().when(!tiny, |d| d.gap_1()).children(right_things))
+            };
             let dock = div().id("player-dock").flex().flex_col().flex_none();
             let Seat::Bar { left, edge, width, below, .. } = seat else {
                 // the glyphs line up with the film's edges, not the round buttons
@@ -2758,18 +2877,15 @@ impl PlayerView {
             // the button is still held
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(play)
-            .children(next.filter(|_| !narrow))
-            .when(!tiny, |d| d.child(sound))
+            .children(left_things)
             .child(div().flex().flex_1().min_w_0().px_2().child(line))
-            .when(!narrow || is_live, |d| d.child(clock))
-            .children(jump)
-            .children(captions.filter(|_| !self.pip))
-            .child(settings)
-            .children(window)
-            .children(theater)
-            .children(full)
+            .children(right_things)
             .into_any_element()
+    }
+
+    /// A notch of the wheel: up is 1, down is -1. None until a touchpad went far enough.
+    fn wheel(&mut self, ev: &ScrollEvent) -> Option<f64> {
+        crate::ui::music::wheel_step(ev.delta, &mut self.wheel_way).map(f64::signum)
     }
 
     /// Ends a seek-bar, volume or speed drag: seeks to where the bar was let go, or saves the value.

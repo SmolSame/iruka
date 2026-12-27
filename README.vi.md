@@ -56,7 +56,8 @@ Nút điều khiển nằm dưới video nên không che hình, còn thanh tua l
 hắt ra trang xung quanh. Trên máy tính, ánh đó còn lấp luôn chỗ viền đen ở chế độ rạp và toàn màn hình, và cả trang quanh video
 Shorts.
 
-Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo và kính đều chỉnh được, trên Linux còn theo được màu của
+Có 14 theme màu, thêm sáng và tối thường, hoặc bạn tự làm: chọn ba màu, phần còn lại Iruka tính, xong lưu thành tệp gửi bạn bè
+được. Màu nhấn, font, góc bo và kính đều chỉnh được, trên Linux còn theo được màu của
 [Caelestia](https://github.com/caelestia-dots). Máy nóng hay chậm thì vào *Cài đặt → Hiệu năng*, bấm một cái là giảm hiệu ứng.
 
 <p align="center">
@@ -65,11 +66,13 @@ Có 14 theme màu, thêm sáng và tối thường. Màu nhấn, font, góc bo v
 
 ## Làm được gì
 
-- Tìm kiếm, Shorts, phát trực tiếp kèm chat, danh sách phát, bình luận, chương, phụ đề
+- Tìm kiếm, Shorts, phát trực tiếp kèm chat (buổi live đã xong cũng xem lại chat theo video được), danh sách phát, bình luận, chương, phụ đề
 - Tới 4K, tốc độ 0,25× tới 4×, chỉ nghe tiếng, cửa sổ nổi, nhiều tab
 - Xem chung: tạo phòng, đưa bạn bè mã 6 số, ai cũng xem cùng một giây
 - Chuông báo video mới, có một danh sách để chỉnh từng kênh: báo hết, báo một phần hoặc không báo
 - Dịch phụ đề khi video không có tiếng bạn cần (qua Google Dịch)
+- `Ctrl+K` để tìm mọi lệnh, trang, cài đặt hay theme
+- `Ctrl+E` để kéo các nút dưới video và thanh bên tới chỗ bạn muốn, cất bớt, ghim kênh
 - Hẹn giờ tắt, tiếng nhỏ dần rồi mới dừng
 - Tự bỏ qua đoạn tài trợ bằng [SponsorBlock](https://sponsor.ajay.app). Có sẵn [DeArrow](https://dearrow.ajay.app) và
   [Return YouTube Dislike](https://returnyoutubedislike.com)
@@ -132,7 +135,7 @@ Lúc bạn ở trong phòng xem chung, máy của mọi người nối thẳng v
 phát của nhau. Các máy tìm nhau qua máy chủ công cộng của [iroh](https://www.iroh.computer), nơi này cũng chuyển hộ dữ liệu (đã mã
 hoá) khi hai mạng không nối thẳng được. Chỉ đưa mã cho bạn bè thôi nhé. Không ở trong phòng thì mấy thứ này không chạy.
 
-Bấm `?` trong app để xem phím tắt. Cách tự build và cách kiểm tra file tải về nằm trong [README tiếng Anh](README.md).
+Bấm `?` trong app để xem và đổi phím tắt. Cách tự build và cách kiểm tra file tải về nằm trong [README tiếng Anh](README.md).
 
 ## Nguồn và giấy phép
 

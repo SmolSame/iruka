@@ -1384,7 +1384,12 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             w.comments_sort = (tok(0), tok(1));
         }
     }
-    if let Some(lc) = find(&r, "liveChatRenderer").filter(|lc| !lc.get("isReplay").and_then(Value::as_bool).unwrap_or(false)) {
+    let chat = find(&r, "liveChatRenderer");
+    let is_replay = chat.is_some_and(|lc| lc.get("isReplay").and_then(Value::as_bool).unwrap_or(false));
+    if is_replay {
+        w.chat_replay = chat.and_then(|lc| lc.pointer("/continuations/0/reloadContinuationData/continuation")).and_then(Value::as_str).map(str::to_string);
+    }
+    if let Some(lc) = chat.filter(|_| !is_replay) {
         // Only the main token works on its own; "Top chat" and "Live chat" differ
         // by one flag inside it (field 1 = 4 for top, 1 for everything).
         let first = lc.pointer("/continuations/0/reloadContinuationData/continuation").and_then(Value::as_str).map(str::to_string);
@@ -2218,6 +2223,7 @@ fn chat_message(item: &Value) -> Option<ChatMessage> {
         role,
         verified,
         paid,
+        at_ms: 0,
     })
 }
 
@@ -2266,6 +2272,73 @@ pub fn live_chat(token: &str) -> Result<ChatBatch> {
         batch.timeout_ms = next.get("timeoutMs").and_then(Value::as_u64).unwrap_or(5000);
     }
     Ok(batch)
+}
+
+/// A piece of the chat of a stream that is over: what was said around `at_ms`, or what
+/// follows when `token` is the `next` of the piece before.
+pub fn chat_replay(token: &str, at_ms: u64) -> Result<ChatBatch> {
+    let r = call("live_chat/get_live_chat_replay", json!({ "continuation": token, "currentPlayerState": { "playerOffsetMs": at_ms.to_string() } }))?;
+    let c = r.pointer("/continuationContents/liveChatContinuation").ok_or_else(|| anyhow!("no chat here"))?;
+    Ok(parse_chat_replay(c))
+}
+
+fn parse_chat_replay(c: &Value) -> ChatBatch {
+    let mut batch = ChatBatch::default();
+    for a in c.get("actions").and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.get("replayChatItemAction")) {
+        // before the stream began it is "-…"
+        let at_ms = a.get("videoOffsetTimeMsec").and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).max(0) as u64;
+        for m in a.get("actions").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(m) = m.pointer("/addChatItemAction/item").and_then(chat_message) {
+                batch.messages.push(ChatMessage { at_ms, ..m });
+            }
+        }
+    }
+    batch.messages.sort_by_key(|m| m.at_ms);
+    batch.next = c
+        .get("continuations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|n| n.pointer("/liveChatReplayContinuationData/continuation"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    batch.all = c
+        .pointer("/header/liveChatHeaderRenderer/viewSelector/sortFilterSubMenuRenderer/subMenuItems/1/continuation/reloadContinuationData/continuation")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    batch
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_piece_of_the_replay_is_read_in_order() {
+        let say = |at: &str, id: &str| json!({ "replayChatItemAction": { "videoOffsetTimeMsec": at, "actions": [{ "addChatItemAction": { "item": {
+            "liveChatTextMessageRenderer": { "id": id, "authorName": { "simpleText": "@a" }, "message": { "runs": [{ "text": "hi" }] } } } } }] } });
+        let b = parse_chat_replay(&json!({
+            "actions": [say("9000", "b"), say("-400", "a"), { "replayChatItemAction": { "videoOffsetTimeMsec": "9000", "actions": [{ "addLiveChatTickerItemAction": {} }] } }],
+            "continuations": [{ "liveChatReplayContinuationData": { "timeUntilLastMessageMsec": 5000, "continuation": "next" } }, { "playerSeekContinuationData": { "continuation": "seek" } }],
+            "header": { "liveChatHeaderRenderer": { "viewSelector": { "sortFilterSubMenuRenderer": { "subMenuItems": [
+                { "continuation": { "reloadContinuationData": { "continuation": "top" } } }, { "continuation": { "reloadContinuationData": { "continuation": "all" } } } ] } } } }
+        }));
+        assert_eq!(b.messages.iter().map(|m| (m.id.as_str(), m.at_ms)).collect::<Vec<_>>(), [("a", 0), ("b", 9000)]);
+        assert_eq!((b.next.as_deref(), b.all.as_deref()), (Some("next"), Some("all")));
+        assert!(parse_chat_replay(&json!({})).messages.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "network"]
+    fn a_finished_stream_has_its_chat() {
+        let w = watch_next("YvU0sJCmFlE", None).unwrap();
+        assert!(w.live_chat.is_none());
+        let first = w.chat_replay.unwrap();
+        let b = chat_replay(&first, 600_000).unwrap();
+        assert!(b.messages.iter().any(|m| (590_000..620_000).contains(&m.at_ms)));
+        let all = chat_replay(b.all.as_deref().unwrap(), 600_000).unwrap();
+        assert!(!all.messages.is_empty() && b.next.is_some());
+    }
 }
 
 #[cfg(test)]
