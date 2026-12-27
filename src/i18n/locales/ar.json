@@ -1237,5 +1237,7 @@
   "Switch tabs": "التبديل بين علامات التبويب",
   "Keyboard shortcuts": "اختصارات لوحة المفاتيح",
   "There is no YouTube link in the clipboard": "لا يوجد رابط YouTube في الحافظة",
-  "Press ? to see them at any time": "اضغط ? لعرضها في أي وقت"
+  "Press ? to see them at any time": "اضغط ? لعرضها في أي وقت",
+  "Seek bar follows the scene": "شريط التقدم يتبع المشهد",
+  "The played part takes the color of what is on screen": "يأخذ الجزء الذي تم تشغيله لون ما يظهر على الشاشة"
 }

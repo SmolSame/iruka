@@ -48,6 +48,8 @@ pub struct Settings {
     pub own_accent: bool,
     /// the accent colour comes from the video that is open (src/ui/film_colour.rs)
     pub film_colours: bool,
+    /// the seek bar takes the colour of the scene that plays (src/player/tint.rs)
+    pub bar_colours: bool,
     /// typeface of the interface, empty for the system's
     pub font: String,
     /// "full", "calm" or "off"
@@ -266,6 +268,7 @@ impl Default for Settings {
             theme: if !cfg!(test) && crate::ui::caelestia::available() { crate::ui::caelestia::THEME } else { "dark" }.into(),
             own_accent: false,
             film_colours: false,
+            bar_colours: true,
             font: String::new(),
             motion: "full".into(),
             glass: true,

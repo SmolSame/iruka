@@ -128,6 +128,8 @@ pub struct Player {
     muted_by_sb: bool,
     /// the film's light on the page (ambient mode)
     pub glow: super::glow::Glow,
+    /// the colour of the scene, for the seek bar
+    pub tint: super::tint::Tint,
     pub caption: Option<usize>,
     /// the language `caption` is being translated into (src/player/translate.rs)
     pub translate: Option<String>,
@@ -406,6 +408,7 @@ impl Player {
             sb_prompt: None,
             muted_by_sb: false,
             glow: Default::default(),
+            tint: Default::default(),
             caption: None,
             translate: None,
             translating: Default::default(),
@@ -802,6 +805,9 @@ impl Player {
                         if (f.sample.is_some() || self.ambient_tick % 8 == 1) && store::settings_snapshot().ambient_mode {
                             self.glow.look(f.pixels());
                             self.burned.feed(f.pixels().and_then(|(d, w, h)| super::aspect::dark_edges(d, w, h)));
+                        }
+                        if (f.sample.is_some() || self.ambient_tick % 8 == 1) && store::settings_snapshot().bar_colours {
+                            self.tint.look(f.pixels());
                         }
                         // a few looks a second are enough to follow the bars
                         if (f.sample.is_some() || self.ambient_tick % 10 == 0) && store::settings_snapshot().aspect_mode == "auto" {
@@ -1459,6 +1465,7 @@ impl Player {
         self.annotations = Arc::new(Vec::new());
         self.endscreen = Arc::new(Vec::new());
         self.glow.look(None);
+        self.tint = Default::default();
         self.auto_crop = Default::default();
         self.burned = Default::default();
         self.channel_id = video.channel_id.clone();

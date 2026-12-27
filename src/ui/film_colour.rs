@@ -59,45 +59,75 @@ fn show(colour: Option<u32>, cx: &mut App) {
     });
 }
 
-/// The colour there is most of, where a strong one counts for more than a pale one. None
-/// for a picture that is as good as grey.
 fn liveliest(pixels: impl Iterator<Item = [u8; 3]>) -> Option<u32> {
-    const HUES: usize = 36;
-    // per hue: weight, and the sums of saturation and lightness
-    let mut hues = [(0f32, 0f32); HUES];
-    let (mut n, mut strong) = (0u32, 0u32);
-    for [r, g, b] in pixels {
-        n += 1;
-        let c = Hsla::from(rgb((r as u32) << 16 | (g as u32) << 8 | b as u32));
-        // how far it is from grey, which "saturation" says nothing about near black and white
-        let chroma = c.s * (1. - (2. * c.l - 1.).abs());
-        if chroma < 0.18 {
-            continue;
+    let mut hues = Hues::default();
+    hues.look(pixels);
+    hues.liveliest()
+}
+
+const HUES: usize = 36;
+
+/// How much there is of each hue, where a strong colour counts for more than a pale one.
+pub struct Hues {
+    /// weight, and the sum of saturation
+    of: [(f32, f32); HUES],
+    all: f32,
+    strong: f32,
+}
+
+impl Default for Hues {
+    fn default() -> Self {
+        Self { of: [(0., 0.); HUES], all: 0., strong: 0. }
+    }
+}
+
+impl Hues {
+    /// Leaves `share` of what was seen before.
+    pub fn fade(&mut self, share: f32) {
+        self.of.iter_mut().for_each(|h| *h = (h.0 * share, h.1 * share));
+        self.all *= share;
+        self.strong *= share;
+    }
+
+    pub fn look(&mut self, pixels: impl Iterator<Item = [u8; 3]>) {
+        for [r, g, b] in pixels {
+            self.all += 1.;
+            let c = Hsla::from(rgb((r as u32) << 16 | (g as u32) << 8 | b as u32));
+            // how far it is from grey, which "saturation" says nothing about near black and white
+            let chroma = c.s * (1. - (2. * c.l - 1.).abs());
+            if chroma < 0.18 {
+                continue;
+            }
+            self.strong += 1.;
+            let hue = &mut self.of[((c.h * HUES as f32) as usize).min(HUES - 1)];
+            // skin, wood and sand are in every picture and are not what it looks like
+            let plain = (0.02..0.12).contains(&c.h) && c.s < 0.65;
+            let weight = chroma * chroma * if plain { 0.35 } else { 1. };
+            hue.0 += weight;
+            hue.1 += weight * c.s;
         }
-        strong += 1;
-        let hue = &mut hues[((c.h * HUES as f32) as usize).min(HUES - 1)];
-        // skin, wood and sand are in every picture and are not what it looks like
-        let plain = (0.02..0.12).contains(&c.h) && c.s < 0.65;
-        let weight = chroma * chroma * if plain { 0.35 } else { 1. };
-        hue.0 += weight;
-        hue.1 += weight * c.s;
     }
-    if n == 0 || (strong as f32) < n as f32 * 0.03 {
-        return None;
+
+    /// The colour there is most of. None for a picture that is as good as grey.
+    pub fn liveliest(&self) -> Option<u32> {
+        if self.all < 0.5 || self.strong < self.all * 0.03 {
+            return None;
+        }
+        let hues = &self.of;
+        let near = |i: usize| [hues[(i + HUES - 1) % HUES], hues[i], hues[(i + 1) % HUES]];
+        let best = (0..HUES).max_by(|a, b| {
+            let sum = |i: usize| near(i).iter().map(|h| h.0).sum::<f32>();
+            sum(*a).total_cmp(&sum(*b))
+        })?;
+        let around = near(best);
+        let weight: f32 = around.iter().map(|h| h.0).sum();
+        // the middle of the three, as far as each one pulls it
+        let h = (best as f32 + 0.5 + (around[2].0 - around[0].0) / weight) / HUES as f32;
+        let s = (around.iter().map(|h| h.1).sum::<f32>() / weight).clamp(0.45, 0.85);
+        let c = Rgba::from(hsla(h.rem_euclid(1.), s, 0.55, 1.));
+        let byte = |v: f32| (v * 255.).round() as u32;
+        Some(byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b))
     }
-    let near = |i: usize| [hues[(i + HUES - 1) % HUES], hues[i], hues[(i + 1) % HUES]];
-    let best = (0..HUES).max_by(|a, b| {
-        let sum = |i: usize| near(i).iter().map(|h| h.0).sum::<f32>();
-        sum(*a).total_cmp(&sum(*b))
-    })?;
-    let around = near(best);
-    let weight: f32 = around.iter().map(|h| h.0).sum();
-    // the middle of the three, as far as each one pulls it
-    let h = (best as f32 + 0.5 + (around[2].0 - around[0].0) / weight) / HUES as f32;
-    let s = (around.iter().map(|h| h.1).sum::<f32>() / weight).clamp(0.45, 0.85);
-    let c = Rgba::from(hsla(h.rem_euclid(1.), s, 0.55, 1.));
-    let byte = |v: f32| (v * 255.).round() as u32;
-    Some(byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b))
 }
 
 fn luminance(c: Hsla) -> f32 {
@@ -111,14 +141,20 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// The colour, as light or dark as it takes to stand out from `bg` by `least`.
+pub fn readable(colour: u32, dark: bool, bg: Hsla, least: f32) -> Hsla {
+    let mut c = Hsla::from(rgb(colour));
+    c.l = if dark { 0.62 } else { 0.5 };
+    while contrast(c, bg) < least && c.l > 0.12 && c.l < 0.92 {
+        c.l += if dark { 0.02 } else { -0.02 };
+    }
+    c
+}
+
 /// Puts the colour in place of the theme's own, as light or dark as this page needs it to
 /// be read.
 pub fn wear(colour: u32, p: &mut Pal) {
-    let mut c = Hsla::from(rgb(colour));
-    c.l = if p.dark { 0.62 } else { 0.5 };
-    while contrast(c, p.bg) < 4.5 && c.l > 0.12 && c.l < 0.92 {
-        c.l += if p.dark { 0.02 } else { -0.02 };
-    }
+    let c = readable(colour, p.dark, p.bg, 4.5);
     let byte = |v: f32| (v * 255.).round() as u32;
     let flat = Rgba::from(c);
     p.accent = c;

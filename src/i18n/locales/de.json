@@ -1237,5 +1237,7 @@
   "Switch tabs": "Tabs wechseln",
   "Keyboard shortcuts": "Tastenkürzel",
   "There is no YouTube link in the clipboard": "In der Zwischenablage ist kein YouTube-Link",
-  "Press ? to see them at any time": "Mit ? jederzeit anzeigen"
+  "Press ? to see them at any time": "Mit ? jederzeit anzeigen",
+  "Seek bar follows the scene": "Suchleiste folgt der Szene",
+  "The played part takes the color of what is on screen": "Der abgespielte Teil nimmt die Farbe des Bildes an"
 }

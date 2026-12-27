@@ -407,6 +407,8 @@ pub struct PlayerView {
     controls_shown: bool,
     /// the seek bar's water; shared with the canvas that paints it
     sea: Rc<RefCell<super::sea::Sea>>,
+    /// the colour of its played part
+    shade: super::tint::Shade,
     /// the pointer is on the bar over the film, which stays as long as it is
     over_bar: bool,
     /// the pointer is on the controls under the film
@@ -486,6 +488,7 @@ impl PlayerView {
             hover_annotation: None,
             controls_shown: true,
             sea: Rc::new(RefCell::new(super::sea::Sea::new())),
+            shade: Default::default(),
             over_bar: false,
             over_dock: false,
             docked: false,
@@ -604,6 +607,7 @@ impl PlayerView {
             if self.sea.borrow().motion() == super::sea::Motion::Lively {
                 return false;
             }
+            self.shade.flow(pl.tint.colour.filter(|_| store::settings_snapshot().bar_colours));
             let Some(paint) = &line.paint else { return false };
             if !window.repaint_live(&line.live, |window| paint(window)) {
                 return false;
@@ -2327,8 +2331,11 @@ impl PlayerView {
         let at = |t: f64| if duration > 0.0 { (t / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
         let mut marks: Vec<(f32, f32, Hsla)> = sb_spans.iter().map(|s| (s.start, s.end, sb_segment_bg(s.color))).collect();
         marks.extend(pl.ab_loop().map(|(a, b)| (at(a), at(b), ink.opacity(0.3))));
+        // over the film the bar lies on black glass
+        if page { self.shade.stand(accent, p.dark, p.bg) } else { self.shade.stand(accent, true, hsla(0., 0., 0.12, 1.)) }
+        self.shade.flow(pl.tint.colour.filter(|_| st.bar_colours));
         let look = super::sea::Look {
-            accent,
+            accent: self.shade.now.clone(),
             ink,
             chapters: spans,
             loaded: pl.buffered_ranges().iter().map(|&(a, b)| (at(a), at(b))).collect(),

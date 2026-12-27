@@ -1237,5 +1237,7 @@
   "Switch tabs": "切换标签页",
   "Keyboard shortcuts": "键盘快捷键",
   "There is no YouTube link in the clipboard": "剪贴板中没有 YouTube 链接",
-  "Press ? to see them at any time": "随时按 ? 查看"
+  "Press ? to see them at any time": "随时按 ? 查看",
+  "Seek bar follows the scene": "进度条跟随画面变色",
+  "The played part takes the color of what is on screen": "已播放部分会变成当前画面的颜色"
 }

@@ -1237,5 +1237,7 @@
   "Switch tabs": "タブを切り替える",
   "Keyboard shortcuts": "キーボードショートカット",
   "There is no YouTube link in the clipboard": "クリップボードにYouTubeのリンクがありません",
-  "Press ? to see them at any time": "? を押すといつでも表示できます"
+  "Press ? to see them at any time": "? を押すといつでも表示できます",
+  "Seek bar follows the scene": "シークバーをシーンの色に合わせる",
+  "The played part takes the color of what is on screen": "再生済みの部分が画面に映っている色になります"
 }

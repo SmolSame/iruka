@@ -1237,5 +1237,7 @@
   "Switch tabs": "Cambiar de pestaña",
   "Keyboard shortcuts": "Atajos de teclado",
   "There is no YouTube link in the clipboard": "No hay ningún enlace de YouTube en el portapapeles",
-  "Press ? to see them at any time": "Presiona ? para verlos en cualquier momento"
+  "Press ? to see them at any time": "Presiona ? para verlos en cualquier momento",
+  "Seek bar follows the scene": "La barra sigue la escena",
+  "The played part takes the color of what is on screen": "La parte reproducida toma el color de lo que hay en pantalla"
 }

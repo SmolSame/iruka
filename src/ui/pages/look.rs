@@ -25,6 +25,7 @@ fn usual_look(s: &mut Settings) {
     s.window_clear = new.window_clear;
     s.motion = new.motion;
     s.water_bar = new.water_bar;
+    s.bar_colours = new.bar_colours;
     s.ambient_mode = new.ambient_mode;
     s.thumb_radius = new.thumb_radius;
 }
@@ -282,6 +283,7 @@ impl SettingsPage {
         colours = colours
             .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(&s, cx), cx))
             .child(row("Colors from the video", "While a video is open, buttons and the seek bar take their color from it", switch("film-colours", s.film_colours, |s, v| s.film_colours = v, cx), cx))
+            .child(row("Seek bar follows the scene", "The played part takes the color of what is on screen", switch("bar-colours", s.bar_colours, |s, v| s.bar_colours = v, cx), cx))
             .child(row("Water behind the page", "Soft colours and swells behind everything, for the glass to bend", self.slider("wash", s.wash, 100., "%", |s, v| s.wash = v, cx), cx));
 
         let mut glass = card(cx);

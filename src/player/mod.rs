@@ -3,6 +3,7 @@ pub mod aspect;
 mod gpu;
 pub mod controller;
 pub mod glow;
+pub mod tint;
 pub mod mpv;
 pub mod view;
 pub mod preview;

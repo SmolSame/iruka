@@ -1237,5 +1237,7 @@
   "Switch tabs": "Қойындыларды ауыстыру",
   "Keyboard shortcuts": "Пернелер тіркесімдері",
   "There is no YouTube link in the clipboard": "Алмасу буферінде YouTube сілтемесі жоқ",
-  "Press ? to see them at any time": "Кез келген уақытта көру үшін ? басыңыз"
+  "Press ? to see them at any time": "Кез келген уақытта көру үшін ? басыңыз",
+  "Seek bar follows the scene": "Айналдыру жолағы көрініске сай",
+  "The played part takes the color of what is on screen": "Ойнатылған бөлігі экрандағы көріністің түсін алады"
 }

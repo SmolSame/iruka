@@ -1237,5 +1237,7 @@
   "Switch tabs": "Changer d'onglet",
   "Keyboard shortcuts": "Raccourcis clavier",
   "There is no YouTube link in the clipboard": "Il n'y a pas de lien YouTube dans le presse-papiers",
-  "Press ? to see them at any time": "Appuyez sur ? pour les voir à tout moment"
+  "Press ? to see them at any time": "Appuyez sur ? pour les voir à tout moment",
+  "Seek bar follows the scene": "La barre de lecture suit la scène",
+  "The played part takes the color of what is on screen": "La partie lue prend la couleur de ce qui est à l'écran"
 }

@@ -305,12 +305,13 @@ impl Sea {
         let snap = |x: f32| ((f32::from(origin.x) + x) * scale).round() / scale - f32::from(origin.x);
         let (cut, fade) = if fade > cut { (snap(cut), snap(fade)) } else { (cut, fade) };
         let ink = |a: f32| look.ink.opacity(a);
+        let accent = look.accent.get();
 
         // the water ahead begins under the round front, not beside it
         let ahead = if fade > cut { fade } else { p.clamp(0.0, w) };
         let mut pieces = Vec::new();
         if fade > cut {
-            pieces.push(Piece { from: cut, to: fade, left: look.accent, right: ink(0.24) });
+            pieces.push(Piece { from: cut, to: fade, left: accent, right: ink(0.24) });
         }
         let mut stops = vec![ahead, w];
         if self.hot > 0.02 {
@@ -332,7 +333,7 @@ impl Sea {
         }
         // the played part comes last, over the water, and what is marked in it on top
         let water = pieces.len();
-        pieces.push(Piece { from: 0.0, to: cut, left: look.accent.opacity(0.62), right: look.accent });
+        pieces.push(Piece { from: 0.0, to: cut, left: accent.opacity(0.62), right: accent });
         for &(a, b, color) in &look.marks {
             let color = color.opacity(0.65);
             pieces.push(Piece { from: a * w, to: (b * w).min(cut), left: color, right: color });
@@ -388,7 +389,8 @@ struct Body {
 
 /// What the line shows besides the water. Positions are 0 to 1.
 pub(crate) struct Look {
-    pub accent: Hsla,
+    /// the played part; it may change while nothing else does
+    pub accent: std::rc::Rc<std::cell::Cell<Hsla>>,
     pub ink: Hsla,
     pub chapters: Vec<(f32, f32)>,
     pub loaded: Vec<(f32, f32)>,

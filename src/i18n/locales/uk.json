@@ -1237,5 +1237,7 @@
   "Switch tabs": "Перемикання вкладок",
   "Keyboard shortcuts": "Гарячі клавіші",
   "There is no YouTube link in the clipboard": "У буфері обміну немає посилання YouTube",
-  "Press ? to see them at any time": "Натисніть ?, щоб побачити їх будь-коли"
+  "Press ? to see them at any time": "Натисніть ?, щоб побачити їх будь-коли",
+  "Seek bar follows the scene": "Смуга перемотування в кольорах сцени",
+  "The played part takes the color of what is on screen": "Відтворена частина набуває кольору того, що на екрані"
 }

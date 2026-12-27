@@ -1237,5 +1237,7 @@
   "Switch tabs": "Переключение вкладок",
   "Keyboard shortcuts": "Горячие клавиши",
   "There is no YouTube link in the clipboard": "В буфере обмена нет ссылки YouTube",
-  "Press ? to see them at any time": "Нажмите ?, чтобы увидеть их в любой момент"
+  "Press ? to see them at any time": "Нажмите ?, чтобы увидеть их в любой момент",
+  "Seek bar follows the scene": "Полоса прокрутки в цвете сцены",
+  "The played part takes the color of what is on screen": "Просмотренная часть принимает цвет того, что на экране"
 }
