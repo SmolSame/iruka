@@ -101,8 +101,9 @@ There is no chat in a room, so keep your call open.
 
 Phones and computers can share a room.
 
-On a computer, Iruka can use the YouTube sign-in you already have in Firefox, Floorp, Zen or LibreWolf. Home and
-Up next are then the same as on youtube.com. It doesn't touch the browser until you press the button for it.
+On a computer, Iruka can use the YouTube sign-in you already have in Firefox, Floorp, Zen or LibreWolf. With Chrome, Edge or
+Brave it opens a window to sign in, which closes by itself afterwards. Home, its tabs and Up next are then the same as on
+youtube.com. It doesn't touch the browser until you press the button for it.
 
 On Linux it can also open the YouTube links you click in other apps (*Settings → General*). For links inside the browser
 there is a [userscript](userscript/iruka.user.js), for Linux and Windows, and the same settings page walks you through

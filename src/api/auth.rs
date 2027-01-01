@@ -600,6 +600,23 @@ pub fn music() -> Result<Page> {
     Ok(as_mixes(videos(collect_items(&r))))
 }
 
+/// A page of YouTube's TV app for the account: "live", "gaming", "news" or "sports".
+pub fn topic(name: &str) -> Result<Page> {
+    let r = tv_call("browse", json!({ "browseId": format!("FEtopics_{name}") }))?;
+    Ok(videos(collect_items(&r)))
+}
+
+/// The same page for somebody who isn't signed in.
+pub fn topic_for_everybody(name: &str) -> Result<Page> {
+    let r = http::post_json(
+        "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+        &json!({ "context": tv_context(), "browseId": format!("FEtopics_{name}") }),
+        &[("User-Agent", TV_UA), ("X-YouTube-Client-Name", "7"), ("X-YouTube-Client-Version", TV_VERSION), ("Origin", "https://www.youtube.com")],
+    )?;
+    // its next pages want somebody signed in
+    Ok(Page { continuation: None, ..videos(collect_items(&r)) })
+}
+
 pub fn music_continue(token: &str) -> Result<Page> {
     let r = tv_call("browse", json!({ "continuation": token }))?;
     Ok(as_mixes(videos(collect_items(&r))))

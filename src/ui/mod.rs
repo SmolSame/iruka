@@ -518,6 +518,16 @@ pub fn friendly_error(err: &str) -> String {
         Some(s) if s >= 500 => return tf!("YouTube had a problem (HTTP {0}). Try again.", s),
         _ => {}
     }
+    // signing in through a browser; "timed out" there isn't the network
+    if lower.contains("without a signed-in account") {
+        return t("YouTube opened without a signed-in account. Sign in to Google in the browser window, then try again.").into();
+    }
+    if lower.contains("closed before sign-in finished") {
+        return t("The browser was closed before sign-in finished.").into();
+    }
+    if lower.contains("sign-in timed out") {
+        return t("Sign-in timed out.").into();
+    }
     if ["dns", "timed out", "timeout", "connect", "network", "resolve"].iter().any(|k| lower.contains(k)) {
         return t("Couldn't reach YouTube. Check your connection.").into();
     }

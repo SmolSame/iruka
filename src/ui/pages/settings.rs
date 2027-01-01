@@ -904,6 +904,16 @@ impl SettingsPage {
         card(cx)
             .child(row_text(t("YouTube account"), &account_desc, account_ctl, cx))
             .child({
+                // a browser whose sign-in can be shared, or a window of another one to sign in
+                let connect = |cx: &mut Context<Self>| {
+                    let browsers = crate::api::web::firefox::browsers();
+                    let other = pill("web-in", Some("history"), if browsers.is_empty() { "Connect" } else { "Another browser" }, cx)
+                        .on_click(|_, _, cx| crate::ui::app::sign_in_in_window(cx));
+                    let shared = browsers.into_iter().enumerate().map(|(i, name)| {
+                        pill(("web-browser", i), Some("circle-user"), name, cx).on_click(move |_, _, cx| crate::ui::app::connect_web_browser(name, cx))
+                    });
+                    div().flex().flex_wrap().justify_end().gap_2().children(shared.collect::<Vec<_>>()).child(other)
+                };
                 let (desc, ctl) = if incognito {
                     let desc = match crate::api::web::stored_account_name().filter(|_| crate::api::web::has_stored_session()) {
                         Some(name) => tf!("{0} · Paused while Incognito is on", name),
@@ -911,45 +921,28 @@ impl SettingsPage {
                     };
                     (
                         desc,
-                        pill("web-incognito-off", Some("incognito"), "Turn off Incognito", cx)
-                            .on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx)),
+                        div().child(pill("web-incognito-off", Some("incognito"), "Turn off Incognito", cx).on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx))),
                     )
                 } else {
                     match crate::api::web::account_name().filter(|_| crate::api::web::connected()) {
                         Some(name) if crate::api::web::expired() => (
                             tf!("{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again", name),
-                            pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
+                            connect(cx),
                         ),
                         Some(name) => (
                             tf!("Connected as {0}. Videos you watch here show in your YouTube history and resume where you stopped on your other devices", name),
-                            pill("web-out", Some("unlink"), "Disconnect", cx).on_click(|_, _, cx| crate::ui::app::disconnect_web(cx)),
-                        ),
-                        None if crate::api::auth::signed_in() => (
-                            "Your YouTube sign-in already does this: videos you watch here show in your YouTube history and resume on your phone. A browser session is a fallback for when that stops working".to_string(),
-                            pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
+                            div().child(pill("web-out", Some("unlink"), "Disconnect", cx).on_click(|_, _, cx| crate::ui::app::disconnect_web(cx))),
                         ),
                         None => (
-                            "Sign in through your browser so videos you watch here show in your YouTube history and resume on your phone. It also plays age-restricted videos and ones YouTube shows a bot check for".to_string(),
-                            pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
+                            both(
+                                "Home, Live and the other tabs then show what youtube.com recommends you, and videos you watch here show in your YouTube history",
+                                "Uses the YouTube sign-in of a browser on this computer. Only its youtube.com cookies are read; they stay here and go only to YouTube",
+                            ),
+                            connect(cx),
                         ),
                     }
                 };
                 row("YouTube watch history", &desc, ctl, cx)
-            })
-            .when(!incognito && (!crate::api::web::connected() || crate::api::web::expired()), |c| {
-                let browsers = crate::api::web::firefox::browsers();
-                if browsers.is_empty() {
-                    return c;
-                }
-                let pills = browsers.into_iter().enumerate().map(|(i, name)| {
-                    pill(("web-browser", i), Some("circle-user"), name, cx).on_click(move |_, _, cx| crate::ui::app::connect_web_browser(name, cx))
-                });
-                c.child(row(
-                    "Recommendations like on youtube.com",
-                    "Uses the YouTube sign-in of a browser on this computer. Only its youtube.com cookies are read; they stay here and go only to YouTube",
-                    div().flex().flex_wrap().gap_2().children(pills),
-                    cx,
-                ))
             })
             .when(cfg!(target_os = "linux"), |d| {
                 #[cfg(target_os = "linux")]

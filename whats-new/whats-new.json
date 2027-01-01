@@ -1,6 +1,42 @@
 {
   "versions": [
     {
+      "version": "0.2.5",
+      "date": "2027-01-01",
+      "items": [
+        {
+          "icon": "radio",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Live, Gaming, News and Sports that fit you",
+            "These tabs were the same for everybody. Signed in to YouTube, you now get your account's own, and streams of channels you follow come first under Live."
+          ],
+          "vi": [
+            "Trực tiếp, Trò chơi, Tin tức, Thể thao theo gu của bạn",
+            "Mấy tab này trước giờ giống nhau với mọi người. Giờ đăng nhập YouTube rồi thì chúng lấy theo tài khoản của bạn, và kênh bạn theo dõi đang live sẽ nằm đầu tab Trực tiếp."
+          ]
+        },
+        {
+          "icon": "history",
+          "on": [
+            "windows",
+            "linux"
+          ],
+          "en": [
+            "Connecting a browser finishes by itself",
+            "After you sign in, the window closes and Iruka comes back with Home already changed. Before, it waited for a button nobody saw."
+          ],
+          "vi": [
+            "Nối trình duyệt xong là tự về Iruka",
+            "Đăng nhập xong, cửa sổ tự đóng và Iruka hiện lại với Trang chủ mới. Trước đây nó chờ một cái nút mà chẳng ai để ý."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.4",
       "date": "2027-01-01",
       "items": [

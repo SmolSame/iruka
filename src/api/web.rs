@@ -408,6 +408,59 @@ fn fetch_account(session: &Session) -> Result<(String, Option<String>)> {
     Ok((shown, handle))
 }
 
+/// A channel of the account. History and recommendations belong to one of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Channel {
+    pub name: String,
+    pub handle: Option<String>,
+    pub picture: Option<String>,
+    /// None for the one the account starts with
+    page_id: Option<String>,
+}
+
+impl Channel {
+    pub fn in_use(&self) -> bool {
+        active_session().is_some_and(|s| s.page_id == self.page_id)
+    }
+}
+
+fn parse_channels(r: &Value) -> Vec<Channel> {
+    let mut found = Vec::new();
+    for kind in ["accountItemRenderer", "accountItem"] {
+        crate::api::json::find_all(r, kind, &mut found);
+    }
+    let mut channels: Vec<Channel> = Vec::new();
+    for item in found {
+        let name = item.get("accountName").map(crate::api::json::text).unwrap_or_default();
+        if name.is_empty() || item.get("isDisabled").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let page_id = crate::api::json::find(item, "pageIdToken").and_then(|t| t.get("pageId")).and_then(Value::as_str);
+        if page_id.is_some_and(|id| !valid_page_id(id)) || channels.iter().any(|c| c.page_id.as_deref() == page_id) {
+            continue;
+        }
+        let handle = item.get("channelHandle").map(crate::api::json::text).filter(|s| !s.is_empty());
+        let picture = item.get("accountPhoto").and_then(crate::api::json::best_thumb);
+        channels.push(Channel { name, handle, picture, page_id: page_id.map(str::to_string) });
+    }
+    channels
+}
+
+/// The channels of the connected account.
+pub fn channels() -> Result<Vec<Channel>> {
+    let r = web_call("account/accounts_list", json!({ "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER", "callCircumstance": "SWITCHING_USERS_FULL" }))?;
+    Ok(parse_channels(&r))
+}
+
+/// Goes on as another channel of the connected account. Its name.
+pub fn use_channel(channel: &Channel) -> Result<String> {
+    let old = active_session().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
+    if old.page_id == channel.page_id {
+        return Ok(channel.name.clone());
+    }
+    connect_shared(old.cookies.clone(), channel.page_id.clone(), old.browser.clone())
+}
+
 fn active_session() -> Option<Arc<Session>> {
     if crate::incognito::active() {
         return None;
@@ -871,10 +924,10 @@ fn youtube_cookies(list: &[Value]) -> BTreeMap<String, String> {
 ///
 /// Google refuses to sign in a browser that is controlled over DevTools ("This
 /// browser or app may not be secure"), so this is done in two steps on the same
-/// temporary profile: the user signs in in a plain browser window, and once that
-/// window is closed a hidden (headless) copy of the browser reads the cookies and
-/// the selected channel over the private DevTools pipes.
-pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>, confirmed: Arc<AtomicBool>) -> Result<String> {
+/// temporary profile: the user signs in in a plain browser window, which closes by
+/// itself once YouTube opens in it (`ready`), and then a hidden (headless) copy of the
+/// browser reads the cookies and the selected channel over the private DevTools pipes.
+pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>) -> Result<String> {
     let (_, exe) = find_browser().ok_or_else(|| {
         anyhow!("No supported browser found. Install Google Chrome, Microsoft Edge, Brave, Vivaldi or Chromium, or import a cookies.txt file instead.")
     })?;
@@ -889,7 +942,7 @@ pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>, confirme
         dir.mode(0o700);
     }
     dir.create(&profile)?;
-    let result = sign_in_window(&exe, &profile, &cancel, &ready, &confirmed).and_then(|()| read_signed_in_profile(&exe, &profile, &cancel));
+    let result = sign_in_window(&exe, &profile, &cancel, &ready, SIGN_IN_URL).and_then(|()| read_signed_in_profile(&exe, &profile, &cancel));
     for _ in 0..8 {
         if std::fs::remove_dir_all(&profile).is_ok() || !profile.exists() {
             break;
@@ -904,7 +957,7 @@ pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>, confirme
 fn sign_in_command(exe: &std::path::Path, profile: &std::path::Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     cmd.arg(format!("--user-data-dir={}", profile.display()))
-        .args(["--no-first-run", "--no-default-browser-check", "--disable-sync"]);
+        .args(["--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-background-mode"]);
     // the window and the headless copy must encrypt cookies with the same key
     #[cfg(target_os = "linux")]
     cmd.arg("--password-store=basic");
@@ -954,19 +1007,73 @@ fn profile_in_use(profile: &std::path::Path) -> bool {
     }
     #[cfg(unix)]
     {
-        profile.join("SingletonLock").symlink_metadata().is_ok()
+        // the lock can outlive the browser, so it counts only while its process runs
+        profile_process(profile).is_some()
     }
 }
 
+/// The process of a browser that runs on `profile`, when it isn't the one started here.
+/// The profile's name is made up for this sign-in, so no other browser is ever found.
+fn profile_process(profile: &std::path::Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        // "<computer>-<process>"
+        let lock = std::fs::read_link(profile.join("SingletonLock")).ok()?;
+        let pid: u32 = lock.to_string_lossy().rsplit('-').next()?.parse().ok()?;
+        #[cfg(target_os = "linux")]
+        let command = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        #[cfg(not(target_os = "linux"))]
+        let command = std::process::Command::new("ps").args(["-ww", "-o", "command=", "-p", &pid.to_string()]).output().ok()?.stdout;
+        // by now the number may belong to something else
+        String::from_utf8_lossy(&command).contains(profile.file_name()?.to_str()?).then_some(pid)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let name = profile.file_name()?.to_str().filter(|n| n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))?;
+        // the browser's other processes carry the profile's name too, but with a type
+        let ask = format!("Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*user-data-dir=*{name}*' -and $_.CommandLine -notlike '*--type=*' -and $_.ProcessId -ne $PID }} | ForEach-Object ProcessId");
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ask]).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().parse().ok())
+    }
+}
+
+/// Asks a process to close its windows, or with `force` ends it.
+fn end_process(pid: u32, force: bool) {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string()]).creation_flags(CREATE_NO_WINDOW);
+        if force {
+            cmd.args(["/F", "/T"]);
+        }
+        cmd
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = std::process::Command::new("kill");
+        cmd.args([if force { "-KILL" } else { "-TERM" }, &pid.to_string()]);
+        cmd
+    };
+    let _ = cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
+/// How long YouTube may load in the window before it is closed.
+const SETTLE: Duration = Duration::from_secs(3);
+
 /// Step one: a plain browser window, with nothing attached to it, for the user to
-/// sign in. Returns once they have signed in and chose the channel (or closed the
+/// sign in. Returns once YouTube has opened in it after that (or they closed the
 /// window after signing in); the window is closed so the browser saves its cookies.
-fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool, ready: &AtomicBool, confirmed: &AtomicBool) -> Result<()> {
-    let mut child = sign_in_command(exe, profile).args(["--new-window", SIGN_IN_URL]).spawn().context("couldn't start the browser")?;
+fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool, ready: &AtomicBool, url: &str) -> Result<()> {
+    let mut child = sign_in_command(exe, profile).args(["--new-window", url]).spawn().context("couldn't start the browser")?;
     let started = Instant::now();
     let mut detached = false;
+    let mut there: Option<Instant> = None;
     let result = loop {
-        std::thread::sleep(Duration::from_millis(1000));
+        std::thread::sleep(Duration::from_millis(500));
         if cancel.load(Ordering::Relaxed) {
             break Err(anyhow!("cancelled"));
         }
@@ -975,7 +1082,7 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
         // so fall back to detecting that the empty sign-in profile has reached youtube.com.
         if signed_in || profile_reached_youtube(profile) {
             ready.store(true, Ordering::Relaxed);
-            if confirmed.load(Ordering::Relaxed) {
+            if there.get_or_insert_with(Instant::now).elapsed() >= SETTLE {
                 break Ok(());
             }
         }
@@ -991,7 +1098,6 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
                     detached = true;
                     continue;
                 }
-                // closing the window after signing in is as good as confirming
                 break if signed_in || wait_for_profile_login(profile) {
                     Ok(())
                 } else {
@@ -1013,6 +1119,15 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
         close_gracefully(&mut child);
         wait_for_profile_release(profile);
     }
+    // it went on as another process, or left one behind: the profile has to be free
+    for force in [false, true] {
+        if profile_in_use(profile)
+            && let Some(pid) = profile_process(profile)
+        {
+            end_process(pid, force);
+            wait_for_profile_release(profile);
+        }
+    }
     // youtube.com can open without a signed-in account, so check the real cookies once the
     // browser has let go of them.
     if result.is_ok() && !profile_in_use(profile) && !wait_for_profile_login(profile) {
@@ -1025,25 +1140,7 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
 /// cookies to disk; it is killed if it hasn't gone after a few seconds.
 fn close_gracefully(child: &mut std::process::Child) {
     if !matches!(child.try_wait(), Ok(Some(_))) {
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &child.id().to_string()])
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-        #[cfg(unix)]
-        {
-            let _ = std::process::Command::new("kill")
-                .args(["-TERM", &child.id().to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+        end_process(child.id(), false);
     }
     wait_for_browser_exit(child);
 }
@@ -1347,6 +1444,39 @@ pub(crate) fn call_as_browser(endpoint: &str, body: Value) -> Value {
 
 #[cfg(test)]
 mod devtools_pipe_tests {
+    /// A window that gets to YouTube closes by itself and leaves the profile free. Nobody
+    /// signs in here, so it has to say that. Every browser there is gets its turn.
+    #[test]
+    #[ignore = "opens windows of Chrome, Edge, Brave or Chromium"]
+    fn the_window_closes_by_itself() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let browsers: Vec<std::path::PathBuf> = match std::env::var_os("IRUKA_CHROMIUM") {
+            Some(list) => std::env::split_paths(&list).collect(),
+            None => vec![super::find_browser().expect("a browser").1],
+        };
+        for exe in browsers {
+            let profile = std::env::temp_dir().join(format!("signin-browser-{:016x}", rand::random::<u64>()));
+            std::fs::create_dir_all(&profile).unwrap();
+            // the sign-in page itself is no reason to close
+            let (ready, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    cancel.store(true, Ordering::Relaxed);
+                });
+                let result = super::sign_in_window(&exe, &profile, &cancel, &ready, super::SIGN_IN_URL);
+                assert_eq!(result.unwrap_err().to_string(), "cancelled");
+            });
+            assert!(!ready.load(Ordering::Relaxed) && !super::profile_in_use(&profile));
+            let start = std::time::Instant::now();
+            let result = super::sign_in_window(&exe, &profile, &AtomicBool::new(false), &ready, super::ORIGIN);
+            println!("{}: {:?} after {:?}", exe.display(), result.as_ref().map_err(|e| e.to_string()), start.elapsed());
+            assert!(ready.load(Ordering::Relaxed) && !super::profile_in_use(&profile) && super::profile_process(&profile).is_none());
+            assert!(result.unwrap_err().to_string().contains("without a signed-in account"));
+            std::fs::remove_dir_all(&profile).unwrap();
+        }
+    }
+
     /// Starts the real browser (headless) and talks to it over the private pipes.
     #[test]
     #[ignore = "needs Chrome, Edge, Brave or Chromium installed"]
@@ -1443,6 +1573,44 @@ mod home_tests {
             body = json!({ "continuation": next });
         }
         assert!(!seen.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn channels_of_an_account() {
+        let item = |name: &str, token: Value| json!({ "accountItemRenderer": { "accountName": { "simpleText": name }, "channelHandle": { "simpleText": "@a" },
+            "serviceEndpoint": { "selectActiveIdentityEndpoint": { "supportedTokens": [{ "accountStateToken": { "hasChannel": true } }, token] } } } });
+        let r = json!({ "contents": [item("Me", json!({})), item("Band", json!({ "pageIdToken": { "pageId": "123" } })), item("Odd", json!({ "pageIdToken": { "pageId": "1;x" } }))] });
+        let found = parse_channels(&r);
+        assert_eq!(found.iter().map(|c| (c.name.as_str(), c.page_id.as_deref())).collect::<Vec<_>>(), [("Me", None), ("Band", Some("123"))]);
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "asks YouTube"]
+    fn gaming_for_everybody() {
+        let page = crate::api::auth::topic_for_everybody("gaming").unwrap();
+        println!("{} videos", page.items.len());
+        assert!(page.items.len() > 10);
+    }
+
+    /// What is under the tabs for everybody against what the account gets, and its channels:
+    /// `IRUKA_BROWSER=Floorp`. Prints counts only.
+    #[::core::prelude::v1::test]
+    #[ignore = "needs a browser signed in to YouTube"]
+    fn tabs_of_a_browser() {
+        use std::collections::HashSet;
+        let browser = std::env::var("IRUKA_BROWSER").expect("IRUKA_BROWSER");
+        let s = Session { cookies: firefox::cookies(&browser).unwrap(), ..Default::default() };
+        let ids = |p: &crate::api::types::Page| p.items.iter().filter_map(|i| i.as_video()).map(|v| v.id.clone()).collect::<HashSet<_>>();
+        let list = web_call_with_session(&s, "account/accounts_list", json!({ "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER", "callCircumstance": "SWITCHING_USERS_FULL" })).unwrap();
+        let channels = parse_channels(&list);
+        println!("channels: {}, with a page id: {}", channels.len(), channels.iter().filter(|c| c.page_id.is_some()).count());
+        let chips = parse_chips(&web_call_with_session(&s, "browse", json!({ "browseId": "FEwhat_to_watch" })).unwrap());
+        for (name, id) in crate::api::innertube::EXPLORE {
+            let everybody = ids(&crate::api::innertube::explore(id).unwrap());
+            let own = chips.iter().find(|c| c.name == *name).map(|c| ids(&long_videos(crate::api::innertube::collect_items(&web_call_with_session(&s, "browse", json!({ "continuation": c.token })).unwrap()))));
+            println!("{name}: {} for everybody, own tab {:?}, the same {:?}", everybody.len(), own.as_ref().map(HashSet::len), own.as_ref().map(|o| o.intersection(&everybody).count()));
+        }
+        assert!(!channels.is_empty());
     }
 
     /// The home feed and its tabs with the session of a browser on this computer:

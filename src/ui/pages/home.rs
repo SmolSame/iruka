@@ -130,6 +130,33 @@ impl Tab {
     }
 }
 
+/// An Explore page as YouTube's TV app has it for the account. None where there is none, or nobody is signed in.
+fn topic(name: &str) -> Option<Page> {
+    let page = match name {
+        "Live" => "live",
+        "Gaming" => "gaming",
+        "News" => "news",
+        "Sports" => "sports",
+        _ => return None,
+    };
+    if !crate::api::auth::signed_in() {
+        return None;
+    }
+    let (page, subscribed) = std::thread::scope(|s| {
+        let subscribed = (page == "live").then(|| s.spawn(crate::api::auth::subscriptions_feed));
+        (crate::api::auth::topic(page), subscribed.and_then(|h| h.join().ok()?.ok()))
+    });
+    let mut page = page.ok().filter(|p| !p.items.is_empty())?;
+    page.items = live_first(subscribed.map(|p| p.items).unwrap_or_default(), page.items);
+    Some(page)
+}
+
+/// Streams of the channels one follows, then the rest.
+fn live_first(subscribed: Vec<Item>, others: Vec<Item>) -> Vec<Item> {
+    let live = subscribed.into_iter().filter(|i| i.as_video().is_some_and(|v| v.is_live));
+    unique(live.chain(others).collect(), &[])
+}
+
 /// How far back "Recently uploaded" reaches.
 const RECENT_DAYS: i64 = 14;
 
@@ -456,7 +483,14 @@ impl HomePage {
                         }
                     }
                     let Tab::Explore(i) = tab else { return Ok((Vec::new(), None)) };
-                    let p = innertube::explore(EXPLORE[i].1)?;
+                    if let Some(p) = topic(EXPLORE[i].0) {
+                        return Ok((p.items, p.continuation.map(|c| format!("{ACCOUNT}{c}"))));
+                    }
+                    let mut p = innertube::explore(EXPLORE[i].1)?;
+                    if p.items.is_empty() && EXPLORE[i].0 == "Gaming" {
+                        // YouTube's own Gaming page no longer lists videos
+                        p = crate::api::auth::topic_for_everybody("gaming")?;
+                    }
                     Ok((p.items, p.continuation))
                 }
             })
@@ -704,7 +738,7 @@ impl Render for HomePage {
 
 #[cfg(test)]
 mod tests {
-    use super::{item_key, unique};
+    use super::{live_first, item_key, unique};
     use crate::api::types::{Item, VideoItem};
 
     fn video(id: &str) -> Item {
@@ -721,6 +755,13 @@ mod tests {
         assert_eq!(ids(&first), ["a", "b"]);
         let next = unique(vec![video("b"), video("c"), video("c")], &first);
         assert_eq!(ids(&next), ["c"]);
+    }
+
+    #[test]
+    fn followed_streams_come_first_under_live() {
+        let video = |id: &str, is_live| Item::Video(VideoItem { id: id.into(), is_live, ..Default::default() });
+        let got = live_first(vec![video("upload", false), video("mine", true)], vec![video("big", true), video("mine", true)]);
+        assert_eq!(got.iter().map(|i| item_key(i).1).collect::<Vec<_>>(), ["mine", "big"]);
     }
 
     #[test]

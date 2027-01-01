@@ -100,8 +100,9 @@ kèm theo.
 
 Điện thoại và máy tính vào chung một phòng được.
 
-Trên máy tính, Iruka dùng được luôn phiên đăng nhập YouTube có sẵn trong Firefox, Floorp, Zen hoặc LibreWolf. Khi đó trang chủ và
-cột gợi ý giống hệt trên youtube.com. Bạn chưa bấm nút thì nó không đụng gì tới trình duyệt.
+Trên máy tính, Iruka dùng được luôn phiên đăng nhập YouTube có sẵn trong Firefox, Floorp, Zen hoặc LibreWolf. Với Chrome, Edge
+hoặc Brave, nó mở một cửa sổ cho bạn đăng nhập, xong thì cửa sổ tự đóng. Khi đó trang chủ, các tab trên đó và cột gợi ý giống hệt
+trên youtube.com. Bạn chưa bấm nút thì nó không đụng gì tới trình duyệt.
 
 Trên Linux, Iruka còn mở được link YouTube bạn bấm trong app khác (*Cài đặt → Chung*). Link ngay trong trình duyệt thì cần một
 [userscript](userscript/iruka.user.js) nhỏ, dùng cho cả Linux lẫn Windows, trang cài đặt đó có chỉ từng bước. Chrome và Edge thì phải

@@ -657,8 +657,10 @@ pub struct WebLoginFlow {
     error: Option<String>,
     browser: Option<String>,
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
-    channel_ready: Arc<std::sync::atomic::AtomicBool>,
-    channel_confirmed: Arc<std::sync::atomic::AtomicBool>,
+    /// signed in over there, the window is about to close
+    ready: Arc<std::sync::atomic::AtomicBool>,
+    /// the account's channels, when there are several to choose from
+    channels: Vec<crate::api::web::Channel>,
     attempt: u64,
 }
 
@@ -667,6 +669,11 @@ pub fn open_web_sign_in(cx: &mut App) {
     if let Some(browser) = crate::api::web::shared_with() {
         return connect_web_browser(browser, cx);
     }
+    sign_in_in_window(cx);
+}
+
+/// A sign-in of its own, in a window of a browser that is asked for it.
+pub fn sign_in_in_window(cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.start_web_sign_in(cx));
     }
@@ -708,21 +715,47 @@ pub fn import_web_cookies(cx: &mut App) {
 /// on the button, so pressing it is the consent to read that one).
 pub fn connect_web_browser(browser: &'static str, cx: &mut App) {
     toast(cx, tf!("Connecting to {0}…", browser));
+    connect_web(move || crate::api::web::connect_browser(browser), true, cx);
+}
+
+/// What comes with a new browser session: the account's own tabs over Home, and its channels.
+fn connected_with(name: anyhow::Result<String>) -> anyhow::Result<(String, Vec<crate::api::web::Channel>)> {
+    let name = name?;
+    let _ = crate::api::web::home();
+    Ok((name, crate::api::web::channels().unwrap_or_default()))
+}
+
+/// Connects a browser session with `how`, and asks which channel if there are several (`ask`).
+fn connect_web(how: impl FnOnce() -> anyhow::Result<String> + Send + 'static, ask: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let res = blocking(move || crate::api::web::connect_browser(browser)).await;
-        cx.update(|cx| {
-            match res {
-                Ok(name) => {
-                    toast(cx, tf!("Connected as {0}. Home now shows what youtube.com recommends you", name));
-                    super::history::refresh_current(cx, false);
-                }
-                Err(e) => toast(cx, crate::ui::friendly_error(&format!("{e:#}"))),
+        let res = blocking(move || connected_with(how())).await;
+        cx.update(|cx| match res {
+            Ok((name, channels)) => web_connected(name, if ask { channels } else { Vec::new() }, cx),
+            Err(e) => {
+                toast(cx, crate::ui::friendly_error(&format!("{e:#}")));
+                refresh_all_pages(cx);
             }
-            refresh_all_pages(cx);
-            cx.refresh_windows();
         });
     })
     .detach();
+}
+
+fn web_connected(name: String, channels: Vec<crate::api::web::Channel>, cx: &mut App) {
+    toast(cx, tf!("Connected as {0}. Home now shows what youtube.com recommends you", name));
+    super::history::refresh_current(cx, false);
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| {
+            a.reload_page = true;
+            if channels.len() > 1 && a.dialog.is_none() {
+                a.web_login.error = None;
+                a.web_login.channels = channels;
+                a.dialog = Some(Dialog::WebSignIn);
+            }
+            cx.notify();
+        });
+    }
+    refresh_all_pages(cx);
+    cx.refresh_windows();
 }
 
 pub fn disconnect_web(cx: &mut App) {
@@ -2167,22 +2200,21 @@ impl AppView {
         let cancel = Arc::new(AtomicBool::new(false));
         self.web_login.cancel = Some(cancel.clone());
         let ready = Arc::new(AtomicBool::new(false));
-        self.web_login.channel_ready = ready.clone();
-        let confirmed = Arc::new(AtomicBool::new(false));
-        self.web_login.channel_confirmed = confirmed.clone();
+        self.web_login.ready = ready.clone();
+        self.web_login.channels.clear();
         self.web_login.error = None;
         self.web_login.browser = crate::api::web::browser_name();
         self.dialog = Some(Dialog::WebSignIn);
         cx.notify();
         // closing the dialog any way at all stops the sign-in and closes the browser
         let watch = cancel.clone();
-        let channel_ready = ready.clone();
+        let signed_in = ready.clone();
         cx.spawn(async move |this, cx| {
-            let mut showed_channel = false;
+            let mut told = false;
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
                 if watch.load(Ordering::Relaxed) { return; }
-                let changed = !showed_channel && channel_ready.load(Ordering::Relaxed);
+                let changed = !told && signed_in.load(Ordering::Relaxed);
                 let open = this.update(cx, |t, cx| {
                     let open = t.web_login.attempt == attempt && matches!(t.dialog, Some(Dialog::WebSignIn));
                     if open && changed { cx.notify(); }
@@ -2192,34 +2224,43 @@ impl AppView {
                     watch.store(true, Ordering::Relaxed);
                     return;
                 }
-                showed_channel |= changed;
+                told |= changed;
             }
         })
         .detach();
         cx.spawn(async move |this, cx| {
             let c2 = cancel.clone();
-            let res = blocking(move || crate::api::web::browser_sign_in(c2, ready, confirmed)).await;
-            let _ = this.update(cx, |t, cx| {
+            let res = blocking(move || connected_with(crate::api::web::browser_sign_in(c2, ready))).await;
+            let current = this.update(cx, |t, cx| {
                 if t.web_login.attempt != attempt {
-                    return;
+                    return false;
                 }
                 t.web_login.cancel = None;
-                match res {
-                    Ok(name) => {
-                        if matches!(t.dialog, Some(Dialog::WebSignIn)) {
-                            t.dialog = None;
-                        }
-                        toast(cx, tf!("Connected as {0}. What you watch now shows in your YouTube history.", name));
-                        super::history::refresh_current(cx, false);
-                        cx.refresh_windows();
-                    }
-                    Err(e) => {
-                        if !cancel.load(Ordering::Relaxed) {
-                            t.web_login.error = Some(crate::ui::friendly_error(&format!("{e:#}")));
-                        }
-                    }
+                if res.is_ok() && matches!(t.dialog, Some(Dialog::WebSignIn)) {
+                    t.dialog = None;
+                }
+                if let Err(e) = &res
+                    && !cancel.load(Ordering::Relaxed)
+                {
+                    t.web_login.error = Some(crate::ui::friendly_error(&format!("{e:#}")));
                 }
                 cx.notify();
+                true
+            });
+            if !current.unwrap_or(false) || cancel.load(Ordering::Relaxed) && res.is_err() {
+                return;
+            }
+            cx.update(|cx| {
+                // the browser was in front until now
+                if let Some(main) = crate::ui::pip::main_window(cx) {
+                    let _ = main.update(cx, |_, window, _| {
+                        restore_window(window);
+                        window.activate_window();
+                    });
+                }
+                if let Ok((name, channels)) = res {
+                    web_connected(name, channels, cx);
+                }
             });
         })
         .detach();
@@ -2235,7 +2276,7 @@ impl AppView {
                 .items_center()
                 .gap_3()
                 .child(icon("history").size_6().text_color(p.text))
-                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Connect your YouTube history"))),
+                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t(if self.web_login.channels.is_empty() { "Connect your YouTube history" } else { "Which channel do you use?" }))),
         );
         let cookies_link = div()
             .id("wsi-cookies")
@@ -2267,19 +2308,43 @@ impl AppView {
                             .child(pill("wsi-retry", Some("refresh-cw"), "Try again", cx).on_click(cx.listener(|this, _, _, cx| this.start_web_sign_in(cx)))),
                     ),
             );
-        } else if self.web_login.channel_ready.load(Ordering::Relaxed) {
-            let confirmed = self.web_login.channel_confirmed.load(Ordering::Relaxed);
-            col = col
-                .child(div().text_sm().text_color(p.text2).child(t(
-                    "In the browser, open your YouTube profile menu and choose the channel for your watch history.",
-                )))
-                .child(div().flex().flex_wrap().justify_end().gap_2().child(cancel).child(
-                    pill("wsi-use-channel", None, if confirmed { "Waiting for sign-in…" } else { "Use current YouTube channel" }, cx)
-                        .when(!confirmed, |button| button.on_click(cx.listener(|this, _, _, cx| {
-                            this.web_login.channel_confirmed.store(true, Ordering::Relaxed);
+        } else if !self.web_login.channels.is_empty() {
+            col = col.child(div().text_sm().text_color(p.text2).child(t("Recommendations and history come from this channel"))).child(
+                div().id("wsi-channels").flex().flex_col().gap_1().max_h(rems(22.)).overflow_y_scroll().children(self.web_login.channels.iter().enumerate().map(|(i, channel)| {
+                    let (chosen, used) = (channel.clone(), channel.in_use());
+                    div()
+                        .id(("wsi-channel", i))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .p_2()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(p.hover))
+                        .child(avatar(channel.picture.as_deref(), px(36.), &channel.name, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_sm().text_color(p.text).truncate().child(channel.name.clone()))
+                                .children(channel.handle.clone().map(|handle| div().text_xs().text_color(p.text3).truncate().child(handle))),
+                        )
+                        .when(used, |d| d.child(icon("check").size_5().text_color(p.accent)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.dialog = None;
+                            this.web_login.channels.clear();
                             cx.notify();
-                        }))),
-                ));
+                            if !used {
+                                let chosen = chosen.clone();
+                                connect_web(move || crate::api::web::use_channel(&chosen), false, cx);
+                            }
+                        }))
+                })),
+            );
+        } else if self.web_login.ready.load(Ordering::Relaxed) {
+            col = col.child(
+                div().flex().items_center().gap_2().child(spinner(cx)).child(div().text_sm().text_color(p.text2).child(t("Signed in. The browser window closes by itself…"))),
+            );
         } else {
             col = col
                 .child(
@@ -2289,7 +2354,7 @@ impl AppView {
                         .gap_2()
                         .text_sm()
                         .text_color(p.text2)
-                        .child(tf!("Sign in to YouTube in the {0} window that opened.", browser))
+                        .child(tf!("Sign in to YouTube in the {0} window that opened. It closes by itself when you are done.", browser))
                         .child(
                             div()
                                 .text_xs()
@@ -5344,7 +5409,7 @@ impl Render for AppView {
             window.set_window_title(&format!("{} - Iruka", self.route.title()));
         } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
-            if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {
+            if matches!(self.route, Route::Home | Route::Explore(_) | Route::Subscriptions | Route::Channels) {
                 self.page = build_page(&self.route, window, cx);
             }
         }
