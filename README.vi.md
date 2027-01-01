@@ -66,7 +66,8 @@ Có 14 theme màu, thêm sáng và tối thường, hoặc bạn tự làm: ch�
 
 ## Làm được gì
 
-- Tìm kiếm, Shorts, phát trực tiếp kèm chat (buổi live đã xong cũng xem lại chat theo video được), danh sách phát, bình luận, chương, phụ đề
+- Tìm kiếm, Shorts, danh sách phát, bình luận, chương, phụ đề
+- Xem live kèm chat. Live đã xong thì chat chạy lại theo video
 - Tới 4K, tốc độ 0,25× tới 4×, chỉ nghe tiếng, cửa sổ nổi, nhiều tab
 - Xem chung: tạo phòng, đưa bạn bè mã 6 số, ai cũng xem cùng một giây
 - Chuông báo video mới, có một danh sách để chỉnh từng kênh: báo hết, báo một phần hoặc không báo
@@ -83,6 +84,10 @@ Có 14 theme màu, thêm sáng và tối thường, hoặc bạn tự làm: ch�
 - Nhập từ YouTube Takeout, NewPipe, FreeTube, OPML, Stream Tube, và xuất ra lại được hết
 - Proxy, ẩn danh, mang theo USB, tự mở cùng máy
 - 16 thứ tiếng trên máy tính. Android có tiếng Anh, tiếng Việt và một phần tiếng Nga
+
+<p align="center">
+  <img src="docs/screenshots/arrange.png" alt="Sắp lại các nút dưới video bằng Ctrl+E" width="700">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/together.png" alt="Hai người xem chung một phòng" width="700">

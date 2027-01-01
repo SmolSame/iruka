@@ -67,7 +67,8 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 
 ## What it does
 
-- Search, Shorts, live streams with chat (also the chat of finished ones, in step with the video), playlists, comments, chapters, captions
+- Search, Shorts, playlists, comments, chapters, captions
+- Live streams with chat. For finished ones the chat plays along with the video
 - Up to 4K, 0.25× to 4× speed, audio only, picture-in-picture, tabs
 - Watch together: open a room, give friends its six-digit code, and everyone sees the same second
 - A bell for new videos, with one list where you set for each channel whether you hear about all, some or nothing
@@ -84,6 +85,10 @@ gets hot or slow, *Settings → Performance* turns the effects down in one click
 - Imports from YouTube Takeout, NewPipe, FreeTube, OPML and Stream Tube, and exports it all again
 - Proxy, incognito, portable mode, start with the computer
 - 16 languages on the computer. Android has English and Vietnamese, and some Russian
+
+<p align="center">
+  <img src="docs/screenshots/arrange.png" alt="Arranging the buttons under the video with Ctrl+E" width="700">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/together.png" alt="Two people watching in one room" width="700">
